@@ -1,5 +1,6 @@
 import { useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
+import { tilts } from '../core/around.ts'
 import { frameCount } from '../core/film.ts'
 import * as edit from '../core/project.ts'
 import type { Picture } from '../core/types.ts'
@@ -47,7 +48,7 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const pic = p.picture
   const set = (change: Partial<Picture>): void => s.change(edit.setPicture(p, change), 'picture')
   const looks = p.looks.filter((l) => !offLooks.value.includes(l.id))
-  const rows = higher.value ? 3 : 1
+  const rows = higher.value ? tilts(p.camera, 3).length : 1
   const count = what.value === 'web' ? looks.length * steps.value * rows : looks.length * p.shots.length
   useEffect(() => {
     if (open) {
@@ -62,7 +63,7 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
     onClose()
     if (what.value === 'picture') void savePicture(quality.value)
     else if (what.value === 'all') void saveAll(quality.value, looks.map((l) => l.id), p.shots.map((x) => x.id))
-    else if (what.value === 'web') void saveTurning(quality.value, looks.map((l) => l.id), long.value, { steps: steps.value, rows })
+    else if (what.value === 'web') void saveTurning(quality.value, looks.map((l) => l.id), long.value, { steps: steps.value, rows: higher.value ? 3 : 1 })
     else void saveFilm(quality.value, filmHeight.value, asPictures.value)
   }
   const size = filmSize(p, filmHeight.value)

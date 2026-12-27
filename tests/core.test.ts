@@ -481,6 +481,29 @@ test('a product that is cut off on purpose stays as close as it is', () => {
   for (const v of around(c, [b], 1.5, { steps: 8, rows: 1 })) near(distance(v.camera.position, v.camera.target), 250, 1e-6)
 })
 
+test('a product seen from above is whole in every picture', () => {
+  const long: Box = { min: [-150, 0, -20], max: [150, 40, 20] }
+  const c = frame({ ...camera, position: [0, 900, 0.09], target: [0, 20, 0] }, long, 1.5)
+  const views = around(c, [long], 1.5, { steps: 12, rows: 3 })
+  assert.equal(views.length, 12)
+  for (const { camera: v } of views)
+    for (const at of corners(long)) {
+      const p = project(v, at, 1.5)!
+      assert.ok(p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1, `${p.x}, ${p.y}`)
+    }
+})
+
+test('a part that only another look shows is in the picture too', () => {
+  const low: Box = { min: [-60, 0, -20], max: [60, 40, 20] }
+  const antenna: Box = { min: [50, 40, 0], max: [52, 200, 2] }
+  const c = frame({ ...camera, position: [0, 20, 900], target: [0, 20, 0] }, low, 1.5)
+  for (const { camera: v } of around(c, [low, antenna], 1.5, { steps: 12, rows: 1 }, [low]))
+    for (const at of [...corners(low), ...corners(antenna)]) {
+      const p = project(v, at, 1.5)!
+      assert.ok(p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1, `${p.x}, ${p.y}`)
+    }
+})
+
 test('the first picture of a turn is the one on the screen, and each next one stands further to the right', () => {
   const b: Box = { min: [-10, -10, -10], max: [10, 10, 10] }
   const c: Camera = { ...camera, position: [0, 0, 600], target: [0, 0, 0] }
@@ -495,7 +518,8 @@ test('higher rows go up in equal steps and never over the top', () => {
   assert.deepEqual(tilts({ ...camera, position: [0, 0, 100], target: [0, 0, 0] }, 3), [0, 22, 44])
   const high = tilts({ ...camera, position: [0, 100, 100], target: [0, 0, 0] }, 3)
   near(45 + high[2]!, 80, 1e-9)
-  assert.deepEqual(tilts({ ...camera, position: [0, 100, 0], target: [0, 0, 0] }, 3), [0, 0, 0])
+  // From the top there is no higher, and the same pictures three times help nobody
+  assert.deepEqual(tilts({ ...camera, position: [0, 100, 0], target: [0, 0, 0] }, 3), [0])
   const b: Box = { min: [-10, -10, -10], max: [10, 10, 10] }
   const up = around({ ...camera, position: [0, 0, 600], target: [0, 0, 0] }, [b], 1.5, { steps: 4, rows: 2 })
   assert.ok(up[4]!.camera.position[1] > 200 && up[4]!.camera.position[2] > 500, String(up[4]!.camera.position))

@@ -37,7 +37,7 @@ To begin with a certain look, write its name behind the address: #${escape(encod
 <style>${STYLE}</style>
 </head>
 <body style="background:${escape(t.background ?? 'transparent')}">
-<div id="view" role="slider" tabindex="0" aria-label="${escape(t.name)}" aria-valuemin="0" aria-valuemax="${t.steps - 1}" aria-valuenow="0">
+<div id="view"${t.rows > 1 ? ' class="both"' : ''} role="slider" tabindex="0" aria-label="${escape(t.name)}" aria-valuemin="0" aria-valuemax="${t.steps - 1}" aria-valuenow="0">
 <canvas${t.soft ? ' class="soft"' : ''} width="${t.width}" height="${t.height}"></canvas>
 <svg id="hint" viewBox="0 0 48 24" aria-hidden="true"><path d="M13 6 7 12l6 6M35 6l6 6-6 6M7 12h34"/></svg>
 </div>
@@ -58,14 +58,17 @@ const STYLE = `
 html,body{height:100%}
 body{display:flex;flex-direction:column;overflow:hidden;font:14px/1.3 system-ui,sans-serif}
 #view{position:relative;flex:1;min-height:0;display:grid;place-items:center;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;outline:0}
+#view.both{touch-action:none}
 #view.held{cursor:grabbing}
 #view:focus-visible::after{content:"";position:absolute;inset:4px;border:2px solid #111;outline:2px solid #fff;border-radius:6px;pointer-events:none}
 canvas{display:block;max-width:100%;max-height:100%;min-height:0;pointer-events:none}
 canvas.soft{mask:linear-gradient(to right,#0000,#000 5%,#000 95%,#0000) intersect,linear-gradient(to top,#0000,#000 4%)}
 #hint{position:absolute;left:50%;bottom:10px;width:48px;padding:5px 9px;margin-left:-24px;border-radius:20px;background:#fffd;fill:none;stroke:#111;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;transition:opacity .3s}
 #hint.gone{opacity:0}
-#looks{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:10px}
-#looks button{min-height:36px;padding:0 14px;border:1px solid #0003;border-radius:18px;background:#fff;color:#111;font:inherit;cursor:pointer}
+#looks{flex:none;display:flex;gap:6px;padding:8px 10px;overflow-x:auto;scrollbar-width:none}
+#looks button:first-child{margin-left:auto}
+#looks button:last-child{margin-right:auto}
+#looks button{flex:none;max-width:min(260px,80%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:36px;padding:0 14px;border:1px solid #0003;border-radius:18px;background:#fff;color:#111;font:inherit;cursor:pointer}
 #looks button[aria-pressed=true]{background:#111;color:#fff}
 #looks button:focus-visible{outline:2px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}
 @media(prefers-reduced-motion:reduce){#hint{transition:none}}
@@ -116,6 +119,8 @@ const PROGRAM = `
   function choose(n) {
     look = n
     buttons.forEach((b, i) => b.setAttribute('aria-pressed', i === n))
+    const b = buttons[n], bar = b && b.parentElement
+    if (bar) bar.scrollLeft = b.offsetLeft - (bar.clientWidth - b.offsetWidth) / 2
     show()
     prepare()
   }
@@ -163,6 +168,7 @@ const PROGRAM = `
   }
   view.addEventListener('pointerup', letGo)
   view.addEventListener('pointercancel', letGo)
+  view.addEventListener('lostpointercapture', letGo)
   view.addEventListener('keydown', (e) => {
     const by = { ArrowRight: [-1, 0], ArrowLeft: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
     if (!by && e.key !== 'Home') return

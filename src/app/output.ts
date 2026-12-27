@@ -203,7 +203,7 @@ const base64 = (blob: Blob): Promise<string> =>
   })
 
 /** A name that also works as an address: no # and no %. */
-export const turningName = (p: Project): string => `${p.name.replace(/[\\/:*?"<>|#%]/g, '-')}.html`
+export const turningName = (p: Project): string => `${p.name.replace(/[\\/:*?"<>|#%]/g, '-').replace(/^[.\s]+/, '').trim() || 'product'}.html`
 
 /** The product from all around in every chosen look, as one page that visitors can turn. */
 export function saveTurning(quality: Quality, looks: string[], long: number, way: Around): Promise<void> {
@@ -214,9 +214,12 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
   const chosen = p.looks.filter((l) => looks.includes(l.id))
   // A part that is left out in one look mustn't change where the camera stands: all looks lie exactly on top of each other
   const seen = Object.values(p.parts).filter((x) => chosen.some((l) => !l.hidden.includes(x.id))).flatMap((x) => s.boxOf(x) ?? [])
-  const views = around(p.camera, seen, size.width / size.height, way)
+  const views = around(p.camera, seen, size.width / size.height, way, s.boxes.value.values())
+  const rows = views.length / way.steps
+  // Without a backdrop the picture is as see-through as with that choice
+  const clear = transparent || light.backdrop === 'none'
   return run(`Making ${chosen.length * views.length} pictures`, async (signal, onProgress, preview) => {
-    const type = (await writesWebp()) ? 'image/webp' : transparent ? 'image/png' : 'image/jpeg'
+    const type = (await writesWebp()) ? 'image/webp' : clear ? 'image/png' : 'image/jpeg'
     const pictures: string[] = []
     await s.theStage()!.takeMany(
       { ...size, samples: QUALITY[quality].film, transparent, type, quality: 0.85, signal, onProgress },
@@ -236,7 +239,8 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
       ...size,
       background: transparent || light.backdrop !== 'color' ? null : light.backdropColor,
       soft: transparent || light.backdrop !== 'light',
-      ...way,
+      steps: way.steps,
+      rows,
       type,
       looks: chosen.map((l, i) => ({ name: l.name, pictures: pictures.slice(i * views.length, (i + 1) * views.length) })),
     })

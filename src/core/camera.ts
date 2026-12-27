@@ -32,6 +32,12 @@ export function sharpRange(c: Camera): { near: number; far: number } {
   return { near, far }
 }
 
+/** The line that points to the right of the picture, for a camera that looks from `back`. Straight from above there is none, so it is x. */
+export function levelOf(back: Vec3): Vec3 {
+  const side = cross([0, 1, 0], back)
+  return length(side) > 1e-9 ? normalize(side) : [1, 0, 0]
+}
+
 /** Moves the camera back along its own line until the whole box is in the picture. */
 export function frame(c: Camera, box: Box, aspect: number, space = 1.12): Camera {
   const target = middle(box)
@@ -39,7 +45,7 @@ export function frame(c: Camera, box: Box, aspect: number, space = 1.12): Camera
   if (size === 0) return c
   let back = sub(c.position, c.target)
   back = length(back) > 0 ? normalize(back) : normalize([0.5, 0.35, 1])
-  const level = Math.abs(back[1]) > 0.999 ? ([1, 0, 0] as Vec3) : normalize(cross([0, 1, 0], back))
+  const level = levelOf(back)
   const up = cross(back, level)
   const tanV = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
   const tanH = tanV * aspect
@@ -73,7 +79,7 @@ export function orbit(c: Camera, turn: number, tilt: number): Camera {
 export function pan(c: Camera, dx: number, dy: number, aspect: number): Camera {
   const back = sub(c.position, c.target)
   const forward = normalize(scale(back, -1))
-  const right = normalize(cross(forward, [0, 1, 0]))
+  const right = levelOf(back)
   const up = cross(right, forward)
   const visible = 2 * length(back) * Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
   const by = add(scale(right, -dx * visible), scale(up, dy * visible))
@@ -100,7 +106,7 @@ export interface Ray {
 /** The ray through a point of the picture. x and y go from 0 to 1, from the top left. */
 export function rayAt(c: Camera, x: number, y: number, aspect: number): Ray {
   const forward = normalize(sub(c.target, c.position))
-  const right = Math.abs(forward[1]) > 0.99999 ? ([1, 0, 0] as Vec3) : normalize(cross(forward, [0, 1, 0]))
+  const right = levelOf(scale(forward, -1))
   const up = cross(right, forward)
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
   return { from: c.position, direction: normalize(add(forward, add(scale(right, (2 * x - 1) * t * aspect), scale(up, (1 - 2 * y) * t)))) }
@@ -109,7 +115,7 @@ export function rayAt(c: Camera, x: number, y: number, aspect: number): Ray {
 /** Where a point of the scene lands in the picture, or null when it is behind the camera. */
 export function project(c: Camera, p: Vec3, aspect: number): { x: number; y: number } | null {
   const forward = normalize(sub(c.target, c.position))
-  const right = Math.abs(forward[1]) > 0.99999 ? ([1, 0, 0] as Vec3) : normalize(cross(forward, [0, 1, 0]))
+  const right = levelOf(scale(forward, -1))
   const up = cross(right, forward)
   const d = sub(p, c.position)
   const ahead = dot(d, forward)
