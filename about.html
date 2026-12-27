@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>About Materialism</title>
+    <meta name="description" content="Materialism is a free, open source studio for product pictures. It reads STEP and IGES files, calculates light on your own graphics card and keeps your files on your computer." />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/about.css" />
+  </head>
+  <body>
+    <main>
+      <p><a class="mark" href="./">Materialism</a></p>
+      <h1>A photo studio for things that don't exist yet</h1>
+      <p>Open a CAD or 3D file, drag materials onto its parts, place the light and save the picture. The light is calculated ray by ray on your own graphics card. There is nothing to install.</p>
+      <p><a class="button" href="./">Open the studio</a></p>
+
+      <h2>Your files stay with you</h2>
+      <p>Files are opened by your browser and are never sent anywhere. The page isn't allowed to talk to any other address, and there is no account, no counting and no advertising. The project that you are working on is kept in this browser, so save it to a file when it matters.</p>
+
+      <h2>What it opens</h2>
+      <p>STEP, IGES and BREP from CAD programs. GLB, glTF, OBJ, STL, PLY, 3MF, FBX, USDZ and DAE from 3D programs. PNG, JPEG, WebP and SVG for labels, and HDR and EXR for light. When a CAD file changes, choose Update: parts keep their materials, labels and movements.</p>
+
+      <h2>What it can't do yet</h2>
+      <ul>
+        <li>It doesn't open the native files of SolidWorks, Creo, Fusion or Rhino. Export a STEP file there.</li>
+        <li>It doesn't open the files of other rendering programs.</li>
+        <li>A material has one pattern and no layers or node graph.</li>
+        <li>It renders on one computer, and a very large assembly can be too much for a browser tab.</li>
+        <li>There is no VR and no viewer for web shops.</li>
+      </ul>
+
+      <h2>What you need</h2>
+      <p>A computer with a graphics card and a current Chrome, Edge, Safari or Firefox. It is quickest with WebGPU. Without it, it uses WebGL 2, which is slower.</p>
+
+      <h2>Open source</h2>
+      <p>Materialism is free for any use, also for paid work, under the MIT or the Apache 2.0 licence. It is an <a href="https://openclone.sh">openclone</a> project by <a href="https://amirite.org">Amirite</a>, written with AI. It stands on <a href="https://github.com/pissang/mutracer">MuTracer</a> for the light, <a href="https://dev.opencascade.org">Open CASCADE</a> for CAD files and <a href="https://threejs.org">three.js</a> for 3D files. The colours of metals and glass come from measurements in <a href="https://physicallybased.info">Physically Based</a>. All licences are in <a href="./licences.txt">licences.txt</a>.</p>
+    </main>
+  </body>
+</html>

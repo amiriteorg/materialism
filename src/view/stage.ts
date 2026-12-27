@@ -1,0 +1,411 @@
+// The picture. It takes a project and shows it, and keeps everything that didn't change.
+import { GeometryAttribute as Attribute, Camera as TracedCamera, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, Render, RenderLoop, Texture } from '@meimu/mutracer'
+import type { RenderLoopStatus } from '@meimu/mutracer'
+import { fieldOfView, focusDistance, sensorHeight } from '../core/camera.ts'
+import { decalFrame, makeDecal, uprightFor } from '../core/decal.ts'
+import { linear } from '../core/color.ts'
+import { paintLight } from '../core/light.ts'
+import type { LightPicture } from '../core/light.ts'
+import { diagonal, emptyBox, invert, isEmpty, multiply, transformBox, union } from '../core/math.ts'
+import type { Box } from '../core/math.ts'
+import { lightBehind } from '../core/tone.ts'
+import { lightOf, lookOf } from '../core/project.ts'
+import type { Camera, Label, Light, Mat4, Material, Project } from '../core/types.ts'
+import type { Shape } from '../io/shape.ts'
+import { Surface, labelSurface } from './surface.ts'
+
+declare global {
+  /** Read by our patch for MuTracer, see build-patches.ts. */
+  var exactBackdrop: number[] | undefined
+}
+
+export interface Library {
+  shape(id: string): Shape | undefined
+  image(id: string): ImageBitmap | undefined
+  lightPicture(id: string): LightPicture | undefined
+}
+
+/** What is shown on top of the project for a moment, without being part of it. */
+export interface Passing {
+  /** Extra movement of parts, for the film. */
+  moved?: Map<string, Mat4>
+  /** A material held over a part before it is let go. */
+  trying?: { parts: string[]; material: Material } | null
+  /** Leaves the backdrop out, for a picture with a see-through background. */
+  clear?: boolean
+  /** While something is dragged: a coarser light picture that is quicker to make. */
+  quick?: boolean
+}
+
+export interface PictureJob {
+  width: number
+  height: number
+  samples: number
+  transparent: boolean
+  type: 'image/png' | 'image/jpeg' | 'image/webp'
+  onProgress?: (done: number) => void
+  signal?: AbortSignal
+}
+
+interface Shown {
+  mesh: Mesh
+  shape: string
+}
+
+interface ShownLabel {
+  mesh: Mesh
+  key: string
+  material: OpenPBRMaterial
+  last: { image?: ImageBitmap; tint?: string | null }
+}
+
+// The three curves differ in how bright they make the same light. The level brings a grey card to about the same grey.
+const TONES = { film: { curve: 'aces', level: 0.8 }, true: { curve: 'linear', level: 0.7 }, soft: { curve: 'agx', level: 1 } } as const
+
+const MORE = 6
+
+export class Stage {
+  readonly engine: Engine
+  readonly loop: RenderLoop
+  private readonly library: Library
+  private readonly scene = { meshes: [] as Mesh[], lights: [] as EnvironmentLight[], background: [0, 0, 0, 0] as [number, number, number, number] | undefined }
+  private readonly camera = new TracedCamera({ projection: 'perspective' })
+  private readonly geometries = new Map<string, Geometry>()
+  private readonly surfaces = new Map<string, Surface>()
+  private readonly parts = new Map<string, Shown>()
+  private readonly labels = new Map<string, ShownLabel>()
+  private readonly trying = new Surface()
+  private readonly floor: Mesh
+  private lit: { light: Light; quick: boolean; size: number; under: LightPicture | undefined } | null = null
+  private project: Project | null = null
+  private passing: Passing = {}
+  private pictureWidth = 1024
+  /** The box around everything that is visible, in the scene. */
+  bounds: Box = emptyBox()
+
+  constructor(canvas: HTMLCanvasElement, library: Library) {
+    this.library = library
+    this.engine = new Engine({ canvas, shaderPrefetch: 'editing' })
+    this.engine.scene = this.scene
+    this.engine.camera = this.camera
+    this.camera.metersPerUnit = 0.001
+    this.loop = new RenderLoop(this.engine, { final: { maxSamples: 400, bounces: 10, batchSamples: true, clamping: 40, transmissiveOutputAlphaMin: 0 } })
+    const floorMaterial = new OpenPBRMaterial({ shadowCatcher: true, baseColor: [0.5, 0.5, 0.5], specularRoughness: 1 })
+    this.floor = new Mesh(plane(), floorMaterial)
+  }
+
+  /** Starts the graphics card, and then the picture. */
+  async start(): Promise<void> {
+    await this.engine.init()
+    if (this.withoutFilter) this.loop.final.maxSamples *= MORE
+    else void this.denoise(this.loop.final, 'progressive')
+    this.loop.start()
+  }
+
+  /** The noise filter needs WebGPU. Without it a picture is only clean after many more samples. */
+  get withoutFilter(): boolean {
+    return this.engine.backend === 'webgl'
+  }
+
+  private async denoise(render: Render, schedule: 'progressive' | 'converged'): Promise<void> {
+    if (this.withoutFilter) return
+    try {
+      await render.setDenoiser({ type: 'oidn', model: 'standard', schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
+    } catch {
+      await render.setDenoiser({ type: 'jnlm', schedule })
+    }
+  }
+
+  get status(): RenderLoopStatus {
+    return this.loop.status
+  }
+
+  setSize(width: number, height: number): void {
+    const { canvas } = this.engine.display
+    if (canvas.width !== width || canvas.height !== height) this.engine.display.setSize(width, height)
+  }
+
+  show(project: Project, passing: Passing = {}): void {
+    this.project = project
+    this.passing = passing
+    this.showParts(project, passing)
+    this.showLabels(project)
+    this.showLight(lightOf(project), passing.quick ?? false)
+    this.showCamera(project.camera, project.picture.width / project.picture.height)
+  }
+
+  private geometry(id: string): Geometry | null {
+    let g = this.geometries.get(id)
+    if (!g) {
+      const s = this.library.shape(id)
+      if (!s || s.indices.length === 0) return null
+      g = toGeometry(s)
+      this.geometries.set(id, g)
+    }
+    return g
+  }
+
+  private surface(m: Material): Surface {
+    let s = this.surfaces.get(m.id)
+    if (!s) {
+      s = new Surface()
+      this.surfaces.set(m.id, s)
+    }
+    s.set(m, m.image ? this.library.image(m.image) : undefined)
+    return s
+  }
+
+  private showParts(p: Project, passing: Passing): void {
+    const look = lookOf(p)
+    const hidden = new Set(look.hidden)
+    const tried = new Set(passing.trying?.parts)
+    if (passing.trying) this.trying.set(passing.trying.material, passing.trying.material.image ? this.library.image(passing.trying.material.image) : undefined)
+    const meshes: Mesh[] = []
+    this.bounds = emptyBox()
+    for (const part of Object.values(p.parts)) {
+      const geometry = this.geometry(part.shape)
+      const material = p.materials[look.assign[part.id] ?? '']
+      if (!geometry || !material) continue
+      const surface = tried.has(part.id) ? this.trying : this.surface(material)
+      let shown = this.parts.get(part.id)
+      if (!shown) {
+        shown = { mesh: new Mesh(geometry, surface.material), shape: part.shape }
+        this.parts.set(part.id, shown)
+      }
+      if (shown.shape !== part.shape) {
+        shown.mesh.geometry = geometry
+        shown.shape = part.shape
+      }
+      if (shown.mesh.materials[0] !== surface.material) shown.mesh.materials = [surface.material]
+      const moved = passing.moved?.get(part.id)
+      const matrix = moved ? multiply(moved, part.matrix) : part.matrix
+      setMatrix(shown.mesh, matrix)
+      shown.mesh.visible = !hidden.has(part.id)
+      meshes.push(shown.mesh)
+      if (shown.mesh.visible) this.bounds = union(this.bounds, transformBox(matrix, this.library.shape(part.shape)!.box))
+    }
+    for (const id of this.parts.keys()) if (!p.parts[id]) this.parts.delete(id)
+    for (const id of this.surfaces.keys()) if (!p.materials[id]) this.surfaces.delete(id)
+    for (const id of this.geometries.keys()) if (!this.library.shape(id)) this.geometries.delete(id)
+    this.pending = meshes
+  }
+
+  private pending: Mesh[] = []
+
+  private showLabels(p: Project): void {
+    const look = lookOf(p)
+    const meshes = this.pending
+    const on = new Map<string, number>()
+    for (const label of p.labels) {
+      const part = p.parts[label.part]
+      const image = this.library.image(label.image)
+      const shape = part && this.library.shape(part.shape)
+      if (!part || !image || !shape) continue
+      // Later labels lie on top of earlier ones
+      const layer = (on.get(part.id) ?? 0) + 1
+      on.set(part.id, layer)
+      const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, layer, part.matrix.slice(0, 12)])
+      let shown = this.labels.get(label.id)
+      if (shown?.key !== key) {
+        const geometry = this.labelGeometry(label, shape, part.matrix, layer)
+        if (!geometry) continue
+        const material = shown?.material ?? new OpenPBRMaterial()
+        if (shown) shown.mesh.geometry = geometry
+        shown = { mesh: shown?.mesh ?? new Mesh(geometry, material), key, material, last: shown?.last ?? {} }
+        this.labels.set(label.id, shown)
+      }
+      labelSurface(shown.material, label, image, shown.last)
+      const moved = this.passing.moved?.get(part.id)
+      setMatrix(shown.mesh, moved ? multiply(moved, part.matrix) : part.matrix)
+      shown.mesh.visible = !look.hidden.includes(part.id)
+      meshes.push(shown.mesh)
+    }
+    const kept = new Set(p.labels.map((l) => l.id))
+    for (const id of this.labels.keys()) if (!kept.has(id)) this.labels.delete(id)
+    const light = lightOf(p)
+    if (light.shadow > 0 && light.backdrop !== 'light' && !isEmpty(this.bounds)) {
+      const size = diagonal(this.bounds) * 30
+      setMatrix(this.floor, [size, 0, 0, 0, 0, 1, 0, 0, 0, 0, size, 0, (this.bounds.min[0] + this.bounds.max[0]) / 2, this.floorHeight(p) - size * 2e-7, (this.bounds.min[2] + this.bounds.max[2]) / 2, 1])
+      meshes.push(this.floor)
+    }
+    const now = this.scene.meshes
+    if (now.length !== meshes.length || meshes.some((m, i) => m !== now[i])) this.scene.meshes = meshes
+  }
+
+  /** The product stands still while its parts move in the film, so the floor doesn't follow them. */
+  private floorHeight(p: Project): number {
+    if (!this.passing.moved) return this.bounds.min[1]
+    let low = Infinity
+    const hidden = new Set(lookOf(p).hidden)
+    for (const part of Object.values(p.parts)) {
+      const s = this.library.shape(part.shape)
+      if (s && !hidden.has(part.id)) low = Math.min(low, transformBox(part.matrix, s.box).min[1])
+    }
+    return Math.min(low, this.bounds.min[1])
+  }
+
+  private labelGeometry(label: Label, shape: Shape, matrix: Mat4, layer: number): Geometry | null {
+    const frame = decalFrame(label.normal, label.angle, uprightFor(invert(matrix)))
+    const lift = Math.max(0.01, label.width * 0.0004) * layer
+    const d = makeDecal(shape, label.at, frame, label.width, label.width / label.ratio, lift)
+    if (d.indices.length === 0) return null
+    return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })
+  }
+
+  private showLight(light: Light, quick: boolean): void {
+    const under = light.image ? this.library.lightPicture(light.image) : undefined
+    const size = quick ? 512 : this.pictureWidth
+    const last = this.lit
+    const same =
+      last &&
+      last.quick === quick &&
+      last.size === size &&
+      last.under === under &&
+      (last.light === light ||
+        (last.light.lamps === light.lamps && last.light.sky === light.sky && last.light.ground === light.ground && last.light.ambient === light.ambient && last.light.brightness === light.brightness && last.light.turn === light.turn))
+    if (!same) {
+      const painted = paintLight(light, size, size / 2, under)
+      const map = new Texture({ data: painted.data, width: painted.width, height: painted.height })
+      if (this.scene.lights[0]) this.scene.lights[0].map = map
+      else this.scene.lights = [new EnvironmentLight({ map })]
+    }
+    this.lit = { light, quick, size, under }
+    const display = this.engine.display
+    const tone = TONES[light.tone]
+    display.toneMapping = tone.curve
+    display.toneMappingExposure = 2 ** light.exposure * tone.level
+    if (light.backdrop === 'color' && !this.passing.clear) {
+      const exact = linear(light.backdropColor)
+      globalThis.exactBackdrop = exact
+      this.scene.background = [...lightBehind(light.tone, exact, display.toneMappingExposure), 1]
+    } else this.scene.background = light.backdrop === 'light' ? undefined : [0, 0, 0, 0]
+    display.shadowCatcherAlpha = light.shadow
+  }
+
+  private showCamera(c: Camera, aspect: number): void {
+    const t = this.camera
+    t.position = [...c.position]
+    t.lookAt([...c.target])
+    t.fov = fieldOfView(c.lens, aspect)
+    t.aspect = aspect
+    t.sensorHeight = sensorHeight(aspect)
+    t.fStop = c.fstop
+    t.focusDistance = focusDistance(c)
+    const far = Math.hypot(...c.position.map((x, i) => x - c.target[i]!))
+    t.near = far / 1000
+    t.far = far * 1000
+  }
+
+  /** Makes a finished picture of its own size, beside the one on the screen. */
+  async take(project: Project, job: PictureJob, passing: Passing = {}): Promise<Blob> {
+    let out: Blob | null = null
+    await this.takeMany(job, 1, () => ({ project, passing }), async (blob) => void (out = blob))
+    return out!
+  }
+
+  /** Several pictures of the same size, one after the other: the frames of a film. */
+  async takeMany(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (picture: Blob, index: number) => Promise<void>): Promise<void> {
+    const before = this.project
+    const passed = this.passing
+    this.loop.stop()
+    const samples = job.samples * (this.withoutFilter ? MORE : 1)
+    const render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0 })
+    this.pictureWidth = 2048
+    try {
+      await this.denoise(render, 'converged')
+      for (let i = 0; i < count; i++) {
+        job.signal?.throwIfAborted()
+        const { project, passing } = at(i)
+        this.show({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
+        this.engine.update()
+        await render.converge({
+          samples,
+          ...(job.signal ? { signal: job.signal } : {}),
+          onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
+        })
+        await use(await finish(await this.engine.display.toBlob(render), job, lightOf(project)), i)
+      }
+    } finally {
+      render.dispose()
+      this.pictureWidth = 1024
+      if (before) this.show(before, passed)
+      if (this.keepsGoing) this.loop.start()
+    }
+  }
+
+  /** Off for a stage that only takes pictures and never shows one. */
+  keepsGoing = true
+
+  dispose(): void {
+    this.loop.dispose()
+    this.engine.dispose()
+  }
+}
+
+/**
+ * The last touch. The noise filter can shift an even backdrop by one step in 255, and "pure white" has to be pure white in
+ * print, so those points get the exact colour back. JPEG has no see-through parts and gets white behind them.
+ */
+async function finish(blob: Blob, job: PictureJob, light: Light): Promise<Blob> {
+  const flat = light.backdrop === 'color' && !job.transparent
+  if (!flat && job.type === 'image/png') return blob
+  const image = await createImageBitmap(blob)
+  const canvas = new OffscreenCanvas(image.width, image.height)
+  const g = canvas.getContext('2d', { willReadFrequently: true })!
+  if (!flat && job.type === 'image/jpeg') {
+    g.fillStyle = '#ffffff'
+    g.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  g.drawImage(image, 0, 0)
+  image.close()
+  if (flat) {
+    const n = parseInt(light.backdropColor.slice(1), 16)
+    const rows = 512
+    for (let y = 0; y < canvas.height; y += rows) {
+      const px = g.getImageData(0, y, canvas.width, Math.min(rows, canvas.height - y))
+      snap(px.data, canvas.width, [(n >> 16) & 255, (n >> 8) & 255, n & 255], (row) => y + row === 0 || y + row === canvas.height - 1)
+      g.putImageData(px, 0, y)
+    }
+  }
+  return canvas.convertToBlob({ type: job.type, quality: 0.94 })
+}
+
+/** At the very edge of the picture the filter can be off by a few steps, so that row gets more leeway. */
+export function snap(px: Uint8ClampedArray, width: number, [r, g, b]: [number, number, number], isEdge: (row: number) => boolean): void {
+  for (let i = 0, x = 0, row = 0; i < px.length; i += 4) {
+    const by = x === 0 || x === width - 1 || isEdge(row) ? 4 : 1
+    if (Math.abs(px[i]! - r) <= by && Math.abs(px[i + 1]! - g) <= by && Math.abs(px[i + 2]! - b) <= by) {
+      px[i] = r
+      px[i + 1] = g
+      px[i + 2] = b
+    }
+    if (++x === width) {
+      x = 0
+      row++
+    }
+  }
+}
+
+function toGeometry(s: Shape): Geometry {
+  return new Geometry({
+    position: new Attribute(s.positions, 3),
+    normal: new Attribute(s.normals, 3),
+    indices: new Attribute(s.indices, 1),
+    ...(s.uvs ? { uv: new Attribute(s.uvs, 2) } : {}),
+  })
+}
+
+function plane(): Geometry {
+  return new Geometry({
+    position: new Attribute(new Float32Array([-1, 0, -1, -1, 0, 1, 1, 0, 1, 1, 0, -1]), 3),
+    normal: new Attribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), 3),
+    uv: new Attribute(new Float32Array([0, 0, 0, 1, 1, 1, 1, 0]), 2),
+    indices: new Attribute(new Uint32Array([0, 1, 2, 0, 2, 3]), 1),
+  })
+}
+
+function setMatrix(mesh: Mesh, m: Mat4): void {
+  const t = mesh.transform as unknown as number[]
+  for (let i = 0; i < 16; i++) t[i] = m[i]!
+}
+

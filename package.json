@@ -1,0 +1,35 @@
+{
+  "name": "materialism",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Put real materials on your 3D model, light it, and save the picture. In the browser.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --test 'tests/**/*.test.ts'",
+    "test:window": "node tests/window.ts",
+    "test:build": "npm run build && node tests/build.ts",
+    "check": "tsc --noEmit && node --test 'tests/**/*.test.ts'"
+  },
+  "dependencies": {
+    "@fontsource-variable/instrument-sans": "6.0.0",
+    "@meimu/mutracer": "0.4.0",
+    "@preact/signals": "2.12.0",
+    "occt-import-js": "0.0.23",
+    "preact": "11.3.0",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/three": "0.188.0",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

@@ -1,0 +1,15 @@
+@import '@fontsource-variable/instrument-sans/wdth.css';
+:root { color-scheme: dark; background: #0e0e0f; color: #dcdcde; font: 17px/1.55 'Instrument Sans Variable', system-ui, sans-serif }
+body { margin: 0 }
+main { max-width: 640px; margin: 0 auto; padding: 28px 24px 96px }
+.mark { font-size: 20px; font-weight: 650; font-stretch: 84%; color: #ececec; text-decoration: none }
+h1 { font-size: clamp(34px, 7vw, 54px); line-height: 1.04; font-weight: 600; font-stretch: 82%; letter-spacing: -.02em; margin: 72px 0 20px; color: #f4f4f4; text-wrap: balance }
+h2 { font-size: 20px; font-weight: 600; margin: 48px 0 8px; color: #f4f4f4 }
+p, ul { margin: 0 0 14px }
+ul { padding-left: 1.1em }
+li { margin-bottom: 6px }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: #6d6d72 }
+a:hover { text-decoration-color: currentColor }
+.button { display: inline-block; margin-top: 10px; padding: 11px 20px; border-radius: 9px; background: #f2c230; color: #171300; font-weight: 600; text-decoration: none }
+.button:hover { background: #ffd14a }
+:focus-visible { outline: 2px solid #f2c230; outline-offset: 3px; border-radius: 4px }

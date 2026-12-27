@@ -1,0 +1,235 @@
+// What a project holds. Everything here is plain data that can be written as JSON: the picture, the undo steps and the
+// saved file all come from it. Shapes and images are large, so they live beside it and are named by an id.
+//
+// Units: lengths are millimetres, angles are degrees, colours are sRGB in the form #rrggbb. Y points up.
+
+export type Vec3 = [number, number, number]
+/** A 4x4 matrix, column by column, as WebGPU and three.js have it. */
+export type Mat4 = number[]
+
+export interface Project {
+  format: 1
+  name: string
+  files: ModelFile[]
+  parts: Record<string, Part>
+  tree: Node[]
+  materials: Record<string, Material>
+  labels: Label[]
+  looks: Look[]
+  look: string
+  lights: Light[]
+  light: string
+  camera: Camera
+  shots: Shot[]
+  shot: string | null
+  picture: Picture
+  film: Film
+}
+
+/** A file that was opened. Its parts can be updated from a newer version of it. */
+export interface ModelFile {
+  id: string
+  name: string
+  /** The rotation and size that were chosen when it was opened. */
+  up: 'y' | 'z'
+  scale: number
+}
+
+export interface Part {
+  id: string
+  file: string
+  name: string
+  /** The names from the top of the file down to this part. It is how a newer file is matched. */
+  path: string[]
+  shape: string
+  matrix: Mat4
+  /** The colour the CAD program gave it. */
+  color?: string
+}
+
+/** A row in the list of parts: a group, or a part. */
+export interface Node {
+  id: string
+  name: string
+  part?: string
+  children: Node[]
+}
+
+export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'leather' | 'weave' | 'knit' | 'carbon' | 'hammered' | 'wood' | 'image'
+
+export interface Material {
+  id: string
+  name: string
+  family: string
+  color: string
+  metal: number
+  rough: number
+  ior: number
+  /** A clear lacquer over it. */
+  coat: number
+  coatRough: number
+  /** How much light passes through, 0 to 1. */
+  clear: number
+  /** The depth in mm at which clear material has the colour above. 0 colours only the surface. */
+  depth: number
+  /** Splits light into colours, 0 to 1. */
+  dispersion: number
+  /** Light that goes in and comes out again nearby: skin, wax, soft plastic. */
+  soft: number
+  softDepth: number
+  /** Fine hairs that catch the light at the edges: cloth, velvet. */
+  fuzz: number
+  fuzzColor: string
+  /** The thickness of an oil or oxide film in nanometres. 0 is none. */
+  film: number
+  /** Light it gives off. */
+  glow: number
+  /** Rounds sharp edges by this many mm, in the light only. */
+  edge: number
+  finish: Finish
+  /** The size of the finish's pattern in mm, and how deep it looks, 0 to 1. */
+  finishSize: number
+  finishDepth: number
+  finishAngle: number
+  /** A picture for the finish 'image'. */
+  image?: string
+  /** 'box' lays the pattern on from six sides at its real size. 'uv' uses the model's own map. */
+  mapping: 'box' | 'uv'
+}
+
+/** One version of the product: which part has which material, and which parts are left out. */
+export interface Look {
+  id: string
+  name: string
+  assign: Record<string, string>
+  hidden: string[]
+}
+
+export interface Label {
+  id: string
+  name: string
+  part: string
+  image: string
+  /** Where it sits on the part, in the part's own space, and the direction away from the surface. */
+  at: Vec3
+  normal: Vec3
+  /** Turned around that direction. */
+  angle: number
+  /** The width in mm. The height follows from the picture. */
+  width: number
+  ratio: number
+  metal: number
+  rough: number
+  coat: number
+  /** Paints the shape of the picture in one colour, for a printed or stamped logo. */
+  tint: string | null
+  glow: number
+}
+
+export type LampShape = 'box' | 'round'
+
+/** A lamp in the light picture around the product. */
+export interface Lamp {
+  id: string
+  name: string
+  shape: LampShape
+  /** 0 is in front (+Z), 90 is to the right (+X). */
+  turn: number
+  /** 90 is straight above. */
+  height: number
+  /** How large it looks from the product, in degrees. */
+  width: number
+  tall: number
+  /** Turns the lamp itself. */
+  roll: number
+  /** How far its edge fades, 0 to 1. */
+  softness: number
+  /** Gets weaker towards one side, 0 to 1. */
+  falloff: number
+  power: number
+  color: string
+  on: boolean
+}
+
+/** How bright parts are drawn: 'film' rolls them off, 'true' keeps every colour as it is, 'soft' is flat and gentle. */
+export type Tone = 'film' | 'true' | 'soft'
+
+export type Backdrop = 'color' | 'light' | 'none'
+
+export interface Light {
+  id: string
+  name: string
+  lamps: Lamp[]
+  /** The light that comes from everywhere: above, and below. */
+  sky: string
+  ground: string
+  ambient: number
+  /** A light picture from a file, under the lamps. */
+  image: string | null
+  imageName: string
+  brightness: number
+  turn: number
+  backdrop: Backdrop
+  backdropColor: string
+  shadow: number
+  /** In stops: 1 is twice as bright. */
+  exposure: number
+  tone: Tone
+}
+
+export interface Camera {
+  position: Vec3
+  target: Vec3
+  /** The focal length in mm on a 36 x 24 mm camera. */
+  lens: number
+  /** The f-number. 0 keeps everything sharp. */
+  fstop: number
+  /** The point that is sharp. Without one it is the target. */
+  focus: Vec3 | null
+}
+
+export interface Shot {
+  id: string
+  name: string
+  camera: Camera
+  look: string
+  light: string
+  /** A small JPEG as a data address, for the list of shots. */
+  thumb?: string
+}
+
+export interface Picture {
+  width: number
+  height: number
+  dpi: number
+  samples: number
+  format: 'png' | 'jpeg' | 'webp'
+  transparent: boolean
+}
+
+export interface Move {
+  id: string
+  name: string
+  parts: string[]
+  kind: 'slide' | 'spin'
+  axis: Vec3
+  /** mm for 'slide', degrees for 'spin'. */
+  amount: number
+  /** For 'spin': the point it turns around. Without one it is the middle of the parts. */
+  pivot: Vec3 | null
+  /** When it starts and ends, in seconds. */
+  from: number
+  to: number
+  /** Goes back afterwards, over the same time. */
+  back: boolean
+}
+
+export interface Film {
+  seconds: number
+  fps: number
+  /** Full turns of the camera around the product. 0 keeps it still. */
+  turns: number
+  /** How far the parts come apart at the middle of the film, 0 to 2. */
+  apart: number
+  moves: Move[]
+}

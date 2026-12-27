@@ -1,0 +1,244 @@
+// The light picture: a full view around the product, as bright as the lamps in it. The renderer lights the product with
+// it, and polished parts show it as their reflection.
+import { linear } from './color.ts'
+import { newId } from './id.ts'
+import { add, clamp, cross, degrees, dot, normalize, radians, scale, sub } from './math.ts'
+import type { Lamp, Light, Vec3 } from './types.ts'
+
+/** The direction from the product to a lamp. */
+export function toDirection(turn: number, height: number): Vec3 {
+  const h = radians(height)
+  const t = radians(turn)
+  return [Math.cos(h) * Math.sin(t), Math.sin(h), Math.cos(h) * Math.cos(t)]
+}
+
+export function toAngles(d: Vec3): { turn: number; height: number } {
+  const n = normalize(d)
+  return { turn: degrees(Math.atan2(n[0], n[2])), height: degrees(Math.asin(clamp(n[1], -1, 1))) }
+}
+
+/**
+ * Where a lamp has to hang so that its reflection appears on the clicked spot: the way the eye's ray would bounce off it.
+ * `normal` may point to either side of the surface.
+ */
+export function lampFor(eye: Vec3, spot: Vec3, normal: Vec3): { turn: number; height: number } {
+  const view = normalize(sub(spot, eye))
+  let n = normalize(normal)
+  if (dot(n, view) > 0) n = scale(n, -1)
+  return toAngles(sub(view, scale(n, 2 * dot(view, n))))
+}
+
+/** Where a direction lies in the light picture, from 0 to 1 across and down. The front (+Z) is in the middle. */
+export function toPicture(turn: number, height: number): { x: number; y: number } {
+  return { x: (((turn / 360 + 0.5) % 1) + 1) % 1, y: (90 - height) / 180 }
+}
+
+export function fromPicture(x: number, y: number): { turn: number; height: number } {
+  return { turn: (x - 0.5) * 360, height: 90 - y * 180 }
+}
+
+interface Ready {
+  forward: Vec3
+  right: Vec3
+  up: Vec3
+  halfW: number
+  halfH: number
+  round: boolean
+  soft: number
+  falloff: number
+  color: Vec3
+  minCos: number
+}
+
+function ready(lamp: Lamp): Ready {
+  const forward = toDirection(lamp.turn, lamp.height)
+  const level: Vec3 = Math.abs(forward[1]) > 0.999 ? [Math.cos(radians(lamp.turn)), 0, -Math.sin(radians(lamp.turn))] : normalize(cross([0, 1, 0], forward))
+  const straight = cross(forward, level)
+  const c = Math.cos(radians(lamp.roll))
+  const s = Math.sin(radians(lamp.roll))
+  const right = add(scale(level, c), scale(straight, s))
+  const up = add(scale(straight, c), scale(level, -s))
+  const halfW = Math.tan(radians(clamp(lamp.width, 0.5, 170) / 2))
+  const halfH = Math.tan(radians(clamp(lamp.tall, 0.5, 170) / 2))
+  const corner = lamp.shape === 'round' ? Math.max(halfW, halfH) : Math.hypot(halfW, halfH)
+  return {
+    forward,
+    right,
+    up,
+    halfW,
+    halfH,
+    round: lamp.shape === 'round',
+    soft: clamp(lamp.softness, 0, 1),
+    falloff: clamp(lamp.falloff, 0, 1),
+    color: scale(linear(lamp.color), Math.max(0, lamp.power)),
+    minCos: 1 / Math.hypot(1, corner),
+  }
+}
+
+/** How much of a lamp is seen in one direction, 0 to 1. Outside the lamp it is 0. */
+function strength(l: Ready, facing: number, d0: number, d1: number, d2: number): number {
+  const x = (d0 * l.right[0] + d1 * l.right[1] + d2 * l.right[2]) / facing / l.halfW
+  const y = (d0 * l.up[0] + d1 * l.up[1] + d2 * l.up[2]) / facing / l.halfH
+  const out = l.round ? Math.hypot(x, y) : Math.max(Math.abs(x), Math.abs(y))
+  if (out >= 1) return 0
+  // A softbox has a thin edge even when it is hard, so that it doesn't look cut out with scissors
+  const edge = clamp((1 - out) / (0.02 + 0.98 * l.soft), 0, 1)
+  const fade = edge * edge * (3 - 2 * edge)
+  return fade * (1 - l.falloff * clamp(0.5 - y / 2, 0, 1))
+}
+
+export interface LightPicture {
+  width: number
+  height: number
+  /** Red, green, blue and 1 for each point, from the top row down. */
+  data: Float32Array
+}
+
+/** Paints the light picture. `under` is a picture from a file, in the same form and any size. */
+export function paintLight(light: Light, width: number, height: number, under?: LightPicture | null): LightPicture {
+  const data = new Float32Array(width * height * 4)
+  const lamps = light.lamps.filter((l) => l.on && l.power > 0).map(ready)
+  const sky = scale(linear(light.sky), light.ambient)
+  const ground = scale(linear(light.ground), light.ambient)
+  const sines = new Float32Array(width)
+  const cosines = new Float32Array(width)
+  for (let x = 0; x < width; x++) {
+    const t = ((x + 0.5) / width - 0.5) * 2 * Math.PI
+    sines[x] = Math.sin(t)
+    cosines[x] = Math.cos(t)
+  }
+  const shift = under ? (light.turn / 360) * under.width : 0
+  for (let y = 0; y < height; y++) {
+    const h = Math.PI / 2 - ((y + 0.5) / height) * Math.PI
+    const d1 = Math.sin(h)
+    const flat = Math.cos(h)
+    // From the ground's colour to the sky's, quickly at the horizon
+    const t = clamp(0.5 + d1 * 1.6, 0, 1)
+    const s = t * t * (3 - 2 * t)
+    const r0 = ground[0] + (sky[0] - ground[0]) * s
+    const g0 = ground[1] + (sky[1] - ground[1]) * s
+    const b0 = ground[2] + (sky[2] - ground[2]) * s
+    const row = under ? Math.min(under.height - 1, Math.floor(((y + 0.5) / height) * under.height)) * under.width : 0
+    for (let x = 0; x < width; x++) {
+      let r = r0
+      let g = g0
+      let b = b0
+      if (under) {
+        const from = ((((Math.floor(((x + 0.5) / width) * under.width - shift)) % under.width) + under.width) % under.width) + row
+        r += under.data[from * 4]! * light.brightness
+        g += under.data[from * 4 + 1]! * light.brightness
+        b += under.data[from * 4 + 2]! * light.brightness
+      }
+      const d0 = flat * sines[x]!
+      const d2 = flat * cosines[x]!
+      for (const l of lamps) {
+        const facing = d0 * l.forward[0] + d1 * l.forward[1] + d2 * l.forward[2]
+        if (facing < l.minCos) continue
+        const a = strength(l, facing, d0, d1, d2)
+        if (a <= 0) continue
+        // A lamp hangs in front of what is behind it
+        const keep = 1 - Math.min(1, a * 1.5)
+        r = r * keep + l.color[0] * a
+        g = g * keep + l.color[1] * a
+        b = b * keep + l.color[2] * a
+      }
+      const i = (y * width + x) * 4
+      data[i] = r
+      data[i + 1] = g
+      data[i + 2] = b
+      data[i + 3] = 1
+    }
+  }
+  return { width, height, data }
+}
+
+const lamp = (name: string, turn: number, height: number, width: number, tall: number, power: number, more: Partial<Lamp> = {}): Lamp => ({
+  id: newId('lamp'),
+  name,
+  shape: 'box',
+  turn,
+  height,
+  width,
+  tall,
+  roll: 0,
+  softness: 0.25,
+  falloff: 0,
+  power,
+  color: '#ffffff',
+  on: true,
+  ...more,
+})
+
+export const newLamp = (at: { turn: number; height: number }, name = 'Lamp'): Lamp => lamp(name, at.turn, at.height, 24, 24, 12, { shape: 'round', softness: 0.6 })
+
+const base = (name: string, lamps: Lamp[], more: Partial<Light> = {}): Light => ({
+  id: newId('light'),
+  name,
+  lamps,
+  sky: '#dfe5ea',
+  ground: '#8f8d8a',
+  ambient: 0.35,
+  image: null,
+  imageName: '',
+  brightness: 1,
+  turn: 0,
+  backdrop: 'color',
+  backdropColor: '#c9c8c5',
+  shadow: 0.8,
+  exposure: 0,
+  tone: 'film',
+  ...more,
+})
+
+/** Four studios to start from. */
+export const STUDIOS: { id: string; name: string; make: () => Light }[] = [
+  {
+    id: 'daylight',
+    name: 'Big window',
+    make: () =>
+      base('Big window', [
+        lamp('Window', -58, 34, 78, 62, 5.5, { color: '#f4f8ff', falloff: 0.35, softness: 0.15 }),
+        lamp('Ceiling', 20, 82, 70, 60, 2.6, { softness: 0.6 }),
+        lamp('White card', 78, 8, 46, 60, 1.1, { softness: 0.5, color: '#fff6ea' }),
+      ]),
+  },
+  {
+    id: 'softboxes',
+    name: 'Two softboxes',
+    make: () =>
+      base(
+        'Two softboxes',
+        [
+          lamp('Key', -46, 38, 36, 58, 11, { falloff: 0.3, softness: 0.12 }),
+          lamp('Strip', 82, 16, 9, 84, 15, { softness: 0.12 }),
+          lamp('Overhead', 5, 78, 84, 26, 5.5, { softness: 0.3 }),
+        ],
+        { ambient: 0.12, backdropColor: '#8d8f92' },
+      ),
+  },
+  {
+    id: 'rim',
+    name: 'Dark with edges of light',
+    make: () =>
+      base(
+        'Dark with edges of light',
+        [
+          lamp('Left edge', -118, 14, 11, 92, 26, { softness: 0.15 }),
+          lamp('Right edge', 118, 14, 11, 92, 26, { softness: 0.15 }),
+          lamp('Top', 0, 86, 96, 14, 11, { softness: 0.3 }),
+          lamp('Front', -22, 30, 30, 20, 1.6, { softness: 0.8 }),
+        ],
+        { ambient: 0.02, backdropColor: '#17181a', shadow: 0.9 },
+      ),
+  },
+  {
+    id: 'tent',
+    name: 'Light tent',
+    make: () =>
+      base(
+        'Light tent',
+        [lamp('Above', 0, 80, 120, 110, 2.4, { softness: 0.8 }), lamp('Left', -80, 12, 70, 90, 1.8, { softness: 0.7 }), lamp('Right', 80, 12, 70, 90, 1.5, { softness: 0.7 })],
+        { ambient: 0.75, sky: '#ffffff', ground: '#e9e8e5', backdropColor: '#ffffff', shadow: 0.55 },
+      ),
+  },
+]
