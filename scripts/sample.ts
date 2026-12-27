@@ -23,7 +23,7 @@ const made = await o.page.evaluate(
     const put = (re: RegExp, id: string): void => void (p = edit.assignPreset(p, by(re), lab.materials.preset(id)))
     const dress = (list: [RegExp, string][]): void => list.forEach(([re, id]) => put(re, id))
     dress([
-      [/^Case$/, 'oak'], [/^Front plate$/, 'aluminium-blasted'], [/^Grille$/, 'plastic-black'], [/ring$/, 'steel-polished'], [/^Speaker/, 'plastic-black'],
+      [/^Case$/, 'oak-natural'], [/^Front plate$/, 'aluminium-brushed'], [/^Grille$/, 'plastic-black'], [/ring$/, 'steel-polished'], [/^Speaker/, 'plastic-black'],
       [/^Dial plate/, 'plastic-white'], [/^Dial marks/, 'plastic-black'], [/^Dial pointer/, 'plastic-red'], [/^Dial glass/, 'glass-clear'], [/^Knob/, 'aluminium-brushed'],
       [/^Button left/, 'plastic-red'], [/^Button middle/, 'anodised-blue'], [/^Button right/, 'plastic-black'], [/^Strap$/, 'leather-tan'], [/mount/, 'steel-polished'],
       [/^Foot/, 'rubber-black'], [/^Screw/, 'steel-polished'], [/^Socket/, 'plastic-black'], [/^Lamp/, 'glow-red'],
@@ -63,18 +63,17 @@ const made = await o.page.evaluate(
 
     lab.stage.show(p)
     const bounds = lab.stage.bounds
-    const from = (position: Vec3, more: Partial<Project['camera']> = {}, space = 1.12): Project['camera'] => ({ ...lab.frame({ ...p.camera, position, target: [0, 0, 0], lens: 85 }, bounds, 1.5, space), ...more })
-    const light = lab.light.STUDIOS[1]!.make()
-    light.backdropColor = '#b9b7b2'
+    const from = (position: Vec3, more: Partial<Project['camera']> = {}, space = 1.06): Project['camera'] => ({ ...lab.frame({ ...p.camera, position, target: [0, 0, 0], lens: 85 }, bounds, 1.5, space), ...more })
+    const light = lab.light.studio('soft').make()
     p = { ...edit.useLight(p, light), camera: from([-190, 90, 430]) }
-    p = edit.addShot(p, 'Front')
+    p = edit.addShot(p, 'Hero')
     p = { ...p, camera: from([330, 210, 300]) }
     p = edit.addShot(p, 'From above')
     const knob = lab.shapes.get(p.parts[by(/^Knob$/)[0]!]!.shape)!.box
     const spot: Vec3 = [(knob.min[0] + knob.max[0]) / 2, (knob.min[1] + knob.max[1]) / 2 - 6, knob.max[2]]
     p = { ...p, camera: { position: [spot[0] - 95, spot[1] + 62, spot[2] + 210], target: [spot[0] - 4, spot[1] - 4, spot[2] - 6], lens: 100, fstop: 5.6, focus: spot } }
     p = edit.addShot(p, 'Dial')
-    const dark = lab.light.STUDIOS[2]!.make()
+    const dark = lab.light.studio('rim').make()
     dark.lamps = dark.lamps.map((l) => (l.name === 'Front' ? { ...l, power: 1.2 } : l))
     p = { ...edit.useLight({ ...p, look: p.looks[1]!.id }, dark), camera: from([-250, 60, 380]) }
     p = edit.addShot(p, 'Night')
