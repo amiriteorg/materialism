@@ -45,6 +45,8 @@ export interface PictureJob {
   samples: number
   transparent: boolean
   type: 'image/png' | 'image/jpeg' | 'image/webp'
+  /** For JPEG and WebP, 0 to 1. */
+  quality?: number
   onProgress?: (done: number) => void
   signal?: AbortSignal
 }
@@ -396,7 +398,7 @@ async function finish(blob: Blob, job: PictureJob, light: Light): Promise<Blob> 
       g.putImageData(px, 0, y)
     }
   }
-  return canvas.convertToBlob({ type: job.type, quality: 0.94 })
+  return canvas.convertToBlob({ type: job.type, quality: job.quality ?? 0.94 })
 }
 
 /** At the very edge of the picture the filter can be off by a few steps, so that row gets more leeway. */

@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { crc32, deflateSync } from 'node:zlib'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Download, Page } from 'playwright-core'
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { openPage } from '../scripts/browser.ts'
@@ -853,6 +854,67 @@ const jobs: [string, () => Promise<void>][] = [
         for (const other of pictures.slice(0, i)) assert.ok((await measure(one, undefined, other)).change > 1, `${names[i]} is there twice`)
       }
       console.log(`    12 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+    },
+  ],
+  [
+    'web: a page with a product that visitors turn',
+    async () => {
+      await sampleAgain()
+      await settle(8)
+      await button('Save picture').click()
+      await page.getByRole('radio', { name: 'For a website' }).click()
+      await page.getByRole('switch', { name: 'Graphite' }).uncheck()
+      await page.getByRole('combobox', { name: 'Pictures in one turn' }).selectOption('24')
+      await page.getByRole('combobox', { name: 'Width in pixels' }).selectOption('800')
+      await page.getByRole('radio', { name: 'Draft' }).click()
+      await shot('9-web')
+      const t0 = Date.now()
+      const file = await saved(() => button('Save the page').click(), 400000)
+      assert.equal(file.name, 'Table radio.html')
+      console.log(`    48 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s, ${(file.bytes.length / 1e6).toFixed(1)} MB`)
+      const visitor = await page.context().newPage()
+      const wrong: string[] = []
+      visitor.on('console', (m) => void (m.type() === 'error' && wrong.push(m.text())))
+      visitor.on('pageerror', (e) => void wrong.push(e.message))
+      visitor.on('request', (r) => void (/^(file|data):/.test(r.url()) || wrong.push(`asked for ${r.url()}`)))
+      try {
+        await visitor.setViewportSize({ width: 900, height: 700 })
+        await visitor.goto(pathToFileURL(file.path).href)
+        const product = visitor.getByRole('slider', { name: 'Table radio' })
+        const turned = (): Promise<string | null> => product.getAttribute('aria-valuetext')
+        await visitor.waitForFunction(() => document.querySelector('canvas')!.getContext('2d')!.getImageData(400, 260, 1, 1).data[3] === 255)
+        const now = async (): Promise<Buffer> => {
+          await visitor.waitForTimeout(400)
+          return visitor.screenshot({ path: join(folder, `9-web-${await turned()}.png`) })
+        }
+        const front = await now()
+        assert.ok((await measure(front)).spread > 15, 'the page is empty')
+        // Three pictures to the right, and held still before letting go, so it isn't thrown
+        await visitor.mouse.move(400, 300)
+        await visitor.mouse.down()
+        await visitor.mouse.move(400 + (900 / 24) * 3, 300, { steps: 6 })
+        await visitor.waitForTimeout(120)
+        await visitor.mouse.up()
+        assert.equal(await turned(), '45°')
+        const right = await now()
+        assert.ok((await measure(right, undefined, front)).change > 5, 'the product has to turn')
+        // Turned to the right, the oak side of the radio comes to where the black grille was
+        const brown = async (x: Buffer, region: Region): Promise<number> => { const [r, , b] = (await measure(x, region)).color; return r - b }
+        assert.ok((await brown(front, [0.3, 0.4, 0.42, 0.6])) < 20 && (await brown(right, [0.3, 0.4, 0.42, 0.6])) > 50, 'the oak has to come in on the left')
+        await visitor.keyboard.press('Home')
+        assert.equal(await turned(), '0°')
+        // Without the edge, where the line around the chosen part of the page is
+        assert.ok((await measure(await now(), [0.1, 0.1, 0.9, 0.8], front)).change < 0.5, 'Home brings back the first picture')
+        await visitor.keyboard.press('ArrowLeft')
+        assert.equal(await turned(), '345°')
+        await visitor.keyboard.press('Home')
+        await visitor.getByRole('button', { name: 'Clay' }).click()
+        assert.ok((await measure(await now(), undefined, front)).change > 5, 'another look')
+        assert.equal(await visitor.getByRole('button').count(), 2)
+        assert.deepEqual(wrong, [])
+      } finally {
+        await visitor.close()
+      }
     },
   ],
   [

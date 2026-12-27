@@ -170,12 +170,15 @@ export function setMode(m: Mode): void {
 
 // Where things are
 
+export function boxOf(part: Part): Box | null {
+  const s = assets.shapes.get(part.shape)
+  return s ? transformBox(part.matrix, s.box) : null
+}
 export const boxes = computed<Map<string, Box>>(() => {
-  const p = project.value
   const out = new Map<string, Box>()
-  for (const part of Object.values(p.parts)) {
-    const s = assets.shapes.get(part.shape)
-    if (s && !hiddenParts.value.has(part.id)) out.set(part.id, transformBox(part.matrix, s.box))
+  for (const part of Object.values(project.value.parts)) {
+    const box = hiddenParts.value.has(part.id) ? null : boxOf(part)
+    if (box) out.set(part.id, box)
   }
   return out
 })

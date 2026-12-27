@@ -263,6 +263,7 @@ dialog footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 
 dialog footer .button { min-height: 38px }
 dialog .button.main { min-height: 38px; padding: 0 18px }
 .fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px }
+.fields.two { grid-template-columns: 1fr 1fr }
 .field { display: grid; gap: 4px; color: var(--dim); font-size: 12px }
 .field input, .field select { font-size: 14px; color: var(--text); min-height: 34px; min-width: 0; background-color: var(--room); border: 1px solid var(--line); border-radius: 7px; padding: 0 10px; font-variant-numeric: tabular-nums; appearance: none; user-select: text }
 .sizes { display: flex; gap: 16px; margin-top: -8px }

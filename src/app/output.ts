@@ -1,12 +1,15 @@
 // Finished pictures and films.
 import { signal } from '@preact/signals'
 import { zip } from 'three/examples/jsm/libs/fflate.module.js'
+import { around } from '../core/around.ts'
+import type { Around } from '../core/around.ts'
 import { filmAt, frameCount } from '../core/film.ts'
 import * as edit from '../core/project.ts'
 import type { Picture, Project } from '../core/types.ts'
 import { writeMp4 } from '../io/mp4.ts'
 import type { Sample } from '../io/mp4.ts'
 import { withDpi } from '../io/png.ts'
+import { turningPage } from '../io/turning.ts'
 import * as s from './store.ts'
 
 export interface Job {
@@ -175,5 +178,69 @@ export function saveFilm(quality: Quality, height: number, asPictures: boolean):
     const bytes = writeMp4({ ...size, fps: film.fps, avcC, samples })
     s.give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'video/mp4' }), `${p.name}.mp4`)
     s.say('The film is in your downloads')
+  })
+}
+
+/** The size of the pictures that visitors turn. */
+export function turningSize(p: Project, long: number): { width: number; height: number } {
+  const a = p.picture.width / p.picture.height
+  return a >= 1 ? { width: long, height: Math.round(long / a) } : { width: Math.round(long * a), height: long }
+}
+
+/** Not every browser can write WebP. The ones that can't give a PNG instead. */
+async function writesWebp(): Promise<boolean> {
+  const canvas = new OffscreenCanvas(1, 1)
+  canvas.getContext('2d')
+  return (await canvas.convertToBlob({ type: 'image/webp' })).type === 'image/webp'
+}
+
+const base64 = (blob: Blob): Promise<string> =>
+  new Promise((done, failed) => {
+    const r = new FileReader()
+    r.onload = () => done((r.result as string).split(',')[1]!)
+    r.onerror = () => failed(r.error)
+    r.readAsDataURL(blob)
+  })
+
+/** A name that also works as an address: no # and no %. */
+export const turningName = (p: Project): string => `${p.name.replace(/[\\/:*?"<>|#%]/g, '-')}.html`
+
+/** The product from all around in every chosen look, as one page that visitors can turn. */
+export function saveTurning(quality: Quality, looks: string[], long: number, way: Around): Promise<void> {
+  const p = s.project.value
+  const size = turningSize(p, long)
+  const { transparent } = p.picture
+  const light = edit.lightOf(p)
+  const chosen = p.looks.filter((l) => looks.includes(l.id))
+  // A part that is left out in one look mustn't change where the camera stands: all looks lie exactly on top of each other
+  const seen = Object.values(p.parts).filter((x) => chosen.some((l) => !l.hidden.includes(x.id))).flatMap((x) => s.boxOf(x) ?? [])
+  const views = around(p.camera, seen, size.width / size.height, way)
+  return run(`Making ${chosen.length * views.length} pictures`, async (signal, onProgress, preview) => {
+    const type = (await writesWebp()) ? 'image/webp' : transparent ? 'image/png' : 'image/jpeg'
+    const pictures: string[] = []
+    await s.theStage()!.takeMany(
+      { ...size, samples: QUALITY[quality].film, transparent, type, quality: 0.85, signal, onProgress },
+      chosen.length * views.length,
+      (i) => {
+        const { camera, turned } = views[i % views.length]!
+        return { project: { ...p, look: chosen[Math.floor(i / views.length)]!.id, camera }, passing: { turned } }
+      },
+      async (blob) => {
+        preview(blob)
+        pictures.push(await base64(blob))
+      },
+    )
+    const page = turningPage({
+      name: p.name,
+      language: navigator.language,
+      ...size,
+      background: transparent || light.backdrop !== 'color' ? null : light.backdropColor,
+      soft: transparent || light.backdrop !== 'light',
+      ...way,
+      type,
+      looks: chosen.map((l, i) => ({ name: l.name, pictures: pictures.slice(i * views.length, (i + 1) * views.length) })),
+    })
+    s.give(new Blob([page], { type: 'text/html' }), turningName(p))
+    s.say('The page is in your downloads. Open it and drag the product')
   })
 }

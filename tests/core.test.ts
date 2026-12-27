@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { around, tilts } from '../src/core/around.ts'
 import { fieldOfView, focusDistance, frame, orbit, pan, project, rayAt, sharpRange, withLens, zoom } from '../src/core/camera.ts'
 import { hex, linear, parseColor } from '../src/core/color.ts'
 import { decalFrame, makeDecal } from '../src/core/decal.ts'
@@ -451,4 +452,51 @@ test('a brighter backdrop colour needs brighter light behind it, in every tone',
     const half = lightBehind(tone, linear('#d08040'), 2)
     near(half[0], r / 2, 1e-6)
   }
+})
+
+const corners = (b: Box): Vec3[] => Array.from({ length: 8 }, (_, i) => [i & 1 ? b.max[0] : b.min[0], i & 2 ? b.max[1] : b.min[1], i & 4 ? b.max[2] : b.min[2]])
+
+test('a product that visitors turn is whole in every picture, as large as it can be', () => {
+  // Long and flat, so from the side it needs much more room than from the front
+  const long: Box = { min: [-20, 0, -150], max: [20, 40, 150] }
+  const c = frame({ ...camera, position: [0, 60, 900], target: [0, 20, 0] }, long, 1.5)
+  const views = around(c, [long], 1.5, { steps: 24, rows: 3 })
+  assert.equal(views.length, 72)
+  let widest = 0
+  for (const { camera: v } of views)
+    for (const at of corners(long)) {
+      const p = project(v, at, 1.5)!
+      assert.ok(p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1, `${p.x}, ${p.y}`)
+      widest = Math.max(widest, Math.abs(p.x - 0.5), Math.abs(p.y - 0.5))
+    }
+  assert.ok(widest > 0.45, `the product is small: ${widest}`)
+  // All from the same distance, or the product would grow and shrink while it turns
+  const far = views.map((v) => distance(v.camera.position, v.camera.target))
+  for (const d of far) near(d, far[0]!, 1e-6)
+})
+
+test('a product that is cut off on purpose stays as close as it is', () => {
+  const b: Box = { min: [-100, -100, -100], max: [100, 100, 100] }
+  const c: Camera = { ...camera, position: [0, 0, 250], target: [0, 0, 0] }
+  for (const v of around(c, [b], 1.5, { steps: 8, rows: 1 })) near(distance(v.camera.position, v.camera.target), 250, 1e-6)
+})
+
+test('the first picture of a turn is the one on the screen, and each next one stands further to the right', () => {
+  const b: Box = { min: [-10, -10, -10], max: [10, 10, 10] }
+  const c: Camera = { ...camera, position: [0, 0, 600], target: [0, 0, 0] }
+  const [first, second, ...more] = around(c, [b], 1.5, { steps: 4, rows: 1 })
+  same(first!.camera.position, c.position)
+  assert.equal(first!.turned, 0)
+  same(second!.camera.position, [600, 0, 0], 1e-6)
+  assert.deepEqual([second!.turned, ...more.map((v) => v.turned)], [90, 180, 270])
+})
+
+test('higher rows go up in equal steps and never over the top', () => {
+  assert.deepEqual(tilts({ ...camera, position: [0, 0, 100], target: [0, 0, 0] }, 3), [0, 22, 44])
+  const high = tilts({ ...camera, position: [0, 100, 100], target: [0, 0, 0] }, 3)
+  near(45 + high[2]!, 80, 1e-9)
+  assert.deepEqual(tilts({ ...camera, position: [0, 100, 0], target: [0, 0, 0] }, 3), [0, 0, 0])
+  const b: Box = { min: [-10, -10, -10], max: [10, 10, 10] }
+  const up = around({ ...camera, position: [0, 0, 600], target: [0, 0, 0] }, [b], 1.5, { steps: 4, rows: 2 })
+  assert.ok(up[4]!.camera.position[1] > 200 && up[4]!.camera.position[2] > 500, String(up[4]!.camera.position))
 })
