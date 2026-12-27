@@ -81,11 +81,12 @@ export const PRESETS: Preset[] = [
   metal('silver', 'Silver', SILVER, 0.08),
   metal('metal-hammered', 'Copper, hammered', COPPER, 0.16, { finish: 'hammered', finishSize: 16, finishDepth: 0.6 }),
 
-  plastic('plastic-white', 'White, matt', '#eceae6', 0.42, { finish: 'grain', finishSize: 5, finishDepth: 0.18, soft: 0.25, softDepth: 1.2 }),
+  // Light that goes into white plastic is hardly seen at the size of a product, and the picture took four times as long with it
+  plastic('plastic-white', 'White, matt', '#eceae6', 0.42, { finish: 'grain', finishSize: 5, finishDepth: 0.18 }),
   plastic('plastic-grey', 'Grey, matt', '#8b8d8f', 0.45, { finish: 'grain', finishSize: 5, finishDepth: 0.22 }),
   plastic('plastic-black', 'Black, matt', '#1c1d1f', 0.45, { finish: 'grain', finishSize: 5, finishDepth: 0.25 }),
   plastic('plastic-black-gloss', 'Black, gloss', '#121315', 0.04),
-  plastic('plastic-white-gloss', 'White, gloss', '#f1f0ed', 0.05, { soft: 0.3, softDepth: 1.2 }),
+  plastic('plastic-white-gloss', 'White, gloss', '#f1f0ed', 0.05),
   plastic('plastic-red', 'Red, gloss', '#b3201d', 0.08),
   plastic('plastic-yellow', 'Yellow, satin', '#e5b11c', 0.26),
   plastic('plastic-sage', 'Sage, matt', '#9aa68f', 0.48, { finish: 'grain', finishSize: 5, finishDepth: 0.2 }),

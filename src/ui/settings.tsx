@@ -104,7 +104,7 @@ function MaterialSettings({ m }: { m: Material }) {
             <Slider label="Splits light into colours" value={m.dispersion} min={0} max={1} times={100} onInput={(dispersion) => set({ dispersion })} />
           </Section>
           <Section title="Special">
-            <Slider label="Light inside" value={m.soft} min={0} max={1} times={100} hint="Light goes in and comes out again nearby, as in silicone, wax and skin" onInput={(soft) => set({ soft })} />
+            <Slider label="Light inside" value={m.soft} min={0} max={1} times={100} hint="Light goes in and comes out again nearby, as in silicone, wax and skin. The picture takes longer" onInput={(soft) => set({ soft })} />
             {m.soft > 0 && <Slider label="How far inside" value={m.softDepth} min={0.1} max={20} curve={2} unit="mm" onInput={(softDepth) => set({ softDepth })} />}
             <Slider label="Fine hairs" value={m.fuzz} min={0} max={1} times={100} hint="Cloth and velvet get light along their edges" onInput={(fuzz) => set({ fuzz })} />
             {m.fuzz > 0 && <ColorField label="Colour of the hairs" value={m.fuzzColor} onInput={(fuzzColor) => set({ fuzzColor })} />}
