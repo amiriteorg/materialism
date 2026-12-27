@@ -220,9 +220,9 @@ function Lamps() {
         <header>
           <h2>Backdrop</h2>
         </header>
-        <Choice label="Backdrop" value={light.backdrop} options={[['color', 'Colour'], ['light', 'The light'], ['none', 'Nothing']]} onChange={(backdrop) => set({ backdrop })} />
+        <Choice label="Backdrop" value={light.backdrop} options={[['color', 'Colour'], ['light', 'The light'], ['none', 'Nothing']]} onChange={(backdrop) => s.change(edit.changeLight(p, { backdrop }))} />
         {light.backdrop === 'color' && <ColorField label="Colour" value={light.backdropColor} onInput={(backdropColor) => set({ backdropColor })} />}
-        {light.backdrop === 'color' && <Slider label="Fade" value={light.fade} min={0} max={1} hint="Darker away from the product, as on a studio wall" onInput={(fade) => set({ fade })} />}
+        {light.backdrop === 'color' && !s.theStage()?.withoutFilter && <Slider label="Fade" value={light.fade} min={0} max={1} hint="Darker away from the product, as on a studio wall" onInput={(fade) => set({ fade })} />}
         {light.backdrop !== 'light' && <Slider label="Shadow" value={light.shadow} min={0} max={1} hint="The shadow on the floor" onInput={(shadow) => set({ shadow })} />}
       </section>
     </>
@@ -236,7 +236,7 @@ function Cameras() {
       <section class="cameras">
         <header>
           <h2>Cameras</h2>
-          <button type="button" class="icon" aria-label="Keep this view" title="Keep this view. A camera remembers the look and the light too" onClick={s.addShot}>
+          <button type="button" class="icon" aria-label="Keep this view" title="Keep this view. A camera remembers the look and the light too" disabled={s.saving.value} onClick={s.addShot}>
             <Plus />
           </button>
         </header>
@@ -249,9 +249,9 @@ function Cameras() {
                 <button type="button" class="thumb" onClick={() => s.openShot(x.id)} aria-pressed={on} aria-label={`Open ${x.name}`}>
                   {x.thumb && <img src={x.thumb} alt="" />}
                 </button>
-                <Name value={x.name} label="Name of the camera" onChange={(name) => s.change(edit.renameShot(p, x.id, name))} />
+                <Name value={x.name} label="Name of the camera" onClick={() => s.openShot(x.id)} onChange={(name) => s.change(edit.renameShot(p, x.id, name))} />
                 {on && !edit.shotIsNow(p, x.id) && (
-                  <button type="button" class="text" title="Keep the camera, look and light as they are now" onClick={() => s.updateShot(x.id)}>
+                  <button type="button" class="text" title="Keep the camera, look and light as they are now" disabled={s.saving.value} onClick={() => s.updateShot(x.id)}>
                     Update
                   </button>
                 )}

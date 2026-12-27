@@ -180,6 +180,7 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .shot:hover .late, .shot:focus-within .late { display: inline-grid }
 .thumb { width: 66px; height: 44px; border-radius: 5px; overflow: hidden; flex: none; background: var(--field) }
 .thumb::after { content: ''; position: absolute; inset: 0 90px 0 0 }
+.shot > .name { position: relative; z-index: 1 }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block }
 
 /* The picture */
@@ -417,14 +418,19 @@ progress::-moz-progress-bar { background: var(--orange) }
   .corner.right { right: 10px }
   .tools { bottom: 12px }
   .progress { bottom: auto; top: 52px; right: 10px }
-  .aim { top: 52px }
+  .aim { top: 86px; white-space: normal; width: max-content; max-width: calc(100% - 20px) }
   .nothing { position: absolute; left: 50%; top: calc(94px + 39vw); padding: 14px 20px; width: max-content }
   .nothing p { display: none }
   .busy { left: 50% }
-  .late { opacity: 1 }
-  .shot .late { display: inline-grid }
   .menu { left: 12px }
   .note, .working { bottom: 12px; right: auto; left: 12px; translate: none }
+  .working { max-width: calc(100vw - 24px) }
+  .working > div { flex: 1; width: 200px; min-width: 0 }
+}
+/* Without a mouse nothing waits for one to come by */
+@media (max-width: 760px), (pointer: coarse) {
+  .late { opacity: 1 }
+  .shot .late { display: inline-grid }
 }
 @media (pointer: coarse) {
   .icon { min-width: 38px; min-height: 38px }

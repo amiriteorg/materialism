@@ -1,17 +1,17 @@
 // The picture. It takes a project and shows it, and keeps everything that didn't change.
 import { GeometryAttribute as Attribute, Camera as TracedCamera, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, Render, RenderLoop, Texture } from '@meimu/mutracer'
 import type { RenderLoopStatus } from '@meimu/mutracer'
-import { fieldOfView, focusDistance, sensorHeight } from '../core/camera.ts'
+import { fieldOfView, focusDistance, sensorHeight, standBack } from '../core/camera.ts'
 import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
 import { forRenderer, paintLight } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, transform, transformBox, transformNormal, union } from '../core/math.ts'
+import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
 import { lightBehind } from '../core/tone.ts'
 import { lightOf, lookOf } from '../core/project.ts'
-import type { Grade, Label, Lamp, Light, Mat4, Material, Project, Vec3 } from '../core/types.ts'
+import type { Grade, Label, Lamp, Light, Mat4, Material, Project } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Surface, labelSurface } from './surface.ts'
 
@@ -373,19 +373,15 @@ export class Stage {
     const half = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2) * y
     t.projection = c.parallel ? 'orthographic' : 'perspective'
     if (c.parallel) {
-      // From where nothing of the product is behind the camera, however close it seems. Not further: a ray that comes from
-      // far away meets thin parts less exactly
-      const out = c.position.map((v, i) => (v - c.target[i]!) / far) as Vec3
-      const { min, max } = this.bounds
-      const front = isEmpty(this.bounds) ? 0 : out.reduce((sum, d, i) => sum + Math.max(d * (min[i]! - c.target[i]!), d * (max[i]! - c.target[i]!)), 0)
-      const back = front + (isEmpty(this.bounds) ? far : 1.5 * diagonal(this.bounds))
-      t.position = c.target.map((v, i) => v + out[i]! * back) as Vec3
+      const { position, room } = standBack(c, this.bounds)
+      t.position = position
       t.top = half * far
       t.right = (t.top * aspect * x) / y
       t.bottom = -t.top
       t.left = -t.right
-      t.near = 0.001 * back
-      t.far = 1000 * (far + Math.abs(back))
+      t.near = 0.001 * room
+      t.far = 1000 * (far + distance(position, c.target) + room)
+      t.lookAt(add(position, sub(c.target, c.position)))
     } else {
       t.position = [...c.position]
       t.fov = degrees(2 * Math.atan(half))
@@ -393,8 +389,8 @@ export class Stage {
       t.sensorHeight = sensorHeight(aspect) * y
       t.near = far / 1000
       t.far = far * 1000
+      t.lookAt([...c.target])
     }
-    t.lookAt([...c.target])
     t.fStop = c.fstop
     t.focusDistance = focusDistance(c)
   }

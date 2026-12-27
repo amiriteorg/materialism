@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { around, tilts } from '../src/core/around.ts'
-import { fieldOfView, focusDistance, frame, orbit, pan, project, rayAt, sharpRange, withLens, zoom } from '../src/core/camera.ts'
+import { eyeFor, fieldOfView, focusDistance, frame, lookAt, orbit, pan, project, rayAt, sharpRange, standBack, withLens, zoom } from '../src/core/camera.ts'
 import { hex, linear, parseColor } from '../src/core/color.ts'
 import { decalFrame, makeDecal } from '../src/core/decal.ts'
 import { apartDirections, cameraAt, filmCamera, frameCount, partsAt, progress } from '../src/core/film.ts'
@@ -12,7 +12,7 @@ import { studio, forRenderer, fromPicture, lampFor, newLamp, paintLight, toDirec
 import { add, cross, distance, dot, identity, invert, length, middle, multiply, normalize, rotation, scale, sub, transform, transformBox, translation } from '../src/core/math.ts'
 import type { Box } from '../src/core/math.ts'
 import { pick } from '../src/core/pick.ts'
-import { newProject, whereverTheCameraIs } from '../src/core/project.ts'
+import { SIDES, newProject, sizeWith, whereverTheCameraIs } from '../src/core/project.ts'
 import { lightBehind } from '../src/core/tone.ts'
 import type { Camera, Film, Mat4, Move, Vec3 } from '../src/core/types.ts'
 
@@ -523,4 +523,42 @@ test('higher rows go up in equal steps and never over the top', () => {
   const b: Box = { min: [-10, -10, -10], max: [10, 10, 10] }
   const up = around({ ...camera, position: [0, 0, 600], target: [0, 0, 0] }, [b], 1.5, { steps: 4, rows: 2 })
   assert.ok(up[4]!.camera.position[1] > 200 && up[4]!.camera.position[2] > 500, String(up[4]!.camera.position))
+})
+
+test('a camera with parallel lines has all of the product before it, wherever it looks', () => {
+  const box: Box = { min: [-100, 0, -40], max: [100, 120, 40] }
+  const start: Camera = { ...frame({ ...camera, parallel: true }, box, 1.5), parallel: true }
+  const places = [start, orbit(pan(zoom(start, 2.5, 1, 1e6), -1.2, 0, 1.5), 90, 0), orbit(pan(start, 3, -2, 1.5), -120, 40), zoom(start, 0.01, 1, 1e6), { ...start, position: add(start.position, scale(sub(start.position, start.target), 5)), target: add(start.target, scale(sub(start.position, start.target), 5)) }]
+  for (const c of places) {
+    const ahead = normalize(sub(c.target, c.position))
+    const { position, room } = standBack(c, box)
+    for (let i = 0; i < 8; i++) {
+      const corner: Vec3 = [box[i & 1 ? 'max' : 'min'][0], box[i & 2 ? 'max' : 'min'][1], box[i & 4 ? 'max' : 'min'][2]]
+      assert.ok(dot(sub(corner, position), ahead) >= room - 1e-6, `a corner is behind it, by ${dot(sub(corner, position), ahead)}`)
+    }
+    // Only along its own line, so the picture stays the same
+    near(length(cross(sub(position, c.target), ahead)), 0, 1e-6)
+  }
+})
+
+test('with parallel lines a lamp shines back from a flat side the same way everywhere, and the view keeps its side', () => {
+  const c: Camera = { position: [0, 0, 20], target: [0, 0, 0], lens: 85, fstop: 0, focus: null, parallel: true }
+  for (const spot of [[0, 0, 30], [50, 0, 30], [-80, 40, 30]] as Vec3[]) {
+    const at = lampFor(eyeFor(c, spot), spot, [0, 0, 1])
+    near(at.turn, 0)
+    near(at.height, 0)
+    const next = lookAt(c, spot)
+    same(next.target, spot)
+    same(sub(next.position, next.target), [0, 0, 20])
+  }
+  same(eyeFor({ ...c, parallel: false }, [50, 0, 30]), [0, 0, 20])
+})
+
+test('a picture keeps its shape between the smallest and the largest size', () => {
+  assert.deepEqual(sizeWith(1.5, 1200), { width: 1200, height: 800 })
+  assert.deepEqual(sizeWith(16 / 9, 10922), { width: 8192, height: 4608 })
+  assert.deepEqual(sizeWith(16 / 9, 8192 * (16 / 9)), { width: 8192, height: 4608 })
+  assert.deepEqual(sizeWith(9 / 16, 8192), { width: 4608, height: 8192 })
+  assert.deepEqual(sizeWith(16 / 9, 64), { width: 114, height: 64 })
+  for (const ratio of [0.001, 1000]) for (const n of Object.values(sizeWith(ratio, 500))) assert.ok(n >= SIDES.least && n <= SIDES.most)
 })

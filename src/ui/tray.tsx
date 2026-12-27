@@ -194,7 +194,7 @@ function Views() {
       <ul class="tiles" onWheel={sideways}>
         {views.value.map((v) => {
           const c = real.value.get(v.id)
-          return <Tile key={v.id} name={v.name} on={!!c && sameCamera({ ...c, focus: p.camera.focus }, p.camera)} image={scouted.value.get(`view ${v.id}`)} onClick={() => c && s.mayMove() && s.look({ ...p, camera: c })} />
+          return <Tile key={v.id} name={v.name} on={!!c && sameCamera({ ...c, focus: p.camera.focus }, p.camera)} image={scouted.value.get(`view ${v.id}`)} onClick={() => c && s.mayMove() && s.look({ ...p, camera: { ...c, focus: p.camera.focus } })} />
         })}
       </ul>
     </div>
@@ -317,6 +317,7 @@ function FilmStrip() {
                 s.change(edit.setFilm(s.project.value, { moves: s.project.value.film.moves.map((x) => (x.id === d.id ? { ...x, from, to } : x)) }), 'move')
               }}
               onPointerUp={() => { drag.current = null; s.rest() }}
+              onPointerCancel={() => { drag.current = null; s.rest() }}
             >
               {m.name}
             </button>

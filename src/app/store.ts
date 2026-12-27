@@ -725,8 +725,9 @@ export function useStudio(id: string): void {
 // Shots
 
 /** The picture as it is now, small, and without what lies around it. The canvas itself is empty again as soon as it has been shown. */
-async function smallPicture(width: number): Promise<HTMLCanvasElement | undefined> {
-  if (!stage) return undefined
+async function smallPicture(width: number, behind: string | null): Promise<HTMLCanvasElement | undefined> {
+  // A picture that is being made has the renderer to itself
+  if (!stage || saving.value) return undefined
   try {
     const { x, y } = stage.spread
     const image = await createImageBitmap(await stage.engine.display.toBlob(stage.loop.final))
@@ -735,9 +736,10 @@ async function smallPicture(width: number): Promise<HTMLCanvasElement | undefine
     c.width = width
     c.height = Math.round(width / (w / h))
     const g = c.getContext('2d', { willReadFrequently: true })!
-    const light = currentLight.value
-    g.fillStyle = light.backdrop === 'color' ? light.backdropColor : '#222222'
-    g.fillRect(0, 0, c.width, c.height)
+    if (behind) {
+      g.fillStyle = behind
+      g.fillRect(0, 0, c.width, c.height)
+    }
     g.imageSmoothingQuality = 'high'
     g.drawImage(image, (image.width - w) / 2, (image.height - h) / 2, w, h, 0, 0, c.width, c.height)
     image.close()
@@ -749,7 +751,8 @@ async function smallPicture(width: number): Promise<HTMLCanvasElement | undefine
 }
 
 async function thumbnail(): Promise<string | undefined> {
-  const c = await smallPicture(168)
+  const light = currentLight.value
+  const c = await smallPicture(168, light.backdrop === 'color' ? light.backdropColor : '#222222')
   if (!c) return undefined
   const g = c.getContext('2d')!
   const px = g.getImageData(0, 0, c.width, c.height)
@@ -761,8 +764,10 @@ async function thumbnail(): Promise<string | undefined> {
 /** The picture before contrast, warmth and the rest, small: for the styles and the curve of its brightness. */
 export const plain = signal<{ url: string; px: ImageData } | null>(null)
 export async function readPlain(): Promise<void> {
-  const c = await smallPicture(256)
-  if (c) plain.value = { url: c.toDataURL('image/jpeg', 0.85), px: c.getContext('2d')!.getImageData(0, 0, c.width, c.height) }
+  const light = currentLight.value
+  const c = await smallPicture(256, light.backdrop === 'color' ? light.backdropColor : null)
+  // What nothing stands on has no brightness, and a WebP picture can say so
+  if (c) plain.value = { url: c.toDataURL('image/webp', 0.85), px: c.getContext('2d')!.getImageData(0, 0, c.width, c.height) }
 }
 
 const withThumb = (p: Project, id: string, thumb: string | undefined): Project => (thumb ? { ...p, shots: p.shots.map((s) => (s.id === id ? { ...s, thumb } : s)) } : p)

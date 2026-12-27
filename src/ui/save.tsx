@@ -24,7 +24,7 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const copied = useSignal<string | null>(null)
   const p = s.project.value
   const pic = p.picture
-  const set = (change: Partial<Picture>): void => s.change(edit.setPicture(p, change), 'picture')
+  const set = (change: Partial<Picture>): void => s.change(edit.setPicture(p, change))
   const looks = p.looks.filter((l) => !offLooks.value.includes(l.id))
   const rows = higher.value ? tilts(p.camera, 3).length : 1
   const count = what.value === 'web' ? looks.length * steps.value * rows : looks.length * p.shots.length

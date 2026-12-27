@@ -60,7 +60,8 @@ export function Slider({ label, value, min, max, step, unit = '', curve = 1, hin
   const from = min < 0 && max > 0 ? place(0) : 0
   const enter = (): void => {
     const n = typed === null ? NaN : Number(typed.replace(',', '.').replace(/[^\d.-]/g, ''))
-    if (Number.isFinite(n)) onInput(clamp(n, min, max))
+    // Who only comes by changes nothing
+    if (Number.isFinite(n) && typed !== value.toFixed(digits)) onInput(clamp(n, min, max))
     setTyped(null)
     rest()
   }
@@ -77,15 +78,14 @@ export function Slider({ label, value, min, max, step, unit = '', curve = 1, hin
         style={{ '--from': `${Math.min(from, at) * 100}%`, '--to': `${Math.max(from, at) * 100}%` }}
         aria-valuetext={`${value.toFixed(digits)} ${unit}`}
         onPointerDown={onStart}
+        onPointerUp={onEnd}
+        onPointerCancel={onEnd}
         onInput={(e) => onInput(clamp(round(min + (max - min) * Number(e.currentTarget.value) ** curve), min, max))}
         onDblClick={() => {
           if (from > 0) onInput(0)
           rest()
         }}
-        onChange={() => {
-          rest()
-          onEnd?.()
-        }}
+        onChange={rest}
       />
       <span class="number">
         <input
@@ -120,7 +120,7 @@ export function ColorField({ label, value, onInput }: { label: string; value: st
   const [typed, setTyped] = useState<string | null>(null)
   const enter = (): void => {
     const c = typed === null ? null : parseColor(typed)
-    if (c) onInput(c)
+    if (c && c.toUpperCase() !== value.toUpperCase()) onInput(c)
     setTyped(null)
     rest()
   }
@@ -148,10 +148,24 @@ export function ColorField({ label, value, onInput }: { label: string; value: st
 }
 
 export function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void }) {
+  // One of them has to be there for the keyboard, also when none is chosen
+  const first = options.some(([v]) => v === value) ? value : options[0]![0]
   return (
-    <div class="choice" role="radiogroup" aria-label={label}>
+    <div
+      class="choice"
+      role="radiogroup"
+      aria-label={label}
+      onKeyDown={(e) => {
+        const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+        if (!by) return
+        e.preventDefault()
+        const next = (options.findIndex(([v]) => v === value) + by + options.length) % options.length
+        onChange(options[next]![0])
+        ;(e.currentTarget.children[next] as HTMLElement).focus()
+      }}
+    >
       {options.map(([v, name]) => (
-        <button type="button" role="radio" aria-checked={v === value} key={v} onClick={() => onChange(v)}>
+        <button type="button" role="radio" aria-checked={v === value} tabIndex={v === first ? 0 : -1} key={v} onClick={() => onChange(v)}>
           {name}
         </button>
       ))}
@@ -221,7 +235,7 @@ export function NameField({ value, label, onDone }: { value: string; label: stri
 }
 
 /** A name that turns into a text field when you double-click it or press Enter on it. */
-export function Name({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) {
+export function Name({ value, onChange, label, onClick }: { value: string; onChange: (value: string) => void; label: string; onClick?: () => void }) {
   const [open, setOpen] = useState(false)
   if (open)
     return (
@@ -235,7 +249,7 @@ export function Name({ value, onChange, label }: { value: string; onChange: (val
       />
     )
   return (
-    <span class="name" role="button" tabIndex={0} aria-label={`${label}: ${value}. Press Enter to change it.`} title={`${value} (double-click to rename)`} onDblClick={() => setOpen(true)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setOpen(true) } }}>
+    <span class="name" role="button" tabIndex={0} aria-label={`${label}: ${value}. Press Enter to change it.`} title={`${value} (double-click to rename)`} onClick={onClick} onDblClick={() => setOpen(true)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setOpen(true) } }}>
       {value}
     </span>
   )

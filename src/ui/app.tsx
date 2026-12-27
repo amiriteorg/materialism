@@ -127,7 +127,7 @@ export function App() {
       else if (e.key === 'h' && s.chosenParts.value.length > 0) {
         const ids = s.chosenParts.value
         s.change(edit.hideParts(s.project.value, ids, !ids.every((id) => s.hiddenParts.value.has(id))))
-      } else if (e.key === ' ' && s.mode.value === 'film' && s.output.value !== 'still' && !(e.target as HTMLElement).closest('button')) {
+      } else if (e.key === ' ' && s.mode.value === 'film' && s.output.value !== 'still' && !(e.target as HTMLElement).closest('button, summary, input[type=checkbox]')) {
         e.preventDefault()
         s.playing.value = !s.playing.value
       } else if (e.key === 'Escape') {

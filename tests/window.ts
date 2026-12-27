@@ -100,6 +100,7 @@ const slide = async (label: string, value: string, panel = '.settings'): Promise
   await field.fill(value)
   await field.press('Enter')
 }
+const pattern = () => page.getByRole('combobox', { name: /^Pattern/ })
 /** The colours of a saved picture at some places, from 0 to 1. */
 const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: number; height: number; colors: number[][] }> =>
   page.evaluate(
@@ -143,7 +144,7 @@ async function seen(): Promise<Buffer> {
   return asShown()
 }
 /** Only the picture: without the buttons, the frame and the numbers that lie on top of it. */
-const asShown = (): Promise<Buffer> => sheet.screenshot({ style: '.corner, .tools, .progress, .aim, .corners, .part-name, .lines { visibility: hidden !important }' })
+const asShown = (): Promise<Buffer> => sheet.screenshot({ style: '.corner, .tools, .progress, .aim, .note, .corners, .part-name, .lines { visibility: hidden !important }' })
 /** The part of the picture around a place of the window. */
 async function around([x, y]: [number, number], size = 0.012): Promise<Region> {
   const b = (await sheet.boundingBox())!
@@ -732,11 +733,27 @@ const jobs: [string, () => Promise<void>][] = [
       await settle(100)
       await shot('12-parallel')
       const flat = await seen()
+      // Nearer or further along its own line it sees the same, also when it looks at a spot far in front of the product
+      const before = await store<unknown>('return s.project.value.camera')
+      await store(`return import('/src/core/math.ts').then((m) => { const p = s.project.value; const by = m.scale(m.normalize(m.sub(p.camera.position, p.camera.target)), 3 * m.diagonal(s.bounds.value)); s.look({ ...p, camera: { ...p.camera, position: m.add(p.camera.position, by), target: m.add(p.camera.target, by) } }) })`)
+      await settle(100)
+      const along = (await measure(await seen(), undefined, flat, 6)).change
+      assert.ok(along < 1, `the product is ${along} of 255 different when the camera looks at a spot before it`)
+      await store(`s.look({ ...s.project.value, camera: ${JSON.stringify(before)} })`)
       const place = await find('Case')
       // A click meets the part that is shown there
       await mode('Materials')
       await page.mouse.click(...place)
       assert.equal(await store('return s.project.value.parts[s.chosenParts.value[0]].name'), 'Case')
+      await page.keyboard.press('Escape')
+      // From close by a double-click brings a spot to the middle, and the camera stays on its side
+      await store('return import("/src/core/camera.ts").then((c) => s.look({ ...s.project.value, camera: c.zoom(s.project.value.camera, 0.08, 1, 1e6) }))')
+      const ahead = (): Promise<number[]> => store('return import("/src/core/math.ts").then((m) => { const c = s.project.value.camera; return m.normalize(m.sub(c.target, c.position)) })')
+      const was = await ahead()
+      await page.mouse.dblclick(...(await at(0.6, 0.6)))
+      const is = await ahead()
+      assert.ok(was.reduce((sum, v, i) => sum + v * is[i]!, 0) > 0.9999, `the camera looks along ${is.join()} instead of ${was.join()}`)
+      await store(`s.look({ ...s.project.value, camera: ${JSON.stringify(before)} })`)
       await page.keyboard.press('Escape')
       await mode('Camera')
       await page.getByRole('combobox', { name: 'How the camera sees' }).selectOption('perspective')
@@ -897,14 +914,13 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await page.locator('.aim').count(), 0)
       // A picture that nobody chose isn't the pattern
       await click('Front plate')
-      const pattern = page.getByLabel('Pattern')
-      const was = await pattern.inputValue()
-      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pattern.selectOption('image')])
+      const was = await pattern().inputValue()
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pattern().selectOption('image')])
       void chooser
       await page.waitForTimeout(200)
-      assert.equal(await pattern.inputValue(), was)
-      await pattern.selectOption('hammered')
-      assert.equal(await pattern.inputValue(), 'hammered')
+      assert.equal(await pattern().inputValue(), was)
+      await pattern().selectOption('hammered')
+      assert.equal(await pattern().inputValue(), 'hammered')
       // A picture that is a thin line, as a damaged file could have it, is no reason to stop
       await store(`return import('/src/core/project.ts').then((e) => s.change(e.setPicture(s.project.value, { width: 16384, height: 16 })))`)
       await page.waitForTimeout(500)
@@ -960,7 +976,7 @@ const jobs: [string, () => Promise<void>][] = [
       await color.fill('#2f6f62')
       await color.press('Enter')
       await slide('Roughness', '0.2')
-      await page.getByLabel('Pattern').selectOption('hammered')
+      await pattern().selectOption('hammered')
       await slide('Size', '30')
       await page.waitForFunction(() => document.querySelector<HTMLImageElement>('.subject img')?.src.startsWith('blob:'), undefined, { timeout: 60000 })
       await button('Keep in my library').click()
@@ -969,7 +985,7 @@ const jobs: [string, () => Promise<void>][] = [
       await page.waitForFunction(() => /in your library/.test(document.querySelector('.note')?.textContent ?? ''))
       // One with a picture of its own, in another project
       await click('Front plate')
-      await give(() => page.getByLabel('Pattern').selectOption('image'), [text('dots.png', png((x, y) => (Math.hypot(((x * 4) % 1) - 0.5, ((y * 4) % 1) - 0.5) < 0.3 ? [0.9, 0.1, 0.1] : [0.95, 0.95, 0.9])), 'image/png')])
+      await give(() => pattern().selectOption('image'), [text('dots.png', png((x, y) => (Math.hypot(((x * 4) % 1) - 0.5, ((y * 4) % 1) - 0.5) < 0.3 ? [0.9, 0.1, 0.1] : [0.95, 0.95, 0.9])), 'image/png')])
       await page.waitForFunction(() => (document.querySelector('.settings .select select') as HTMLSelectElement | null)?.value === 'image')
       const dots = await materialOf('Front plate')
       await button('Keep in my library').click()

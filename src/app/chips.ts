@@ -60,7 +60,9 @@ async function work(): Promise<void> {
   waiting.delete(next[0])
   try {
     const url = await photographer(next[1])
-    made.value = new Map([...made.value, [next[0], url]].slice(-300) as [string, string][])
+    const all = [...made.value, [next[0], url]] as [string, string][]
+    made.value = new Map(all.slice(-300))
+    for (const [, old] of all.slice(0, -300)) URL.revokeObjectURL(old)
   } catch {
     // The plain chip stays
   } finally {

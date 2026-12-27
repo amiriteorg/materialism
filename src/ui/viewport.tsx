@@ -1,6 +1,6 @@
 import { effect, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
-import { focusDistance, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
+import { eyeFor, focusDistance, lookAt, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
 import { lampFor } from '../core/light.ts'
 import { diagonal, distance, multiply, transform } from '../core/math.ts'
 import { pick } from '../core/pick.ts'
@@ -205,7 +205,7 @@ export function Viewport() {
     const lampDrag = (hit: Hit): void => {
       const lamp = s.picked.value
       const camera = s.project.value.camera
-      if (lamp?.kind === 'lamp') s.change(edit.changeLamp(s.project.value, lamp.id, lampFor(camera.position, hit.point, hit.normal)), 'lamp')
+      if (lamp?.kind === 'lamp') s.change(edit.changeLamp(s.project.value, lamp.id, lampFor(eyeFor(camera, hit.point), hit.point, hit.normal)), 'lamp')
     }
     let lampMove = false
     const move = (e: PointerEvent): void => {
@@ -313,8 +313,7 @@ export function Viewport() {
       const hit = hitAt(e.clientX, e.clientY)
       if (!hit) return s.frameAll()
       const p = s.project.value
-      const by = hit.point.map((x, i) => x - p.camera.target[i]!) as [number, number, number]
-      s.look({ ...p, camera: { ...p.camera, target: hit.point, position: p.camera.position.map((x, i) => x + by[i]! * 0.5) as [number, number, number] } })
+      s.look({ ...p, camera: lookAt(p.camera, hit.point) })
     }
     const leave = (): void => {
       if (down) return
@@ -354,7 +353,7 @@ export function Viewport() {
   const light = s.currentLight.value
   const { camera, grade } = s.shown.value.project
   const on = (p: Vec3 | null | undefined) => (p ? toScreen(camera, p, s.aspect.value) : null)
-  const focus = s.mode.value === 'camera' && camera.fstop > 0 && camera.focus ? on(camera.focus) : null
+  const focus = s.mode.value === 'camera' && !camera.parallel && camera.fstop > 0 && camera.focus ? on(camera.focus) : null
   const { samples, status } = s.pointing.value
   const waiting = status === 'preparing' || status === 'compiling'
   const filter = filterOf('now', grade)

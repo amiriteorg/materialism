@@ -83,8 +83,9 @@ export function LightMap() {
             const by = { ArrowLeft: [-3, 0], ArrowRight: [3, 0], ArrowUp: [0, 3], ArrowDown: [0, -3] }[e.key]
             if (!by) return
             e.preventDefault()
-            s.change(edit.changeLamp(p, l.id, { turn: l.turn + by[0]!, height: clamp(l.height + by[1]!, -90, 90) }), 'lamp')
+            s.change(edit.changeLamp(p, l.id, { turn: l.turn + by[0]!, height: clamp(l.height + by[1]!, -90, 90) }), `${l.id} place`)
           }}
+          onKeyUp={s.rest}
           onClick={() => { s.picked.value = { kind: 'lamp', id: l.id }; s.aim.value = 'lamp' }}
         >
           <span>{l.name}</span>

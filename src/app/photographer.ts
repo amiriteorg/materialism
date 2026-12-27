@@ -1,13 +1,25 @@
 // Takes the picture of a changed material.
+import { effect } from '@preact/signals'
 import type { Preset } from '../core/materials.ts'
 import type { Material } from '../core/types.ts'
 import { CHIP_SIZE, chipPicture } from '../view/chip.ts'
 import { sidePicture } from './side.ts'
-import { shelf } from './store.ts'
+import { saving, shelf } from './store.ts'
+
+/** A picture that is being saved has the graphics card to itself. */
+const free = (): Promise<void> =>
+  new Promise((ok) => {
+    const off = effect(() => {
+      if (saving.value) return
+      ok()
+      queueMicrotask(() => off())
+    })
+  })
 
 export async function photograph(m: Material | Preset): Promise<string> {
   // The pictures of a model only fit that model. Its colours are what one knows it by
   if (m.finish === 'skin') return colours(m)
+  await free()
   return URL.createObjectURL(await chipPicture(m, async (p, job) => (await sidePicture(() => p, { ...job, samples: 96 }))!))
 }
 

@@ -23,6 +23,8 @@ export function sidePicture(what: () => Project | null, job: Omit<PictureJob, 't
     const project = what()
     if (!project) return null
     stage ??= open()
+    // What fails once, for example because the graphics card is full, may work the next time
+    stage.catch(() => (stage = null))
     const s = await stage
     return s.take(project, { ...job, type: 'image/webp' })
   })

@@ -1,4 +1,4 @@
-import { add, clamp, cross, degrees, diagonal, distance, dot, length, middle, normalize, radians, rotation, scale, sub, transform } from './math.ts'
+import { add, clamp, cross, degrees, diagonal, distance, dot, isEmpty, length, middle, normalize, radians, rotation, scale, sub, transform } from './math.ts'
 import type { Box } from './math.ts'
 import type { Camera, Vec3 } from './types.ts'
 
@@ -102,6 +102,26 @@ export function zoom(c: Camera, factor: number, smallest: number, largest: numbe
 export function turnAround(c: Camera, angle: number, middleOf: Vec3 = c.target): Camera {
   const m = rotation([0, 1, 0], angle, middleOf)
   return { ...c, position: transform(m, c.position), target: transform(m, c.target), focus: c.focus ? transform(m, c.focus) : null }
+}
+
+/**
+ * Where a camera with parallel lines stands so that nothing of the box is behind it, however close it seems and wherever
+ * it looks. Not further away: a ray that comes from far meets thin parts less exactly. `room` is what it has before the box.
+ */
+export function standBack(c: Camera, box: Box): { position: Vec3; room: number } {
+  const back = normalize(sub(c.position, c.target))
+  if (isEmpty(box)) return { position: c.position, room: distance(c.position, c.target) }
+  const room = 1.5 * diagonal(box)
+  const nearest = back.reduce((sum, d, i) => sum + Math.max(d * (box.min[i]! - c.target[i]!), d * (box.max[i]! - c.target[i]!)), 0)
+  return { position: add(c.target, scale(back, nearest + room)), room }
+}
+
+/** From where the camera sees a point. Parallel lines all come from the same direction. */
+export const eyeFor = (c: Camera, spot: Vec3): Vec3 => (c.parallel ? add(spot, sub(c.position, c.target)) : c.position)
+
+/** Looks at a point of the product. The camera goes half of the way along, and with parallel lines all of it, or it would look from another side. */
+export function lookAt(c: Camera, spot: Vec3): Camera {
+  return { ...c, target: spot, position: add(c.position, scale(sub(spot, c.target), c.parallel ? 1 : 0.5)) }
 }
 
 export interface Ray {

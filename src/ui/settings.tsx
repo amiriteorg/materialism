@@ -6,7 +6,7 @@ import { nearestAxis } from '../core/film.ts'
 import { NEUTRAL, applyGrade, histogram, isNeutral } from '../core/grade.ts'
 import { newId } from '../core/id.ts'
 import { FAMILIES, PRESETS } from '../core/materials.ts'
-import { middle, sub, union, emptyBox, diagonal } from '../core/math.ts'
+import { clamp, diagonal, emptyBox, middle, sub, union } from '../core/math.ts'
 import * as edit from '../core/project.ts'
 import type { Finish, Grade, Lamp, Light, Material, Move } from '../core/types.ts'
 import * as s from '../app/store.ts'
@@ -244,7 +244,7 @@ function LampSettings({ l }: { l: Lamp }) {
         <ColorField label="Colour" value={l.color} onInput={(color) => set({ color })} />
         <div class="warmth" role="group" aria-label="White of the light">
           {[2700, 4000, 5500, 8000].map((k) => (
-            <button type="button" key={k} title={`${k} kelvin`} aria-label={`${k} kelvin`} aria-pressed={l.color === kelvin(k)} onClick={() => set({ color: kelvin(k) })} style={{ '--white': kelvin(k) }}>
+            <button type="button" key={k} title={`${k} kelvin`} aria-label={`${k} kelvin`} aria-pressed={l.color === kelvin(k)} onClick={() => s.change(edit.changeLamp(p, l.id, { color: kelvin(k) }))} style={{ '--white': kelvin(k) }}>
               {k} K
             </button>
           ))}
@@ -252,7 +252,7 @@ function LampSettings({ l }: { l: Lamp }) {
       </Section>
       <Section title="Shape">
         <Choice label="Shape" value={l.shape} options={[['box', 'Softbox'], ['round', 'Round']]} onChange={(shape) => set({ shape })} />
-        <Slider label="Width" value={l.width} min={1} max={170} unit="°" step={1} onInput={(width) => set(l.shape === 'round' ? { width, tall: (l.tall / l.width) * width } : { width })} {...QUICK} />
+        <Slider label="Width" value={l.width} min={1} max={170} unit="°" step={1} onInput={(width) => set(l.shape === 'round' ? { width, tall: clamp((l.tall / l.width) * width, 1, 170) } : { width })} {...QUICK} />
         <Slider label="Height" value={l.tall} min={1} max={170} unit="°" step={1} onInput={(tall) => set({ tall })} {...QUICK} />
         <Slider label="Rotation" value={l.roll} min={-90} max={90} unit="°" step={1} onInput={(roll) => set({ roll })} {...QUICK} />
         <Slider label="Softness" value={l.softness} min={0} max={1} onInput={(softness) => set({ softness })} {...QUICK} />
@@ -321,9 +321,9 @@ function CameraSettings() {
     <>
       <Head Icon={icon.Camera}>{shot?.name ?? 'Camera'}</Head>
       <Section title="Lens">
-        <Select label="Lens" value={lens ? String(lens[0]) : 'own'} options={[...LENSES.map(([mm, name]) => [String(mm), `${name} (${mm} mm)`] as const), ...(lens ? [] : [['own', `${Math.round(c.lens)} mm`] as const])]} onChange={(mm) => mm !== 'own' && setLens(Number(mm))} />
-        <Slider label="Focal length" value={c.lens} min={12} max={300} curve={2} unit="mm" step={1} onInput={(mm) => setLens(mm, 'lens')} />
-        <Tick label="Keep the product's size" value={keepSize.value} hint="The camera moves nearer or further away at the same time" onChange={(v) => (keepSize.value = v)} />
+        {!c.parallel && <Select label="Lens" value={lens ? String(lens[0]) : 'own'} options={[...LENSES.map(([mm, name]) => [String(mm), `${name} (${mm} mm)`] as const), ...(lens ? [] : [['own', `${Math.round(c.lens)} mm`] as const])]} onChange={(mm) => mm !== 'own' && setLens(Number(mm))} />}
+        {!c.parallel && <Slider label="Focal length" value={c.lens} min={12} max={300} curve={2} unit="mm" step={1} onInput={(mm) => setLens(mm, 'lens')} />}
+        {!c.parallel && <Tick label="Keep the product's size" value={keepSize.value} hint="The camera moves nearer or further away at the same time" onChange={(v) => (keepSize.value = v)} />}
         <Tick label="Parallel lines" value={!!c.parallel} hint="No perspective, as in a drawing" onChange={(on) => s.setParallel(on)} />
       </Section>
       <Section title="Depth of field" aside={!c.parallel && <Tick bare label="Depth of field" value={c.fstop > 0} hint="Blurs what is nearer and further" onChange={(on) => s.change({ ...p, camera: { ...c, fstop: on ? 5.6 : 0 } })} />}>
@@ -372,7 +372,7 @@ function Grading() {
   return (
     <>
       <Curve />
-      <Select label="Tone" value={l.tone} options={TONES} onChange={(tone) => light({ tone })} />
+      <Select label="Bright parts" value={l.tone} options={TONES} onChange={(tone) => light({ tone })} />
       <Slider label="Exposure" value={l.exposure} min={-4} max={4} unit="EV" step={0.05} onInput={(exposure) => light({ exposure })} />
       {slider('Contrast', 'contrast')}
       {slider('Highlights', 'highlights')}
