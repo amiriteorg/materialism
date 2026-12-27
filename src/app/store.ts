@@ -368,6 +368,8 @@ export async function updateModel(id: string, file: File, beside = new Map<strin
 
 /** Whether the sample is open. The first file of one's own takes its place. */
 export const sample = signal(false)
+/** A finished picture of the sample, over the real one until that is as clean. It goes at once when anything changes. */
+export const poster = signal<'loading' | 'on' | 'fading' | 'off'>('off')
 
 function reset(p: Project, a: Assets): void {
   // All at once: nothing may see the old project with the new shapes
@@ -418,6 +420,7 @@ export async function startNew(): Promise<void> {
 
 export async function openSample(): Promise<void> {
   if (!(await mayLeave())) return
+  poster.value = 'loading'
   await working('Opening the sample', async () => {
     const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
     if (!answer.ok) throw new Error('The sample could not be loaded.')
@@ -425,6 +428,13 @@ export async function openSample(): Promise<void> {
     reset(p, a)
     filed = edits
     sample.value = true
+  })
+  const opened = project.value
+  // For a moment the count of samples is still that of the picture before
+  requestAnimationFrame(() => requestAnimationFrame(() => poster.value === 'loading' && (poster.value = 'on')))
+  const stop = effect(() => {
+    if (!sample.value || project.value !== opened || trying.value || time.value !== null) poster.value = 'off'
+    if (poster.value === 'off') queueMicrotask(() => stop())
   })
 }
 

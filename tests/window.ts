@@ -220,6 +220,28 @@ function plate(pictures: Buffer[], material: object): Buffer {
 
 const jobs: [string, () => Promise<void>][] = [
   [
+    'start: a finished picture is there at once, and it is the same as the real one',
+    async () => {
+      await page.reload()
+      const poster = page.locator('.poster')
+      await page.waitForFunction(() => (document.querySelector('.poster') as HTMLImageElement | null)?.naturalWidth, undefined, { timeout: 5000, polling: 20 })
+      const first = await seen()
+      await poster.waitFor({ state: 'detached', timeout: 60000 })
+      await settle(200)
+      const by = (await measure(await seen(), undefined, first)).change
+      assert.ok(by < 1.5, `the poster shows something else than the sample: ${by}. Run node scripts/poster.ts`)
+      // It goes at once when the camera moves, or the old view would lie over the new one
+      await sampleAgain()
+      assert.equal(await poster.count(), 1)
+      const [x, y] = await at(0.05, 0.1)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 40, y, { steps: 3 })
+      assert.equal(await poster.count(), 0)
+      await page.mouse.up()
+    },
+  ],
+  [
     'open: a STEP file with its parts, and a newer version of it that keeps the materials',
     async () => {
       await give(() => button('Open').click(), [{ name: 'radio.step', mimeType: 'application/step', buffer: Buffer.from(step) }])

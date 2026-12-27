@@ -101,6 +101,8 @@ input[type='search']::placeholder { color: #85858a }
 .viewport[data-waits] .sheet { opacity: .3; pointer-events: none }
 .picture:focus-visible { outline-offset: -2px; border-radius: 0 }
 .viewport[data-aim='focus'] .picture, .viewport[data-aim='label'] .picture, .viewport[data-aim='lamp'] .picture { cursor: crosshair }
+.poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transition: opacity .3s }
+.poster[data-fading] { opacity: 0 }
 .lines { pointer-events: none }
 .starting { position: absolute; inset: auto 0 24px; text-align: center; color: #fff; text-shadow: 0 1px 6px #000 }
 .part-name { position: absolute; transform: translate(14px, 18px); pointer-events: none; background: #000c; padding: 3px 8px; border-radius: 6px; white-space: nowrap }
