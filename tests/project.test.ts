@@ -281,6 +281,16 @@ test('a project made to do harm opens as a sound one, or not at all', () => {
     assert.equal(({} as Record<string, unknown>).id, undefined)
   })
   assert.ok(count > 1000, `${count} damaged projects`)
+  // Things with the same name are changed and deleted together, so they get names of their own
+  const twice = <T,>(x: T): T[] => [x, JSON.parse(JSON.stringify(x)) as T]
+  const q0 = JSON.parse(JSON.stringify(labelled)) as Project
+  const doubled = all({ ...q0, looks: twice(q0.looks[0]), shots: twice(q0.shots[0]), labels: twice(q0.labels[0]), lights: twice({ ...q0.lights[0], lamps: twice(q0.lights[0]!.lamps[0]) }), film: { ...q0.film, moves: twice(q0.film.moves[0]) } })
+  for (const list of [doubled.looks, doubled.shots, doubled.labels, doubled.lights, doubled.lights[0]!.lamps, doubled.film.moves]) {
+    assert.equal(list.length, 2)
+    assert.notEqual(list[0]!.id, list[1]!.id)
+  }
+  assert.equal(edit.removeLook(doubled, doubled.looks[0]!.id).looks.length, 1)
+  assert.deepEqual(all({ ...q0, camera: { ...q0.camera, position: [1e300, 0, 0] } }).camera.position, edit.newProject().camera.position)
   // A tree that is a thousand groups deep doesn't fill the stack
   let deep: unknown = { id: 'a', name: 'a', part: id('Case'), children: [] }
   for (let i = 0; i < 1000; i++) deep = { id: `g${i}`, name: 'g', children: [deep] }

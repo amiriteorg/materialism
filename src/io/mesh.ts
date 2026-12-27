@@ -111,7 +111,22 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
     }
     case 'usdz': {
       const { USDLoader } = await import('three/examples/jsm/loaders/USDLoader.js')
-      return { root: new USDLoader(manager).parse(buffer) as Object3D, unit: 1000, up: 'y' }
+      // A file that doesn't say its unit counts in cm. three.js takes metres then, and doesn't tell
+      type Composer = { prototype: { compose(data: { specsByPath?: Record<string, { fields?: Record<string, unknown> }> }, ...rest: unknown[]): unknown } }
+      // @ts-expect-error There are no types for the inner files of three.js
+      const { USDComposer } = (await import('three/examples/jsm/loaders/usd/USDComposer.js')) as { USDComposer: Composer }
+      const { compose } = USDComposer.prototype
+      let said: unknown[] | undefined
+      USDComposer.prototype.compose = function (data, ...rest) {
+        said ??= [data.specsByPath?.['/']?.fields?.['metersPerUnit']]
+        return compose.call(this, data, ...rest)
+      }
+      try {
+        const root = new USDLoader(manager).parse(buffer) as Object3D
+        return { root, unit: said?.[0] === undefined ? 10 : 1000, up: 'y' }
+      } finally {
+        USDComposer.prototype.compose = compose
+      }
     }
     case 'dae': {
       const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js')
@@ -127,8 +142,8 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
 async function unitOf3mf(buffer: ArrayBuffer): Promise<number> {
   const { strFromU8, unzipSync } = await import('three/examples/jsm/libs/fflate.module.js')
   const [model] = Object.values(unzipSync(new Uint8Array(buffer), { filter: (f) => /^3D\/[^/]*\.model$/i.test(f.name) }))
-  const unit = model ? /<model\b[^>]*\bunit\s*=\s*["'](\w+)["']/.exec(strFromU8(model.subarray(0, 5000)))?.[1] : undefined
-  return { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 }[unit ?? 'millimeter'] ?? 1
+  const unit = model ? /<model\b[^>]*\bunit\s*=\s*["'](\w+)["']/i.exec(strFromU8(model.subarray(0, 5000)))?.[1] : undefined
+  return { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 }[unit?.toLowerCase() ?? 'millimeter'] ?? 1
 }
 
 /** What a file knows about its materials: their values, and the pictures that are laid on. */

@@ -60,7 +60,7 @@ export function readShape(id: string, bytes: Uint8Array): Shape {
   if (own.byteLength < 24) throw damaged
   const head = new Uint32Array(own, 0, 6)
   const [magic, version, vertices, corners, hasUv, faceCount] = head as unknown as [number, number, number, number, number, number]
-  if (magic !== MAGIC || version !== 1 || corners % 3 !== 0) throw damaged
+  if (magic !== MAGIC || version !== 1 || vertices === 0 || corners === 0 || corners % 3 !== 0) throw damaged
   const size = 24 + vertices * 24 + (hasUv ? vertices * 8 : 0) + corners * 4 + faceCount * 4
   if (size !== own.byteLength) throw damaged
   let at = 24

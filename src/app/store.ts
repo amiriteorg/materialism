@@ -1,5 +1,5 @@
 // The state of the program, and what the buttons do.
-import { batch, computed, signal } from '@preact/signals'
+import { batch, computed, effect, signal } from '@preact/signals'
 import { frame } from '../core/camera.ts'
 import { cleanProject } from '../core/clean.ts'
 import { filmAt } from '../core/film.ts'
@@ -26,9 +26,7 @@ import { claim, keep, kept, rework } from './keep.ts'
 export type Mode = 'materials' | 'light' | 'camera' | 'film'
 export type Picked = { kind: 'parts'; ids: string[] } | { kind: 'label'; id: string } | { kind: 'lamp'; id: string } | { kind: 'move'; id: string } | null
 
-// Looking around is no step of its own, so the camera of now stays when something else is undone. A change of the lens or
-// the sharp spot is a step, and undo brings the old one back
-const history = new History(edit.newProject(), 200, (to, now, step) => (step.before.camera === step.after.camera ? { ...to, camera: now.camera } : to))
+const history = new History(edit.newProject(), 200, edit.whereverTheCameraIs)
 
 export const project = signal<Project>(history.current)
 export const steps = signal({ undo: false, redo: false })
@@ -81,6 +79,12 @@ function show(p: Project): void {
   steps.value = { undo: history.canUndo, redo: history.canRedo }
   changed++
   soon()
+  // What is gone can't be chosen any more
+  const it = picked.value
+  if (it?.kind === 'parts' && it.ids.some((id) => !p.parts[id])) choose(it.ids.filter((id) => p.parts[id]))
+  if (it?.kind === 'label' && !p.labels.some((l) => l.id === it.id)) picked.value = null
+  if (it?.kind === 'lamp' && !edit.lightOf(p).lamps.some((l) => l.id === it.id)) picked.value = null
+  if (it?.kind === 'move' && !p.film.moves.some((m) => m.id === it.id)) picked.value = null
 }
 
 /** One step that can be undone. Steps with the same key, one after the other, count as one. */
@@ -102,15 +106,10 @@ export const rest = (): void => history.rest()
 
 function travel(to: Project): void {
   edits++
-  show(history.current)
-  const p = picked.value
-  if (p?.kind === 'parts') picked.value = { kind: 'parts', ids: p.ids.filter((id) => to.parts[id]) }
-  if (p?.kind === 'label' && !to.labels.some((l) => l.id === p.id)) picked.value = null
-  if (p?.kind === 'lamp' && !edit.lightOf(to).lamps.some((l) => l.id === p.id)) picked.value = null
-  if (p?.kind === 'move' && !to.film.moves.some((m) => m.id === p.id)) picked.value = null
+  show(to)
 }
-export const undo = (): void => travel(history.undo())
-export const redo = (): void => travel(history.redo())
+export const undo = (): void => void (history.canUndo && travel(history.undo()))
+export const redo = (): void => void (history.canRedo && travel(history.redo()))
 
 export function say(text: string, bad = false, action?: { name: string; run: () => void }): void {
   const n = { text, bad, ...(action ? { action } : {}) }
@@ -460,12 +459,20 @@ function soon(): void {
 /** What a person made since the browser last kept it. */
 const unkept = (): boolean => changed !== written && edits !== filed
 
+let warned = false
+/** Once is enough. Saving to a file still works. */
+function cannotKeep(): void {
+  if (!warned) say("This browser can't keep your project. Save it to a file before you close the page.", true)
+  warned = true
+}
+
 /** With `leaving` it doesn't wait for anything, because the page can be gone a moment later. */
 async function keepNow(leaving = false): Promise<void> {
   clearTimeout(timer)
   if (writing && !leaving) await writing
   // The sample as it comes doesn't have to be kept
-  if (!tab || changed === written || (sample.value && edits === filed)) return
+  if (changed === written || (sample.value && edits === filed)) return
+  if (!tab) return cannotKeep()
   const mark = changed
   const p = project.value
   const large = new Map<string, unknown>()
@@ -473,8 +480,8 @@ async function keepNow(leaving = false): Promise<void> {
   for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
   writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value }, large).then(
     () => void (written = Math.max(written, mark)),
-    // A full disk or a private window. Saving to a file still works
-    () => undefined,
+    // A full disk or a private window
+    cannotKeep,
   )
   await writing
   writing = null
@@ -519,7 +526,7 @@ async function begin(): Promise<void> {
       }
     }
   } catch {
-    // Nothing can be kept here, or it can't be read any more: begin with the sample
+    // Nothing can be kept here, or it can't be read any more: begin with the sample, and say so at the first change
   }
   await openSample()
 }
@@ -583,6 +590,14 @@ export function forgetMaterial(id: string): void {
 
 /** The label that the next click puts somewhere: a new picture, or one that is there already and moves. */
 export const waitingLabel = signal<{ image: string } | { label: string } | null>(null)
+
+// Something else can happen before that click, such as another studio or a deleted label
+effect(() => {
+  const w = waitingLabel.value
+  if (w && 'label' in w && !project.value.labels.some((l) => l.id === w.label)) waitingLabel.value = null
+  if (aim.value === 'label' && !waitingLabel.value) aim.value = null
+  if (aim.value === 'lamp' && picked.value?.kind !== 'lamp') aim.value = null
+})
 
 export async function startLabel(file: File): Promise<void> {
   const image = await addImage(file)

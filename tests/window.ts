@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { Download, Page } from 'playwright-core'
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { openPage } from '../scripts/browser.ts'
-import { SIZE, blocks, exr, hdr } from './files.ts'
+import { SIZE, blocks, exr, hdr, twins } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), ...only] = process.argv.slice(2)
 mkdirSync(folder, { recursive: true })
@@ -104,6 +104,28 @@ const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: numbe
       return { width: image.width, height: image.height, colors: places.map(([x, y]) => [...g.getImageData(Math.floor(x * (image.width - 1)), Math.floor(y * (image.height - 1)), 1, 1).data]) }
     },
     { data: bytes.toString('base64'), places },
+  )
+
+/** How many points along the edge of a picture are not exactly the backdrop's colour, and how far off the worst one is. */
+const edge = (bytes: Buffer, backdrop: [number, number, number], wide = 40): Promise<{ off: number; worst: number }> =>
+  page.evaluate(
+    async ({ data, backdrop, wide }) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/*;base64,${data}`)).blob())
+      const c = new OffscreenCanvas(image.width, image.height)
+      const g = c.getContext('2d', { willReadFrequently: true })!
+      g.drawImage(image, 0, 0)
+      const px = g.getImageData(0, 0, c.width, c.height).data
+      let [off, worst] = [0, 0]
+      for (let y = 0; y < c.height; y++)
+        for (let x = 0; x < c.width; x++) {
+          if (Math.min(x, y, c.width - 1 - x, c.height - 1 - y) >= wide) continue
+          const by = Math.max(...backdrop.map((v, i) => Math.abs(px[(y * c.width + x) * 4 + i]! - v)))
+          if (by > 0) off++
+          worst = Math.max(worst, by)
+        }
+      return { off, worst }
+    },
+    { data: bytes.toString('base64'), backdrop, wide },
   )
 
 type Region = [number, number, number, number]
@@ -234,10 +256,48 @@ const jobs: [string, () => Promise<void>][] = [
       const mtl = box(1, 0).replace('o Box 1', 'mtllib boxes.mtl\no Box 1\nusemtl Red')
       await give(() => button('Update').click(), [text('boxes.obj', mtl), text('boxes.mtl', 'newmtl Red\nKd 1 1 1\nmap_Kd 100%.png\n'), text('100%.png', png(() => [0.8, 0.05, 0.05]))])
       await page.waitForFunction(() => /1 gone/.test(document.querySelector('.note')?.textContent ?? ''), undefined, { timeout: 30000 })
+      // The part that was there keeps its material. The one from the file is what a part without one would get
+      assert.notEqual(await materialOf('Box 1'), 'Red')
+      await give(() => button('Update').click(), [text('boxes.obj', `${mtl}${box(2, 0.1).replace('o Box 2', 'o Box 3\nusemtl Red')}`), text('boxes.mtl', 'newmtl Red\nKd 1 1 1\nmap_Kd 100%.png\n'), text('100%.png', png(() => [0.8, 0.05, 0.05]))])
+      await partCount(2)
+      assert.equal(await materialOf('Box 3'), 'Red', 'a new part has to bring its material along')
+      assert.ok(await store<boolean>("const p = s.project.value; const m = Object.values(p.materials).find((x) => x.name === 'Red'); return !!m.skin?.color && !!s.imageOf(m.skin.color)"), 'and its picture')
       await menu('New project')
       await give(() => button('Open').click(), [text('boxes.obj', mtl), text('boxes.mtl', 'newmtl Red\nKd 1 1 1\nmap_Kd 100%.png\n'), text('100%.png', png(() => [0.8, 0.05, 0.05]))])
       await partCount(1)
       assert.equal(await materialOf('Box 1'), 'Red')
+      await sampleAgain()
+    },
+  ],
+  [
+    'twins: a label goes to another part with the same shape, and onto a mirrored one',
+    async () => {
+      await menu('New project')
+      await give(() => button('Open').click(), [text('twins.gltf', twins())])
+      await partCount(3)
+      await store(`return import('/src/core/project.ts').then((e) => { const p = e.changeLight(s.project.value, { tone: 'true' }); s.change({ ...p, camera: { ...p.camera, position: [0, -20, 700], target: [0, -20, 0], lens: 85 } }) })`)
+      const red = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#d01010"/></svg>'
+      await give(() => button('Add a label or logo').click(), [text('red.svg', red, 'image/svg+xml')])
+      await page.waitForSelector('.aim')
+      const places = { Left: await find('Left'), Right: await find('Right'), Mirrored: await find('Mirrored') }
+      const redOnes = async (): Promise<string[]> => {
+        await settle(24)
+        const picture = await seen()
+        const out: string[] = []
+        for (const [name, place] of Object.entries(places)) {
+          const [r, g] = (await measure(picture, await around(place, 0.004))).color
+          if (r > g * 2 && r > 60) out.push(name)
+        }
+        return out
+      }
+      await page.mouse.click(...places.Left)
+      assert.deepEqual(await redOnes(), ['Left'])
+      for (const name of ['Right', 'Mirrored']) {
+        // To exactly the same place on the other part
+        await store(`const v = s.project.value; const l = v.labels[0]; s.waitingLabel.value = { label: l.id }; s.placeLabel(Object.values(v.parts).find((x) => x.name === '${name}').id, l.at, l.normal)`)
+        assert.deepEqual(await redOnes(), [name])
+      }
+      await shot('1-twins')
       await sampleAgain()
     },
   ],
@@ -348,6 +408,34 @@ const jobs: [string, () => Promise<void>][] = [
       const pictures = await store<string>("return new Promise((ok) => setTimeout(() => { const k = Object.values(s.project.value.materials)[0].skin; ok(['color', 'rough', 'metal', 'relief'].map((x) => s.shelf.image(k[x])?.width).join()) }, 500))")
       assert.equal(pictures, '256,256,256,256')
       await sampleAgain()
+    },
+  ],
+  [
+    'edge: an even backdrop is even right up to the edge of the picture',
+    async () => {
+      const found: string[] = []
+      for (const [width, height, color] of [[600, 400, '#8d8f92'], [600, 400, '#ffffff'], [1080, 1350, '#17181b'], [1600, 500, '#2f6fb0'], [1000, 1000, '#d8c7a8']] as const) {
+        await store(`return import('/src/core/project.ts').then((e) => {
+          let p = e.changeLight(s.project.value, { backdrop: 'color', backdropColor: '${color}' })
+          const c = p.camera
+          p = { ...p, camera: { ...c, position: c.position.map((x, i) => c.target[i] + (x - c.target[i]) * 2.5) } }
+          s.change(e.setPicture(p, { width: ${width}, height: ${height}, format: 'png' }))
+        })`)
+        await settle()
+        const n = parseInt(color.slice(1), 16)
+        const backdrop: [number, number, number] = [n >> 16, (n >> 8) & 255, n & 255]
+        for (const x of await button('Close this message').all()) await x.click()
+        const shown = await edge(await seen(), backdrop, 24)
+        await button('Save picture').click()
+        await page.getByText('Draft', { exact: true }).click()
+        const picture = await saved(() => button('Save the picture').click())
+        const kept = await edge(picture.bytes, backdrop)
+        found.push(`${width} by ${height} on ${color}: ${shown.worst} on the screen, ${kept.worst} in the file`)
+        await sampleAgain()
+      }
+      console.log(`    ${found.join('\n    ')}`)
+      // The far end of the floor may show as a hint that nobody can see
+      assert.ok(found.every((f) => f.match(/(\d+) (on the screen|in the file)/g)!.every((x) => parseInt(x) <= 3)), found.join('; '))
     },
   ],
   [
@@ -546,6 +634,90 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'steady: what changes while a picture is being made comes after it, and there is one at a time',
+    async () => {
+      await sampleAgain()
+      await settle(8)
+      const take = async (meanwhile?: () => Promise<void>): Promise<Buffer> => {
+        await button('Save picture').click()
+        await button('Web').click()
+        await page.getByText('Draft', { exact: true }).click()
+        return (await saved(async () => {
+          await button('Save the picture').click()
+          await page.locator('.working').waitFor()
+          await meanwhile?.()
+        })).bytes
+      }
+      const plain = await take()
+      const disturbed = await take(async () => {
+        assert.ok(await button('Save picture').isDisabled(), 'a second picture must not begin')
+        await store(`return import('/src/core/project.ts').then((e) => { const p = e.changeLight(s.project.value, { backdropColor: '#103050', exposure: 1 }); s.change({ ...p, camera: { ...p.camera, position: [400, 300, 100] } }); s.useStudio('rim') })`)
+      })
+      const away = (await measure(disturbed, undefined, plain)).change
+      assert.ok(away < 1, `the picture changed while it was made, by ${away} of 255`)
+      await page.locator('.working').waitFor({ state: 'detached' })
+      await settle(24)
+      const now = (await measure(await seen(), undefined, plain)).change
+      assert.ok(now > 10, `the change has to show afterwards, ${now}`)
+      // Stopped halfway, the program goes on as before
+      await button('Save picture').click()
+      await page.getByText('Best', { exact: true }).click()
+      await button('Save the picture').click()
+      await page.locator('.working').getByRole('button', { name: 'Stop' }).click()
+      await page.locator('.working').waitFor({ state: 'detached' })
+      await settle(24)
+      assert.ok(await button('Save picture').isEnabled())
+      await sampleAgain()
+    },
+  ],
+  [
+    'manners: a click that changes nothing begins nothing again, and nothing stays behind that is over',
+    async () => {
+      await sampleAgain()
+      // Nothing to undo is no change, so nobody is asked about it
+      await page.keyboard.press('ControlOrMeta+z')
+      await menu('New project', null)
+      await page.getByText('Drop a CAD or 3D file here').waitFor({ timeout: 3000 })
+      await sampleAgain()
+      await mode('Light')
+      await settle(60)
+      const samples = (): Promise<number> => store<number>('return s.theStage().loop.samples')
+      const before = await samples()
+      const lamp = (await page.locator('.lamp').last().boundingBox())!
+      await page.mouse.click(lamp.x + lamp.width / 2, lamp.y + lamp.height / 2)
+      await store(`return import('/src/core/project.ts').then((e) => { const l = s.currentLight.value.lamps.at(-1); s.change(e.changeLamp(s.project.value, l.id, { name: 'Another name' })) })`)
+      await page.waitForTimeout(500)
+      assert.ok((await samples()) >= before, 'the picture began again')
+      // Another studio has other lamps, so the click for the old one is over
+      await page.getByText('Click the product where this lamp').waitFor()
+      await button('Big window').click()
+      assert.equal(await page.locator('.aim').count(), 0)
+      await mode('Materials')
+      await page.locator('.labels').getByText('Materialism').click()
+      await button('Put it somewhere else').click()
+      await page.locator('.aim').waitFor()
+      await button('Delete').click()
+      assert.equal(await page.locator('.aim').count(), 0)
+      // A picture that nobody chose isn't the pattern
+      await click('Front plate')
+      const pattern = page.getByLabel('Pattern')
+      const was = await pattern.inputValue()
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pattern.selectOption('image')])
+      void chooser
+      await page.waitForTimeout(200)
+      assert.equal(await pattern.inputValue(), was)
+      await pattern.selectOption('hammered')
+      assert.equal(await pattern.inputValue(), 'hammered')
+      // A picture that is a thin line, as a damaged file could have it, is no reason to stop
+      await store(`return import('/src/core/project.ts').then((e) => s.change(e.setPicture(s.project.value, { width: 16384, height: 16 })))`)
+      await page.waitForTimeout(500)
+      await button('Undo').click()
+      await settle(24)
+      await isDrawn()
+      await sampleAgain()
+    },
+  ],
+  [
     'label: a logo on a part, with a material of its own',
     async () => {
       await sampleAgain()
@@ -682,7 +854,7 @@ const jobs: [string, () => Promise<void>][] = [
         await new Promise((ok, no) => { video.onloadeddata = ok; video.onerror = () => no(new Error(video.error?.message)) })
         const colors: number[][] = []
         const pictures: string[] = []
-        for (const t of [0.02, 1, 1.98]) {
+        for (const t of [0.02, 1, 1.98, 0.27, 0.52, 0.77]) {
           video.currentTime = t
           await new Promise((ok) => (video.onseeked = ok))
           const c = new OffscreenCanvas(video.videoWidth, video.videoHeight)
@@ -695,13 +867,17 @@ const jobs: [string, () => Promise<void>][] = [
         return { width: video.videoWidth, height: video.videoHeight, seconds: video.duration, colors, pictures }
       }, film.bytes.toString('base64'))
       assert.deepEqual([v.width, v.height, v.seconds], [1080, 720, 2])
-      const [begin, middle, end] = v.pictures.map((x) => Buffer.from(x, 'base64')) as [Buffer, Buffer, Buffer]
+      const [begin, middle, end, ...quarter] = v.pictures.map((x) => Buffer.from(x, 'base64')) as [Buffer, Buffer, Buffer, ...Buffer[]]
       const by = async (a: Buffer, b: Buffer): Promise<number> => (await measure(a, undefined, b)).change
       assert.ok((await measure(begin)).spread > 15, 'the film is empty')
       assert.ok((await by(begin, middle)) > 5, 'the product has to move')
       assert.ok((await by(begin, end)) < (await by(begin, middle)) / 2, 'the film has to end where it began')
       // The picture on the screen stands in the middle of the film
       assert.ok((await by(apart, middle)) < 5, `the film shows something else than the screen: ${await by(apart, middle)}`)
+      // The light goes around with the camera, so no side of the product is a dark one
+      const wood = async (x: Buffer): Promise<number> => (await measure(x, [0.4, 0.5, 0.6, 0.6])).color[0]
+      const bright = [await wood(quarter[1]!), await wood(quarter[2]!), await wood(middle)]
+      assert.ok(Math.min(...bright) > 60, `the product gets dark on the way, ${bright}`)
       for (const c of v.colors) for (const [i, x] of [0xb9, 0xb7, 0xb2].entries()) assert.ok(Math.abs(c[i]! - x) <= 3, `the backdrop is ${c}`)
     },
   ],
@@ -822,9 +998,9 @@ const jobs: [string, () => Promise<void>][] = [
   ],
 ]
 
-/** What the browser asked, such as whether to leave the page. The answer is always yes, a moment later. */
+/** What the browser asked, such as whether to leave the page. The answer is always yes, at once. */
 const questions: string[] = []
-page.on('dialog', (d) => { questions.push(d.type()); setTimeout(() => void d.accept(), 700) })
+page.on('dialog', (d) => { questions.push(d.type()); void d.accept() })
 
 let failed = 0
 await page.waitForFunction(() => document.querySelectorAll('.part').length > 5, undefined, { timeout: 60000 })

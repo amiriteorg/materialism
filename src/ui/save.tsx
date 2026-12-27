@@ -77,7 +77,7 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
               </select>
             </label>
           </div>
-          <p class="quiet">In print: {mm(pic.width)} × {mm(pic.height)} cm</p>
+          <p class="quiet">In print: {mm(pic.width)} × {mm(pic.height)} cm{pic.format === 'webp' && '. A WebP file doesn\'t say so itself, PNG and JPEG do'}</p>
           <div class="sizes">
             {([['Web', 1600, 72], ['A5', pixelsFor(210, 300), 300], ['A4', pixelsFor(297, 300), 300], ['A3', pixelsFor(420, 300), 300]] as const).map(([name, long, dpi]) => (
               <button type="button" class="text" key={name} onClick={() => set(ratio >= 1 ? { width: long, height: Math.round(long / ratio), dpi } : { height: long, width: Math.round(long * ratio), dpi })}>{name}</button>

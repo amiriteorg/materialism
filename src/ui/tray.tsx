@@ -129,7 +129,7 @@ function Lights() {
   const light = s.currentLight.value
   const canvas = useRef<HTMLCanvasElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ id: string; dx: number; dy: number } | null>(null)
+  const drag = useRef<{ id: string; dx: number; dy: number; x: number; y: number } | null>(null)
   const chosen = s.picked.value?.kind === 'lamp' ? s.picked.value.id : null
   useEffect(() => {
     // Painted small and drawn with the same curve as the picture
@@ -174,6 +174,9 @@ function Lights() {
         ref={box}
         onPointerMove={(e) => {
           if (!drag.current) return
+          // A click with an unsteady hand moves nothing
+          if (!s.quick.value && Math.hypot(e.clientX - drag.current.x, e.clientY - drag.current.y) < 3) return
+          s.quick.value = true
           const m = at(e)
           s.change(edit.changeLamp(s.project.value, drag.current.id, fromPicture((((m.x + drag.current.dx) % 1) + 1) % 1, clamp(m.y + drag.current.dy, 0, 1))), 'lamp')
         }}
@@ -203,8 +206,7 @@ function Lights() {
               box.current!.setPointerCapture(e.pointerId)
               const m = at(e)
               const c = toPicture(l.turn, l.height)
-              drag.current = { id: l.id, dx: c.x - m.x, dy: c.y - m.y }
-              s.quick.value = true
+              drag.current = { id: l.id, dx: c.x - m.x, dy: c.y - m.y, x: e.clientX, y: e.clientY }
               s.picked.value = { kind: 'lamp', id: l.id }
               s.aim.value = 'lamp'
             }}

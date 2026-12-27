@@ -42,6 +42,24 @@ const PATCHES: Patch[] = [
     ],
   },
   {
+    file: /mutracer\/lib\/renderer\/wgsl\/compose\.frag\.wgsl\.js$/,
+    why: 'The noise filter can draw a coloured line along the edge of an even backdrop. Where every point around one has exactly its colour there is no noise, so near the edge such a point stays as it is.',
+    replace: [
+      [
+        'let linear=max(denoised.rgb,vec3f(0.0));',
+        `let raw=load_composedTex(uv,0);
+let last=vec2i(composedTexRegion())-vec2i(1);
+let toEdge=min(vec2i(uv),last-vec2i(uv));
+var even=min(toEdge.x,toEdge.y)<32;
+for(var i=0;i<49&&even;i++){
+let near=clamp(vec2i(uv)+vec2i(i%7,i/7)-vec2i(3),vec2i(0),last);
+even=all(load_composedTex(near,0)==raw);
+}
+let linear=max(select(denoised.rgb,raw.rgb,even),vec3f(0.0));`,
+      ],
+    ],
+  },
+  {
     file: /mutracer\/lib\/renderer\/WGPURenderingPipeline\.js$/,
     why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through.',
     replace: [['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrop ?? flatColor).slice(0, 3), 1]']],

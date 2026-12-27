@@ -39,8 +39,8 @@ export function Viewport() {
       const box = frame.current!.getBoundingClientRect()
       const a = s.aspect.value
       const room = { width: Math.max(80, box.width - 32), height: Math.max(80, box.height - 32) }
-      const width = Math.round(Math.min(room.width, room.height * a))
-      const height = Math.round(width / a)
+      const width = Math.max(1, Math.round(Math.min(room.width, room.height * a)))
+      const height = Math.max(1, Math.round(width / a))
       if (width === size.value.width && height === size.value.height) return
       size.value = { width, height }
       const ratio = Math.min(window.devicePixelRatio, 2)
@@ -105,6 +105,8 @@ export function Viewport() {
     off.push(
       stage.loop.on('status', ({ status }) => (s.pointing.value = { samples: stage.loop.samples, status })),
       stage.loop.on('sample', ({ samples }) => {
+        // It draws again, so whatever went wrong before is over
+        if (failed.value && !stumbled) failed.value = null
         // Several can come at once, so the count may step over any particular number
         const said = s.pointing.value.samples
         if (samples < said || samples < 8 || samples >= said + 8) s.pointing.value = { samples, status: stage.loop.status }
@@ -273,7 +275,7 @@ export function Viewport() {
   const { samples, status } = s.pointing.value
   const waiting = status === 'preparing' || status === 'compiling'
   return (
-    <div class="viewport" ref={frame} data-aim={s.aim.value ?? undefined}>
+    <div class="viewport" ref={frame} data-aim={s.aim.value ?? undefined} data-waits={s.saving.value || undefined}>
       <div class="sheet" style={{ width: `${size.value.width}px`, height: `${size.value.height}px`, background: light.backdrop === 'color' ? light.backdropColor : undefined }} data-clear={light.backdrop === 'none' || undefined}>
         <canvas ref={picture} class="picture" aria-label="The picture. Drag to look around, scroll to come closer, click a part to choose it." tabIndex={0} />
         <canvas ref={lines} class="lines" aria-hidden="true" />

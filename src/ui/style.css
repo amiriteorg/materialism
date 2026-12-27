@@ -98,6 +98,7 @@ input[type='search']::placeholder { color: #85858a }
 .sheet canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
 /* The noise filter knows too little at the very edge, so the last points of the live picture are left out. Saved pictures are mended */
 .picture { touch-action: none; cursor: default; clip-path: inset(2px) }
+.viewport[data-waits] .sheet { opacity: .3; pointer-events: none }
 .picture:focus-visible { outline-offset: -2px; border-radius: 0 }
 .viewport[data-aim='focus'] .picture, .viewport[data-aim='label'] .picture, .viewport[data-aim='lamp'] .picture { cursor: crosshair }
 .lines { pointer-events: none }

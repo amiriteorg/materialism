@@ -1,7 +1,10 @@
 # Materialism
 
-A studio for product pictures, in the browser. Open a CAD or 3D file, put real materials on its parts, place the light and
-save a ray-traced picture or film. There is nothing to install, and your files never leave your computer.
+A studio for product pictures, in the browser: [materialism.app](https://materialism.app). Open a CAD or 3D file, put real
+materials on its parts, place the light and save a ray-traced picture or film. There is nothing to install, and your files
+never leave your computer.
+
+![The program with its sample, a small radio in oak and aluminium](docs/studio.jpg)
 
 It is free and open source, and it is made to be an alternative to KeyShot. It is an
 [openclone](https://openclone.sh) project by [Amirite](https://amirite.org), written with AI.
@@ -18,13 +21,15 @@ It is free and open source, and it is made to be an alternative to KeyShot. It i
 | See the result right away | The picture is calculated ray by ray on your graphics card and gets cleaner while you leave it alone |
 | Light it | Start from a studio, then click the place where a highlight should be. HDR and EXR pictures work too |
 | Use a real lens | 24 to 135 mm, with blur in front of and behind the part you click |
-| Save a picture | PNG, JPEG or WebP, up to 8,192 points wide, with the print size in the file and a see-through background if you want |
+| Save a picture | PNG, JPEG or WebP, up to 8,192 points wide. PNG and JPEG files know their print size, PNG and WebP can have a see-through background |
 | Put a logo on it | PNG, JPEG, WebP or SVG, as print, foil or lacquer |
 | Keep looks and shots | Every look in every shot, saved at once |
 | Make a film | A turntable, parts that slide or spin, a product that comes apart. MP4 or single pictures |
 | Go on later | The browser keeps the project of every tab. Save it as one file to take it somewhere else |
 
 Models with pictures of their own, such as the ones that AI makes, keep them.
+
+![The same radio in three looks, from the front and from close by, made with the program](docs/looks.jpg)
 
 ## What it can't do
 
@@ -78,10 +83,16 @@ npm run build    # the finished files, in dist/
 ## Test it
 
 ```sh
-npm run check        # types and 61 tests, without a browser
+npm run check        # types and 62 tests, without a browser
 npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
 npm run test:build   # tries the finished files with their real security policy
 ```
+
+## Report something
+
+Tell us in an [issue](https://github.com/amiriteorg/materialism/issues) what you did, what you expected and what you saw. A file
+that shows it helps, if you may share it. Report a security hole
+[in private](https://github.com/amiriteorg/materialism/security/advisories/new).
 
 ## Licence
 

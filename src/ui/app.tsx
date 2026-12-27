@@ -37,7 +37,7 @@ function Top({ onSave }: { onSave: () => void }) {
         <button type="button" class="icon" aria-label="Undo" title="Undo" disabled={!s.steps.value.undo} onClick={s.undo}><Undo /></button>
         <button type="button" class="icon" aria-label="Redo" title="Redo" disabled={!s.steps.value.redo} onClick={s.redo}><Redo /></button>
         <button type="button" class="icon" aria-label="Show all of the product" title="Show all of the product (F)" onClick={s.frameAll}><Frame /></button>
-        <button type="button" class="button main" onClick={onSave}>{s.mode.value === 'film' ? 'Save film' : 'Save picture'}</button>
+        <button type="button" class="button main" disabled={s.saving.value} onClick={onSave}>{s.mode.value === 'film' ? 'Save film' : 'Save picture'}</button>
       </div>
     </header>
   )

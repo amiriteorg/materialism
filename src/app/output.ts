@@ -27,6 +27,7 @@ export const QUALITY: Record<Quality, { name: string; samples: number; film: num
 }
 
 async function run(title: string, work: (signal: AbortSignal, progress: (done: number) => void, preview: (b: Blob) => void) => Promise<void>): Promise<void> {
+  if (s.saving.value) return s.say('One at a time: wait for the picture that is being made, or stop it.', true)
   const stop = new AbortController()
   const began = performance.now()
   const state: Job = { title, done: 0, left: null, preview: null, cancel: () => stop.abort() }

@@ -17,9 +17,18 @@ const text = (v: unknown, normal: string): string => (typeof v === 'string' ? v.
 const color = (v: unknown, normal: string): string => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : normal)
 const yes = (v: unknown, normal: boolean): boolean => (typeof v === 'boolean' ? v : normal)
 const one = <T extends string>(v: unknown, all: readonly T[], normal: T): T => (all.includes(v as T) ? (v as T) : normal)
-const numbers = (v: unknown, count: number): number[] | null => (Array.isArray(v) && v.length === count && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (v as number[]) : null)
+const numbers = (v: unknown, count: number): number[] | null => (Array.isArray(v) && v.length === count && v.every((x) => typeof x === 'number' && Math.abs(x) < 1e12) ? (v as number[]) : null)
 const vec = <T>(v: unknown, normal: T): Vec3 | T => (numbers(v, 3) as Vec3 | null) ?? normal
 const id = (v: unknown, kind: string): string => (typeof v === 'string' && /^[\w-]{1,80}$/.test(v) ? v : newId(kind))
+/** Two things with the same name would be changed and deleted together. The first one keeps it. */
+function apart<T extends { id: string }>(all: T[], kind: string): T[] {
+  const seen = new Set<string>()
+  return all.map((x) => {
+    const own = seen.has(x.id) ? { ...x, id: newId(kind) } : x
+    seen.add(own.id)
+    return own
+  })
+}
 
 function camera(v: unknown, plain: Camera): Camera {
   const r = raw(v)
@@ -57,7 +66,7 @@ function light(r: Raw, hasImage: (id: string) => boolean): Light {
   return {
     id: id(r.id, 'light'),
     name: text(r.name, 'Light'),
-    lamps: Array.isArray(r.lamps) ? list(r.lamps, 200).map(lamp) : plain.lamps,
+    lamps: Array.isArray(r.lamps) ? apart(list(r.lamps, 200).map(lamp), 'lamp') : plain.lamps,
     sky: color(r.sky, plain.sky),
     ground: color(r.ground, plain.ground),
     ambient: num(r.ambient, plain.ambient, 0, 1000),
@@ -123,7 +132,7 @@ function film(v: unknown, plain: Film, parts: Record<string, Part>): Film {
       back: yes(m.back, false),
     }
   })
-  return { seconds, fps: Math.round(num(r.fps, plain.fps, 1, 240)), turns: num(r.turns, plain.turns, -100, 100), apart: num(r.apart, plain.apart, 0, 10), moves: moves.filter((m) => m.parts.length > 0) }
+  return { seconds, fps: Math.round(num(r.fps, plain.fps, 1, 240)), turns: num(r.turns, plain.turns, -100, 100), apart: num(r.apart, plain.apart, 0, 10), moves: apart(moves.filter((m) => m.parts.length > 0), 'move') }
 }
 
 export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasImage: (id: string) => boolean): Project {
@@ -157,7 +166,7 @@ export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasI
     }
     return grey
   }
-  const looks = (list(r.looks, 10000).length > 0 ? list(r.looks, 10000) : [{}]).map((l): Look => {
+  const looks = apart((list(r.looks, 10000).length > 0 ? list(r.looks, 10000) : [{}]).map((l): Look => {
     const given = raw(l.assign)
     return {
       id: id(l.id, 'look'),
@@ -165,11 +174,11 @@ export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasI
       assign: Object.fromEntries(Object.keys(parts).map((part) => [part, has(given, part) && has(materials, given[part]) ? (given[part] as string) : spare()])),
       hidden: names(l.hidden).filter((x) => has(parts, x)),
     }
-  })
-  const lights = list(r.lights, 1000).length > 0 ? list(r.lights, 1000).map((l) => light(l, hasImage)) : plain.lights
+  }), 'look')
+  const lights = list(r.lights, 1000).length > 0 ? apart(list(r.lights, 1000).map((l) => light(l, hasImage)), 'light') : plain.lights
   const look = looks.find((l) => l.id === r.look)?.id ?? looks[0]!.id
   const lit = lights.find((l) => l.id === r.light)?.id ?? lights[0]!.id
-  const shots = list(r.shots, 1000).map(
+  const shots = apart(list(r.shots, 1000).map(
     (x): Shot => ({
       id: id(x.id, 'shot'),
       name: text(x.name, 'Shot'),
@@ -178,7 +187,7 @@ export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasI
       light: lights.find((l) => l.id === x.light)?.id ?? lit,
       ...(typeof x.thumb === 'string' && /^data:image\/(jpeg|png|webp);base64,[\w+/=]*$/.test(x.thumb) && x.thumb.length < 1e6 ? { thumb: x.thumb } : {}),
     }),
-  )
+  ), 'shot')
 
   // Every part is in the list exactly once, whatever the tree says
   const missing = new Set(Object.keys(parts))
@@ -200,7 +209,7 @@ export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasI
     parts,
     tree,
     materials,
-    labels: list(r.labels, 10000).filter((l) => has(parts, l.part) && typeof l.image === 'string' && hasImage(l.image)).map(label),
+    labels: apart(list(r.labels, 10000).filter((l) => has(parts, l.part) && typeof l.image === 'string' && hasImage(l.image)).map(label), 'l'),
     looks,
     look,
     lights,

@@ -79,14 +79,55 @@ function dae(): string {
 </COLLADA>`
 }
 
-function threeMf(): Uint8Array {
+function threeMf(unit: string): Uint8Array {
   // Counts in inches
   const { corners, squares } = block(25.4, 'z')
   return zipSync({
     '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
     '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
-    '3D/3dmodel.model': strToU8(`<?xml version="1.0" encoding="UTF-8"?><model unit="inch" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" name="Block" type="model"><mesh><vertices>${corners.map(([x, y, z]) => `<vertex x="${x}" y="${y}" z="${z}"/>`).join('')}</vertices><triangles>${triangles(squares).map(([a, b, c]) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`).join('')}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`),
+    '3D/3dmodel.model': strToU8(`<?xml version="1.0" encoding="UTF-8"?><model unit="${unit}" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" name="Block" type="model"><mesh><vertices>${corners.map(([x, y, z]) => `<vertex x="${x}" y="${y}" z="${z}"/>`).join('')}</vertices><triangles>${triangles(squares).map(([a, b, c]) => `<triangle v1="${a}" v2="${b}" v3="${c}"/>`).join('')}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`),
   })
+}
+
+function usdz(): Uint8Array {
+  // Doesn't say its unit. The standard says that it counts in cm then
+  const { corners, squares } = block(10, 'y')
+  return zipSync({
+    'block.usda': [strToU8(`#usda 1.0
+(
+    defaultPrim = "Block"
+    upAxis = "Y"
+)
+
+def Mesh "Block"
+{
+    int[] faceVertexCounts = [${squares.map(() => 4).join(', ')}]
+    int[] faceVertexIndices = [${squares.flat().join(', ')}]
+    point3f[] points = [${corners.map((c) => `(${c.join(', ')})`).join(', ')}]
+    uniform token subdivisionScheme = "none"
+}
+`), { level: 0 }],
+  })
+}
+
+/** Three plates of 40 by 40 mm that share one shape: on the left, on the right, and a mirrored one below. All face the front. */
+export function twins(): Uint8Array {
+  const positions = [-0.02, -0.02, 0, 0.02, -0.02, 0, 0.02, 0.02, 0, -0.02, 0.02, 0]
+  const buffer = Buffer.concat([Buffer.from(new Float32Array([...positions, ...[0, 1, 2, 3].flatMap(() => [0, 0, 1])]).buffer), Buffer.from(new Uint16Array([0, 1, 2, 0, 2, 3]).buffer)])
+  return strToU8(JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0, 1, 2] }],
+    nodes: [{ name: 'Left', mesh: 0, translation: [-0.04, 0, 0] }, { name: 'Right', mesh: 0, translation: [0.04, 0, 0] }, { name: 'Mirrored', mesh: 0, translation: [0, -0.05, 0], scale: [-1, 1, 1] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2 }] }],
+    buffers: [{ byteLength: buffer.length, uri: `data:application/octet-stream;base64,${buffer.toString('base64')}` }],
+    bufferViews: [{ buffer: 0, byteLength: 96 }, { buffer: 0, byteOffset: 96, byteLength: 12 }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [-0.02, -0.02, 0], max: [0.02, 0.02, 0] },
+      { bufferView: 0, byteOffset: 48, componentType: 5126, count: 4, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 6, type: 'SCALAR' },
+    ],
+  }))
 }
 
 export async function blocks(): Promise<Record<string, Uint8Array>> {
@@ -99,7 +140,9 @@ export async function blocks(): Promise<Record<string, Uint8Array>> {
     'block.ply': new Uint8Array(ply),
     'block.obj': strToU8(new OBJExporter().parse(mesh(1, 'y'))),
     'block.usdz': await new USDZExporter().parseAsync(scene),
-    'block.3mf': threeMf(),
+    'no unit.usdz': usdz(),
+    'block.3mf': threeMf('inch'),
+    'loud.3mf': threeMf('INCH'),
     'block.fbx': strToU8(fbx()),
     'block.dae': strToU8(dae()),
   }

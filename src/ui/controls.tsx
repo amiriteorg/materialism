@@ -147,7 +147,15 @@ export function Select<T extends string>({ label, value, options, onChange }: { 
   return (
     <label class="select">
       <span>{label}</span>
-      <select value={value} onChange={(e) => onChange(e.currentTarget.value as T)}>
+      <select
+        value={value}
+        onChange={(e) => {
+          const next = e.currentTarget.value as T
+          // It shows what is true. A choice that comes to nothing, such as a file nobody chose, must not stay in it
+          e.currentTarget.value = value
+          onChange(next)
+        }}
+      >
         {options.map(([v, name]) => (
           <option value={v} key={v}>
             {name}

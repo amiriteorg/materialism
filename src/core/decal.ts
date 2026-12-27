@@ -68,9 +68,10 @@ export function makeDecal(shape: Surfaces, matrix: Mat4, at: Vec3, frame: DecalF
     const [a, b, c] = corners as [Corner, Corner, Corner]
     const flat = normalize(cross(sub(b.p, a.p), sub(c.p, a.p)))
     const facing = dot(flat, frame.normal)
-    const side = dot(flat, a.n) < 0 ? -facing : facing
-    if (side < 0.05) continue
-    let polygon = corners
+    // In a mirrored part the corners go around the other way
+    const mirrored = dot(flat, a.n) < 0
+    if ((mirrored ? -facing : facing) < 0.05) continue
+    let polygon = mirrored ? corners.reverse() : corners
     for (const [axis, limit] of [[0, 0.5], [1, 0.5], [2, reach]] as const)
       for (const sign of [1, -1]) polygon = clip(polygon, (q) => limit - sign * q.l[axis]!)
     if (polygon.length >= 3) out.push(polygon)

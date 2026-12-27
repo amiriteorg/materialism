@@ -11,8 +11,9 @@ import { STUDIOS, forRenderer, fromPicture, lampFor, newLamp, paintLight, toDire
 import { add, cross, distance, dot, identity, invert, length, middle, multiply, normalize, rotation, scale, sub, transform, transformBox, translation } from '../src/core/math.ts'
 import type { Box } from '../src/core/math.ts'
 import { pick } from '../src/core/pick.ts'
+import { newProject, whereverTheCameraIs } from '../src/core/project.ts'
 import { lightBehind } from '../src/core/tone.ts'
-import type { Camera, Film, Move, Vec3 } from '../src/core/types.ts'
+import type { Camera, Film, Mat4, Move, Vec3 } from '../src/core/types.ts'
 
 const near = (a: number, b: number, by = 1e-6, what = ''): void => assert.ok(Math.abs(a - b) <= by, `${what} ${a} is not ${b}`)
 const same = (a: Vec3, b: Vec3, by = 1e-6): void => a.forEach((x, i) => near(x, b[i]!, by, `[${a}] and [${b}]:`))
@@ -196,22 +197,37 @@ test('undo goes back one step, and one dragged slider is one step', () => {
   assert.equal(h.undo(), 0)
 })
 
-test('undo leaves the camera alone, unless the step was about the camera', () => {
-  const h = new History({ camera: 'front', color: 'red' }, 200, (to, now, step) => (step.before.camera === step.after.camera ? { ...to, camera: now.camera } : to))
-  h.push({ ...h.current, color: 'blue' })
-  h.replace({ ...h.current, camera: 'side' })
-  assert.deepEqual(h.undo(), { camera: 'side', color: 'red' })
-  assert.deepEqual(h.redo(), { camera: 'side', color: 'blue' })
-  // Another lens is a step of its own
-  h.push({ ...h.current, camera: 'side with 135 mm' })
-  h.replace({ ...h.current, camera: 'top with 135 mm' })
-  assert.deepEqual(h.undo(), { camera: 'side', color: 'blue' })
-  assert.deepEqual(h.redo(), { camera: 'side with 135 mm', color: 'blue' })
+test('undo leaves the camera where it is, unless the step moved it', () => {
+  const h = new History(newProject(), 200, whereverTheCameraIs)
+  const place = (): Vec3 => h.current.camera.position
+  const walk = (x: number): void => h.replace({ ...h.current, camera: { ...h.current.camera, position: [x, 100, 400] } })
+  h.push({ ...h.current, name: 'Radio' })
+  walk(1)
+  assert.notEqual(h.undo().name, 'Radio')
+  assert.equal(place()[0], 1)
+  assert.equal(h.redo().name, 'Radio')
+  assert.equal(place()[0], 1)
+  // The lens, the blur and the sharp spot are steps, and going around the product afterwards is kept
+  for (const change of [{ lens: 135 }, { fstop: 1.4 }, { focus: [1, 2, 3] as Vec3 }]) {
+    const before = h.current.camera
+    h.push({ ...h.current, camera: { ...before, ...change } })
+    walk(place()[0] + 10)
+    const [x] = place()
+    assert.deepEqual({ ...h.undo().camera, position: 0 }, { ...before, position: 0 })
+    assert.equal(place()[0], x)
+    assert.deepEqual({ ...h.redo().camera, position: 0 }, { ...before, ...change, position: 0 })
+    assert.equal(place()[0], x)
+  }
+  // Another view is a step that moves the camera, and undo goes back to where it was
+  const [x] = place()
+  h.push({ ...h.current, camera: { ...h.current.camera, position: [0, 900, 0] } })
+  walk(77)
+  assert.equal(h.undo().camera.position[0], x)
   // One dragged slider is one step, and it goes back to where the slider was
-  h.push({ ...h.current, color: 'green' }, 'slider')
-  h.push({ ...h.current, color: 'yellow' }, 'slider')
-  assert.equal(h.undo().color, 'blue')
-  assert.equal(h.redo().color, 'yellow')
+  h.push({ ...h.current, name: 'A' }, 'slider')
+  h.push({ ...h.current, name: 'B' }, 'slider')
+  assert.equal(h.undo().name, 'Radio')
+  assert.equal(h.redo().name, 'B')
 })
 
 test('history forgets the oldest steps first', () => {
@@ -387,6 +403,19 @@ test('a label is as large in a file that counts in metres, turns and stretches i
     near(reach(axis)[1]!, hi, 1e-3, `axis ${axis}`)
   }
   same([...d.normals.subarray(0, 3)] as Vec3, [1, 0, 0], 1e-6)
+})
+
+test('a label on a mirrored part faces the same way as its surface', () => {
+  const mirror: Mat4 = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  for (const matrix of [identity(), mirror]) {
+    const d = makeDecal(square(50, 7), matrix, [5, -3, 0], decalFrame([0, 0, 1], 0), 30, 12, 0.02)
+    assert.ok(d.indices.length > 0)
+    for (let t = 0; t < d.indices.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => [...d.positions.subarray(d.indices[t + k]! * 3, d.indices[t + k]! * 3 + 3)] as Vec3) as [Vec3, Vec3, Vec3]
+      assert.ok(cross(sub(b, a), sub(c, a))[2] >= 0, 'a triangle shows its back')
+      assert.ok(d.normals[d.indices[t]! * 3 + 2]! > 0.99)
+    }
+  }
 })
 
 test('a click on a stretched part finds the direction that the surface really faces', () => {

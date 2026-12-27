@@ -298,3 +298,14 @@ export function sheet(p: Project, looks: string[], shots: string[]): { name: str
 }
 
 export { cleanMaterial }
+
+/**
+ * For undo and redo. Looking around is no step of its own, so where the camera stands now stays, unless the step moved the
+ * camera itself. The lens, the blur and the sharp spot are steps.
+ */
+export function whereverTheCameraIs(to: Project, now: Project, step: { before: Project; after: Project }): Project {
+  const [a, b] = [step.before.camera, step.after.camera]
+  if (a === b) return { ...to, camera: now.camera }
+  if (a.position === b.position && a.target === b.target) return { ...to, camera: { ...to.camera, position: now.camera.position, target: now.camera.target } }
+  return to
+}

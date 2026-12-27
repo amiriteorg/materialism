@@ -10,7 +10,7 @@ import { diagonal, emptyBox, identity, invert, isEmpty, multiply, rotation, tran
 import type { Box } from '../core/math.ts'
 import { lightBehind } from '../core/tone.ts'
 import { lightOf, lookOf } from '../core/project.ts'
-import type { Camera, Label, Light, Mat4, Material, Project } from '../core/types.ts'
+import type { Camera, Label, Lamp, Light, Mat4, Material, Project } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Surface, labelSurface } from './surface.ts'
 
@@ -79,7 +79,8 @@ export class Stage {
   private readonly trying = new Surface()
   private readonly floor: Mesh
   private lit: { light: Light; quick: boolean; size: number; under: LightPicture | undefined } | null = null
-  private project: Project | null = null
+  private wanted: { project: Project; passing: Passing } | null = null
+  private taking = false
   private passing: Passing = {}
   private pictureWidth = 1024
   /** The box around everything that is visible, in the scene. */
@@ -127,8 +128,13 @@ export class Stage {
     if (canvas.width !== width || canvas.height !== height) this.engine.display.setSize(width, height)
   }
 
+  /** While pictures are being made this waits, so that nothing gets into them that came later. */
   show(project: Project, passing: Passing = {}): void {
-    this.project = project
+    this.wanted = { project, passing }
+    if (!this.taking) this.put(project, passing)
+  }
+
+  private put(project: Project, passing: Passing): void {
     this.passing = passing
     this.showParts(project, passing)
     this.showLabels(project)
@@ -206,7 +212,7 @@ export class Stage {
       // Later labels lie on top of earlier ones
       const layer = (on.get(part.id) ?? 0) + 1
       on.set(part.id, layer)
-      const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, layer, part.matrix.slice(0, 12)])
+      const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, layer, part.matrix])
       let shown = this.labels.get(label.id)
       if (shown?.key !== key) {
         const geometry = this.labelGeometry(label, shape, part.matrix, layer)
@@ -263,7 +269,7 @@ export class Stage {
       last.size === size &&
       last.under === under &&
       (last.light === light ||
-        (last.light.lamps === light.lamps && last.light.sky === light.sky && last.light.ground === light.ground && last.light.ambient === light.ambient && last.light.brightness === light.brightness && last.light.turn === light.turn))
+        (sameLamps(last.light.lamps, light.lamps) && last.light.sky === light.sky && last.light.ground === light.ground && last.light.ambient === light.ambient && last.light.brightness === light.brightness && last.light.turn === light.turn))
     if (!same) {
       const painted = forRenderer(paintLight(light, size, size / 2, under))
       const map = new Texture({ data: painted.data, width: painted.width, height: painted.height })
@@ -310,8 +316,8 @@ export class Stage {
 
   /** Several pictures of the same size, one after the other: the frames of a film. */
   async takeMany(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (picture: Blob, index: number) => Promise<void>): Promise<void> {
-    const before = this.project
-    const passed = this.passing
+    if (this.taking) throw new Error('Another picture is being made.')
+    this.taking = true
     this.loop.stop()
     const samples = job.samples * (this.withoutFilter ? MORE : 1)
     const render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0 })
@@ -321,7 +327,7 @@ export class Stage {
       for (let i = 0; i < count; i++) {
         job.signal?.throwIfAborted()
         const { project, passing } = at(i)
-        this.show({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
+        this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         this.engine.update()
         await render.converge({
           samples,
@@ -333,7 +339,8 @@ export class Stage {
     } finally {
       render.dispose()
       this.pictureWidth = 1024
-      if (before) this.show(before, passed)
+      this.taking = false
+      if (this.wanted) this.put(this.wanted.project, this.wanted.passing)
       if (this.keepsGoing) this.loop.start()
     }
   }
@@ -399,6 +406,9 @@ function toGeometry(s: Shape): Geometry {
     ...(s.uvs ? { uv: new Attribute(s.uvs, 2) } : {}),
   })
 }
+
+/** Apart from their names. */
+const sameLamps = (a: Lamp[], b: Lamp[]): boolean => a === b || (a.length === b.length && a.every((l, i) => l === b[i] || JSON.stringify({ ...l, name: '' }) === JSON.stringify({ ...b[i], name: '' })))
 
 function plane(): Geometry {
   return new Geometry({
