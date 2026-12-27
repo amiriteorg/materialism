@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { crc32, deflateSync } from 'node:zlib'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Download, Page } from 'playwright-core'
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { openPage } from '../scripts/browser.ts'
@@ -219,6 +220,28 @@ function plate(pictures: Buffer[], material: object): Buffer {
 }
 
 const jobs: [string, () => Promise<void>][] = [
+  [
+    'start: a finished picture is there at once, and it is the same as the real one',
+    async () => {
+      await page.reload()
+      const poster = page.locator('.poster')
+      await page.waitForFunction(() => (document.querySelector('.poster') as HTMLImageElement | null)?.naturalWidth, undefined, { timeout: 5000, polling: 20 })
+      const first = await seen()
+      await poster.waitFor({ state: 'detached', timeout: 60000 })
+      await settle(200)
+      const by = (await measure(await seen(), undefined, first)).change
+      assert.ok(by < 1.5, `the poster shows something else than the sample: ${by}. Run node scripts/poster.ts`)
+      // It goes at once when the camera moves, or the old view would lie over the new one
+      await sampleAgain()
+      assert.equal(await poster.count(), 1)
+      const [x, y] = await at(0.05, 0.1)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 40, y, { steps: 3 })
+      assert.equal(await poster.count(), 0)
+      await page.mouse.up()
+    },
+  ],
   [
     'open: a STEP file with its parts, and a newer version of it that keeps the materials',
     async () => {
@@ -688,6 +711,28 @@ const jobs: [string, () => Promise<void>][] = [
       await store(`return import('/src/core/project.ts').then((e) => { const l = s.currentLight.value.lamps.at(-1); s.change(e.changeLamp(s.project.value, l.id, { name: 'Another name' })) })`)
       await page.waitForTimeout(500)
       assert.ok((await samples()) >= before, 'the picture began again')
+      // The strength of the shadow is only put together again
+      const lit = await seen()
+      await store(`return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: 0.2 })))`)
+      await page.waitForTimeout(60)
+      const bare = await seen()
+      assert.ok((await samples()) >= before, 'the shadow made the picture begin again')
+      assert.ok((await measure(bare, [0, 0.75, 0.3, 1], lit)).change > 1, 'the shadow has to get weaker')
+      await page.waitForTimeout(400)
+      assert.ok((await samples()) > before, 'the picture has to go on')
+      // After a camera move there is a blurred picture too. It mustn't come up while the shadow changes
+      const [px, py] = await at(0.04, 0.5)
+      await drag([px, py], [px + 40, py])
+      await settle(70)
+      await store(`const { loop } = s.theStage(); window.blurs = 0; window.off = loop.on('status', (e) => { if (e.status === 'previewing') window.blurs++ })`)
+      for (const shadow of [0.5, 0.9]) {
+        await store(`return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: ${shadow} }), 'shadow'))`)
+        await page.waitForTimeout(700)
+      }
+      assert.equal(await page.evaluate('window.off(), window.blurs'), 0, 'the blurred picture came up')
+      await store("return s.theStage().loop.final.fallback === s.theStage().loop.preview ? 1 : Promise.reject(new Error('camera moves have lost their quick picture'))")
+      await button('Undo').click()
+      await button('Undo').click()
       // Another studio has other lamps, so the click for the old one is over
       await page.getByText('Click the product where this lamp').waitFor()
       await button('Big window').click()
@@ -821,6 +866,70 @@ const jobs: [string, () => Promise<void>][] = [
         for (const other of pictures.slice(0, i)) assert.ok((await measure(one, undefined, other)).change > 1, `${names[i]} is there twice`)
       }
       console.log(`    12 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+    },
+  ],
+  [
+    'web: a page with a product that visitors turn',
+    async () => {
+      await sampleAgain()
+      await settle(8)
+      await button('Save picture').click()
+      await page.getByRole('radio', { name: 'For a website' }).click()
+      await page.getByRole('switch', { name: 'Graphite' }).uncheck()
+      await page.getByRole('combobox', { name: 'Pictures in one turn' }).selectOption('24')
+      await page.getByRole('combobox', { name: 'Width in pixels' }).selectOption('800')
+      await page.getByRole('radio', { name: 'Draft' }).click()
+      await shot('9-web')
+      const t0 = Date.now()
+      const file = await saved(() => button('Save the page').click(), 400000)
+      assert.equal(file.name, 'Table radio.html')
+      console.log(`    48 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s, ${(file.bytes.length / 1e6).toFixed(1)} MB`)
+      const visitor = await page.context().newPage()
+      const wrong: string[] = []
+      visitor.on('console', (m) => void (m.type() === 'error' && wrong.push(m.text())))
+      visitor.on('pageerror', (e) => void wrong.push(e.message))
+      visitor.on('request', (r) => void (/^(file|data):/.test(r.url()) || wrong.push(`asked for ${r.url()}`)))
+      try {
+        await visitor.setViewportSize({ width: 900, height: 700 })
+        await visitor.goto(pathToFileURL(file.path).href)
+        const product = visitor.getByRole('slider', { name: 'Table radio' })
+        const turned = (): Promise<string | null> => product.getAttribute('aria-valuetext')
+        await visitor.waitForFunction(() => document.querySelector('canvas')!.getContext('2d')!.getImageData(400, 260, 1, 1).data[3] === 255)
+        const now = async (): Promise<Buffer> => {
+          await visitor.waitForTimeout(400)
+          return visitor.screenshot({ path: join(folder, `9-web-${await turned()}.png`) })
+        }
+        const front = await now()
+        assert.ok((await measure(front)).spread > 15, 'the page is empty')
+        // Three pictures to the right, and held still before letting go, so it isn't thrown
+        await visitor.mouse.move(400, 300)
+        await visitor.mouse.down()
+        await visitor.mouse.move(400 + (900 / 24) * 3, 300, { steps: 6 })
+        await visitor.waitForTimeout(120)
+        await visitor.mouse.up()
+        assert.equal(await turned(), '45°')
+        const right = await now()
+        assert.ok((await measure(right, undefined, front)).change > 5, 'the product has to turn')
+        // Turned to the right, the oak side of the radio comes to where the black grille was
+        const brown = async (x: Buffer, region: Region): Promise<number> => { const [r, , b] = (await measure(x, region)).color; return r - b }
+        assert.ok((await brown(front, [0.3, 0.4, 0.42, 0.6])) < 20 && (await brown(right, [0.3, 0.4, 0.42, 0.6])) > 50, 'the oak has to come in on the left')
+        await visitor.keyboard.press('Home')
+        assert.equal(await turned(), '0°')
+        // Without the edge, where the line around the chosen part of the page is
+        assert.ok((await measure(await now(), [0.1, 0.1, 0.9, 0.8], front)).change < 0.5, 'Home brings back the first picture')
+        await visitor.keyboard.press('ArrowLeft')
+        assert.equal(await turned(), '345°')
+        await visitor.keyboard.press('Home')
+        await visitor.getByRole('button', { name: 'Clay' }).click()
+        assert.ok((await measure(await now(), undefined, front)).change > 5, 'another look')
+        assert.equal(await visitor.getByRole('button').count(), 2)
+        // In a small frame on another page the product stays the main thing
+        await visitor.setViewportSize({ width: 320, height: 213 })
+        assert.ok((await visitor.locator('canvas').boundingBox())!.height > 130, 'the names take the room of the product')
+        assert.deepEqual(wrong, [])
+      } finally {
+        await visitor.close()
+      }
     },
   ],
   [

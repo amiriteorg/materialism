@@ -13,6 +13,8 @@ import { Stage } from '../view/stage.ts'
 import { Close } from './icons.tsx'
 
 export const ACCENT = '#f2c230'
+/** After this many samples nobody sees a difference to a finished picture. */
+const CLEAN = 64
 
 /** What lies under a point of the window, or null. */
 export let hitAt: (x: number, y: number) => Hit | null = () => null
@@ -108,6 +110,7 @@ export function Viewport() {
         // It draws again, so whatever went wrong before is over
         if (failed.value && !stumbled) failed.value = null
         // Several can come at once, so the count may step over any particular number
+        if (s.poster.value === 'on' && samples >= CLEAN * (stage.withoutFilter ? 6 : 1)) s.poster.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'fading'
         const said = s.pointing.value.samples
         if (samples < said || samples < 8 || samples >= said + 8) s.pointing.value = { samples, status: stage.loop.status }
       }),
@@ -278,9 +281,10 @@ export function Viewport() {
     <div class="viewport" ref={frame} data-aim={s.aim.value ?? undefined} data-waits={s.saving.value || undefined}>
       <div class="sheet" style={{ width: `${size.value.width}px`, height: `${size.value.height}px`, background: light.backdrop === 'color' ? light.backdropColor : undefined }} data-clear={light.backdrop === 'none' || undefined}>
         <canvas ref={picture} class="picture" aria-label="The picture. Drag to look around, scroll to come closer, click a part to choose it." tabIndex={0} />
+        {s.poster.value !== 'off' && <img class="poster" src="samples/radio.webp" alt="" fetchpriority="high" data-fading={s.poster.value === 'fading' || undefined} onTransitionEnd={() => (s.poster.value = 'off')} />}
         <canvas ref={lines} class="lines" aria-hidden="true" />
         {focus && <i class="focus-mark" style={{ left: `${focus.x * 100}%`, top: `${focus.y * 100}%` }} title={`Sharp at ${Math.round(focusDistance(camera))} mm`} />}
-        {waiting && !failed.value && <p class="starting">Preparing the picture. The first time takes a few seconds.</p>}
+        {waiting && !failed.value && s.poster.value === 'off' && <p class="starting">Preparing the picture. The first time takes a few seconds.</p>}
       </div>
       {label.value && !s.trying.value && <span class="part-name" style={{ left: `${label.value.x}px`, top: `${label.value.y}px` }}>{label.value.name}</span>}
       {s.aim.value && s.aim.value !== 'lamp' && (

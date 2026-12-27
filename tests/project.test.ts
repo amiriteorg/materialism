@@ -20,6 +20,7 @@ import { writeMp4 } from '../src/io/mp4.ts'
 import { crc32, mmFor, pixelsFor, withDpi } from '../src/io/png.ts'
 import { boxOf, makeNormals } from '../src/io/shape.ts'
 import type { Shape } from '../src/io/shape.ts'
+import { frameCode, turningPage } from '../src/io/turning.ts'
 
 const box = (x: number, y = 0, z = 0, s = 10) => ({ min: [x, y, z] as [number, number, number], max: [x + s, y + s, z + s] as [number, number, number] })
 const part = (name: string, x = 0, more: Partial<NewPart> = {}): NewPart => ({ name, path: ['Radio', name], shape: 's1', matrix: identity(), ...more, ...(x ? { matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] } : {}) })
@@ -422,4 +423,28 @@ test('a film from an encoder that changes the order says when each picture is sh
 
 test('a box turned by a quarter stays a box', () => {
   assert.deepEqual(transformBox([0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1], { min: [0, 0, 0], max: [1, 2, 3] }), { min: [0, 0, -1], max: [3, 2, 0] })
+})
+
+test('a name can be anything on a page that visitors turn', () => {
+  const bad = `</script><script>alert(1)</script>"'&--><!--`
+  const page = turningPage({ name: bad, language: 'en"><x', width: 300, height: 200, background: '#c9c8c5', soft: true, steps: 1, rows: 1, type: 'image/webp', looks: [{ name: bad, pictures: ['AAAA'] }, { name: 'Clay', pictures: ['BBBB'] }] })
+  assert.equal(page.match(/<script/g)!.length, 2)
+  assert.equal(page.match(/<\/script>/g)!.length, 2)
+  assert.equal(page.match(/<!--/g)!.length, 1)
+  assert.equal(page.match(/-->/g)!.length, 1)
+  assert.ok(page.startsWith('<!doctype html>\n<html lang="en&#34;&#62;&#60;x">'))
+  // The program finds the name as it was
+  const data = JSON.parse(/<script id="data" type="application\/json">(.*)<\/script>/.exec(page)![1]!)
+  assert.equal(data.name, bad)
+  assert.deepEqual(data.looks.map((l: { name: string }) => l.name), [bad, 'Clay'])
+  assert.equal(frameCode('My "radio" & co.html', 'My "radio"', 300, 200), '<iframe src="My%20%22radio%22%20&#38;%20co.html" title="My &#34;radio&#34;" style="width:100%;aspect-ratio:300/200;border:0"></iframe>')
+})
+
+test('a page that visitors turn asks no other address for anything', () => {
+  const page = turningPage({ name: 'Radio', language: 'en', width: 300, height: 200, background: null, soft: false, steps: 1, rows: 1, type: 'image/webp', looks: [{ name: 'Oak', pictures: ['AAAA'] }] })
+  assert.match(page, /default-src 'none'; img-src data:/)
+  assert.deepEqual(page.match(/https?:\/\/[^\s.]+\.\w+/g), ['https://materialism.app'])
+  assert.doesNotMatch(page, /\b(src|href)=/)
+  // One look needs no buttons
+  assert.doesNotMatch(page, /<button/)
 })

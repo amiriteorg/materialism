@@ -45,6 +45,8 @@ export interface PictureJob {
   samples: number
   transparent: boolean
   type: 'image/png' | 'image/jpeg' | 'image/webp'
+  /** For JPEG and WebP, 0 to 1. */
+  quality?: number
   onProgress?: (done: number) => void
   signal?: AbortSignal
 }
@@ -135,6 +137,7 @@ export class Stage {
   }
 
   private put(project: Project, passing: Passing): void {
+    this.hold(false)
     this.passing = passing
     this.showParts(project, passing)
     this.showLabels(project)
@@ -290,8 +293,46 @@ export class Stage {
     }
     // A new list with the same numbers would begin the picture again
     if (behind?.join() !== this.scene.background?.join()) this.scene.background = behind
-    display.shadowCatcherAlpha = light.shadow
+    if (display.shadowCatcherAlpha !== light.shadow) {
+      display.shadowCatcherAlpha = light.shadow
+      this.composeAgain()
+    }
   }
+
+  /** The strength of the shadow needs no new light, only the picture put together again. New light waits, or it would be in the way. */
+  private composeAgain(): void {
+    if (this.taking || !this.keepsGoing || this.loop.final.samples === 0) return
+    this.loop.stop()
+    this.hold(true)
+    this.engine.display.present(this.loop.final)
+    clearTimeout(this.waiting)
+    this.waiting = setTimeout(() => {
+      if (!this.taking) this.loop.start()
+      const wait = (): void => {
+        this.waiting = setTimeout(() => (this.loop.final.denoising ? wait() : this.hold(false)), 60)
+      }
+      wait()
+    }, 150)
+  }
+
+  /**
+   * While the noise filter runs again over a changed picture, the loop would show the blurred one that it has for camera
+   * moves. Without that one it stays with the picture that is there.
+   */
+  private hold(on: boolean): void {
+    const { final } = this.loop
+    if (on) {
+      this.blurred ??= final.fallback
+      final.fallback = null
+    } else if (this.blurred) {
+      final.fallback = this.blurred
+      this.blurred = null
+    }
+  }
+
+  private blurred: Render | null = null
+
+  private waiting: ReturnType<typeof setTimeout> | undefined
 
   private showCamera(c: Camera, aspect: number): void {
     const t = this.camera
@@ -349,6 +390,7 @@ export class Stage {
   keepsGoing = true
 
   dispose(): void {
+    clearTimeout(this.waiting)
     this.loop.dispose()
     this.engine.dispose()
   }
@@ -379,7 +421,7 @@ async function finish(blob: Blob, job: PictureJob, light: Light): Promise<Blob> 
       g.putImageData(px, 0, y)
     }
   }
-  return canvas.convertToBlob({ type: job.type, quality: 0.94 })
+  return canvas.convertToBlob({ type: job.type, quality: job.quality ?? 0.94 })
 }
 
 /** At the very edge of the picture the filter can be off by a few steps, so that row gets more leeway. */

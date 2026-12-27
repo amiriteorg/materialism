@@ -101,6 +101,8 @@ input[type='search']::placeholder { color: #85858a }
 .viewport[data-waits] .sheet { opacity: .3; pointer-events: none }
 .picture:focus-visible { outline-offset: -2px; border-radius: 0 }
 .viewport[data-aim='focus'] .picture, .viewport[data-aim='label'] .picture, .viewport[data-aim='lamp'] .picture { cursor: crosshair }
+.poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transition: opacity .3s }
+.poster[data-fading] { opacity: 0 }
 .lines { pointer-events: none }
 .starting { position: absolute; inset: auto 0 24px; text-align: center; color: #fff; text-shadow: 0 1px 6px #000 }
 .part-name { position: absolute; transform: translate(14px, 18px); pointer-events: none; background: #000c; padding: 3px 8px; border-radius: 6px; white-space: nowrap }
@@ -254,13 +256,16 @@ button.bar[data-on] { border-color: var(--tape); background: #35300f; color: #ff
 .drop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: #0e0e0fd9; border: 3px solid var(--tape); font-size: 24px; font-weight: 600; pointer-events: none }
 dialog { margin: auto; color: inherit; background: var(--wall); border: 1px solid var(--line-strong); border-radius: 14px; padding: 18px 20px 20px; width: min(440px, calc(100vw - 24px)) }
 dialog::backdrop { background: #000a }
-dialog[open] { display: grid; gap: 14px }
+dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
+dialog .choice { flex-wrap: wrap }
+dialog .choice button { flex: 1 0 auto }
 dialog header { display: flex; justify-content: space-between; align-items: center }
 dialog h2 { font-size: 18px }
 dialog footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px }
 dialog footer .button { min-height: 38px }
 dialog .button.main { min-height: 38px; padding: 0 18px }
 .fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px }
+.fields.two { grid-template-columns: 1fr 1fr }
 .field { display: grid; gap: 4px; color: var(--dim); font-size: 12px }
 .field input, .field select { font-size: 14px; color: var(--text); min-height: 34px; min-width: 0; background-color: var(--room); border: 1px solid var(--line); border-radius: 7px; padding: 0 10px; font-variant-numeric: tabular-nums; appearance: none; user-select: text }
 .sizes { display: flex; gap: 16px; margin-top: -8px }
