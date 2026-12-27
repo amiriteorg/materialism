@@ -256,7 +256,9 @@ button.bar[data-on] { border-color: var(--tape); background: #35300f; color: #ff
 .drop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: #0e0e0fd9; border: 3px solid var(--tape); font-size: 24px; font-weight: 600; pointer-events: none }
 dialog { margin: auto; color: inherit; background: var(--wall); border: 1px solid var(--line-strong); border-radius: 14px; padding: 18px 20px 20px; width: min(440px, calc(100vw - 24px)) }
 dialog::backdrop { background: #000a }
-dialog[open] { display: grid; gap: 14px }
+dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
+dialog .choice { flex-wrap: wrap }
+dialog .choice button { flex: 1 0 auto }
 dialog header { display: flex; justify-content: space-between; align-items: center }
 dialog h2 { font-size: 18px }
 dialog footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px }
