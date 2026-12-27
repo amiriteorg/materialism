@@ -290,8 +290,24 @@ export class Stage {
     }
     // A new list with the same numbers would begin the picture again
     if (behind?.join() !== this.scene.background?.join()) this.scene.background = behind
-    display.shadowCatcherAlpha = light.shadow
+    if (display.shadowCatcherAlpha !== light.shadow) {
+      display.shadowCatcherAlpha = light.shadow
+      this.composeAgain()
+    }
   }
+
+  /** The strength of the shadow needs no new light, only the picture put together again. New light waits, or it would be in the way. */
+  private composeAgain(): void {
+    if (this.taking || !this.keepsGoing || this.loop.final.samples === 0) return
+    this.loop.stop()
+    this.engine.display.present(this.loop.final)
+    clearTimeout(this.waiting)
+    this.waiting = setTimeout(() => {
+      if (!this.taking) this.loop.start()
+    }, 150)
+  }
+
+  private waiting: ReturnType<typeof setTimeout> | undefined
 
   private showCamera(c: Camera, aspect: number): void {
     const t = this.camera
@@ -349,6 +365,7 @@ export class Stage {
   keepsGoing = true
 
   dispose(): void {
+    clearTimeout(this.waiting)
     this.loop.dispose()
     this.engine.dispose()
   }

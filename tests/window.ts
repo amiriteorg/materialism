@@ -688,6 +688,16 @@ const jobs: [string, () => Promise<void>][] = [
       await store(`return import('/src/core/project.ts').then((e) => { const l = s.currentLight.value.lamps.at(-1); s.change(e.changeLamp(s.project.value, l.id, { name: 'Another name' })) })`)
       await page.waitForTimeout(500)
       assert.ok((await samples()) >= before, 'the picture began again')
+      // The strength of the shadow is only put together again
+      const lit = await seen()
+      await store(`return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: 0.2 })))`)
+      await page.waitForTimeout(60)
+      const bare = await seen()
+      assert.ok((await samples()) >= before, 'the shadow made the picture begin again')
+      assert.ok((await measure(bare, [0, 0.75, 0.3, 1], lit)).change > 1, 'the shadow has to get weaker')
+      await page.waitForTimeout(400)
+      assert.ok((await samples()) > before, 'the picture has to go on')
+      await button('Undo').click()
       // Another studio has other lamps, so the click for the old one is over
       await page.getByText('Click the product where this lamp').waitFor()
       await button('Big window').click()
