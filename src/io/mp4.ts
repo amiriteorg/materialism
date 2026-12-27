@@ -5,6 +5,8 @@ import { join } from './png.ts'
 export interface Sample {
   data: Uint8Array
   key: boolean
+  /** The number of the picture. Some encoders give the pictures in another order than they are shown in. */
+  shown?: number
 }
 
 export interface Track {
@@ -33,6 +35,9 @@ export function writeMp4(track: Track): Uint8Array {
   const { width, height, fps, samples } = track
   const scale = Math.round(fps * 1000)
   const duration = samples.length * 1000
+  // How much later than its turn each picture is shown. All of them wait for the latest one
+  const late = samples.map((s, i) => (s.shown ?? i) - i)
+  const wait = Math.max(0, ...late.map((x) => -x))
   const keys = samples.flatMap((s, i) => (s.key ? [i + 1] : []))
   const head = box('ftyp', text('isom'), u32(0x200), text('isomiso2avc1mp41'))
 
@@ -56,6 +61,7 @@ export function writeMp4(track: Track): Uint8Array {
       box(
         'trak',
         full('tkhd', 0, 3, u32(0, 0, 1, 0, duration, 0, 0), u16(0, 0, 0, 0), MATRIX, u32(width * 65536, height * 65536)),
+        ...(wait > 0 ? [box('edts', full('elst', 0, 0, u32(1, duration, wait * 1000), u16(1, 0)))] : []),
         box(
           'mdia',
           full('mdhd', 0, 0, u32(0, 0, scale, duration), u16(0x55c4, 0)),
@@ -68,6 +74,7 @@ export function writeMp4(track: Track): Uint8Array {
               'stbl',
               full('stsd', 0, 0, u32(1), avc1),
               full('stts', 0, 0, u32(1, samples.length, 1000)),
+              ...(late.some((x) => x !== 0) ? [full('ctts', 0, 0, u32(samples.length, ...late.flatMap((x) => [1, (x + wait) * 1000])))] : []),
               ...(keys.length === samples.length ? [] : [full('stss', 0, 0, u32(keys.length, ...keys))]),
               full('stsc', 0, 0, u32(1, 1, samples.length, 1)),
               full('stsz', 0, 0, u32(0, samples.length, ...samples.map((s) => s.data.length))),

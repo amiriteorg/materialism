@@ -43,12 +43,12 @@ export function chipScene(chip: Shape): { shapes: Map<string, Shape>; project: (
   const light = STUDIOS[1]!.make()
   const lamp = (turn: number, height: number, width: number, tall: number, power: number, softness: number, more: Partial<Lamp> = {}): Lamp => ({ ...newLamp({ turn, height }), shape: 'box', width, tall, power, softness, ...more })
   light.lamps = [
-    lamp(-40, 46, 40, 40, 5.5, 0.1, { falloff: 0.55 }),
-    lamp(70, 14, 34, 76, 2.6, 0.25, { falloff: 0.7, roll: 90 }),
-    lamp(150, 40, 70, 40, 9, 0.15),
-    lamp(-125, 10, 30, 90, 8, 0.15),
-    // A dim card in front, so that the flat side of polished metal isn't black
-    lamp(14, -14, 60, 50, 0.55, 0.9, { falloff: 0.6 }),
+    lamp(130, 46, 40, 40, 5.5, 0.1, { falloff: 0.55 }),
+    lamp(20, 14, 34, 76, 2.6, 0.25, { falloff: 0.7, roll: -90 }),
+    lamp(-60, 40, 70, 40, 9, 0.15),
+    lamp(-145, 10, 30, 90, 8, 0.15),
+    // A dim card, so that the flat side of polished metal isn't black
+    lamp(76, -14, 60, 50, 0.55, 0.9, { falloff: 0.6 }),
   ]
   light.ambient = 0.12
   light.shadow = 0

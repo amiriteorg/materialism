@@ -51,6 +51,15 @@ export function transformDirection(m: Mat4, d: Vec3): Vec3 {
   ])
 }
 
+/** A direction away from a surface, which follows the surface and not its corners. `inverse` is the inverse of the movement. */
+export function transformNormal(inverse: Mat4, n: Vec3): Vec3 {
+  return normalize([
+    inverse[0]! * n[0] + inverse[1]! * n[1] + inverse[2]! * n[2],
+    inverse[4]! * n[0] + inverse[5]! * n[1] + inverse[6]! * n[2],
+    inverse[8]! * n[0] + inverse[9]! * n[1] + inverse[10]! * n[2],
+  ])
+}
+
 export const translation = (t: Vec3): Mat4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t[0], t[1], t[2], 1]
 
 /** A turn of some degrees around an axis through a point. */

@@ -7,7 +7,7 @@ import { apartDirections, cameraAt, filmCamera, frameCount, partsAt, progress } 
 import { FINISHES, PRESETS, cleanMaterial, preset } from '../src/core/materials.ts'
 import { makeTile } from '../src/core/finish.ts'
 import { History } from '../src/core/history.ts'
-import { STUDIOS, fromPicture, lampFor, newLamp, paintLight, toDirection, toPicture } from '../src/core/light.ts'
+import { STUDIOS, forRenderer, fromPicture, lampFor, newLamp, paintLight, toDirection, toPicture } from '../src/core/light.ts'
 import { add, cross, distance, dot, identity, invert, length, middle, multiply, normalize, rotation, scale, sub, transform, transformBox, translation } from '../src/core/math.ts'
 import type { Box } from '../src/core/math.ts'
 import { pick } from '../src/core/pick.ts'
@@ -149,6 +149,19 @@ test('the light picture is brightest where a lamp hangs', () => {
   near(back.height, 25)
 })
 
+test('the renderer finds a lamp in the direction where it hangs', () => {
+  for (const [turn, height] of [[0, 0], [90, 10], [-90, 40], [180, -20], [37, 60]] as const) {
+    const light = { ...STUDIOS[0]!.make(), lamps: [{ ...newLamp({ turn, height }), width: 8, tall: 8 }], ambient: 0.01 }
+    const p = forRenderer(paintLight(light, 360, 180))
+    const [x, y, z] = toDirection(turn, height)
+    // How the renderer finds the place of a direction, in envMapSampling of its shaders
+    const u = Math.atan2(z, x) / (2 * Math.PI) + 0.5
+    const v = Math.acos(y) / Math.PI
+    const i = (Math.min(179, Math.floor(v * 180)) * 360 + (Math.floor(u * 360) % 360)) * 4
+    assert.ok(p.data[i]! > 1, `a lamp at ${turn}, ${height}`)
+  }
+})
+
 test('a light picture from a file keeps its size and turns with the slider', () => {
   const under = { width: 8, height: 4, data: new Float32Array(8 * 4 * 4) }
   for (let y = 0; y < 4; y++) under.data[(y * 8 + 2) * 4] = 1
@@ -157,9 +170,10 @@ test('a light picture from a file keeps its size and turns with the slider', () 
     const p = paintLight({ ...light, turn }, 8, 4, under)
     return [...Array(8).keys()].find((x) => p.data[(8 + x) * 4]! > 0.5)!
   }
-  assert.equal(column(0), 2)
-  assert.equal(column(90), 4)
-  assert.equal(column(-90), 0)
+  // Who stands in the light and looks at the camera has on the left what the camera has on the right
+  assert.equal(column(0), 5)
+  assert.equal(column(90), 7)
+  assert.equal(column(-90), 3)
 })
 
 test('undo goes back one step, and one dragged slider is one step', () => {
@@ -180,6 +194,24 @@ test('undo goes back one step, and one dragged slider is one step', () => {
   assert.equal(h.undo(), 0)
   assert.equal(h.canUndo, false)
   assert.equal(h.undo(), 0)
+})
+
+test('undo leaves the camera alone, unless the step was about the camera', () => {
+  const h = new History({ camera: 'front', color: 'red' }, 200, (to, now, step) => (step.before.camera === step.after.camera ? { ...to, camera: now.camera } : to))
+  h.push({ ...h.current, color: 'blue' })
+  h.replace({ ...h.current, camera: 'side' })
+  assert.deepEqual(h.undo(), { camera: 'side', color: 'red' })
+  assert.deepEqual(h.redo(), { camera: 'side', color: 'blue' })
+  // Another lens is a step of its own
+  h.push({ ...h.current, camera: 'side with 135 mm' })
+  h.replace({ ...h.current, camera: 'top with 135 mm' })
+  assert.deepEqual(h.undo(), { camera: 'side', color: 'blue' })
+  assert.deepEqual(h.redo(), { camera: 'side with 135 mm', color: 'blue' })
+  // One dragged slider is one step, and it goes back to where the slider was
+  h.push({ ...h.current, color: 'green' }, 'slider')
+  h.push({ ...h.current, color: 'yellow' }, 'slider')
+  assert.equal(h.undo().color, 'blue')
+  assert.equal(h.redo().color, 'yellow')
 })
 
 test('history forgets the oldest steps first', () => {
@@ -205,11 +237,22 @@ test('a move begins and ends when it should, and can go back', () => {
   assert.equal(progress(m, 0.5), 0)
   near(progress(m, 1.5), 0.5)
   assert.equal(progress(m, 3), 1)
+  // There and back again takes the same time as the way there alone
+  near(progress({ ...m, back: true }, 1.25), 0.5)
+  assert.equal(progress({ ...m, back: true }, 1.5), 1)
+  near(progress({ ...m, back: true }, 1.75), 0.5)
   assert.equal(progress({ ...m, back: true }, 3), 0)
   const boxes = new Map([['a', { min: [0, 0, 0], max: [1, 1, 1] } as Box]])
   same(transform(partsAt({ ...film, moves: [m] }, 3, boxes).get('a')!, [0, 0, 0]), [0, 50, 0])
   const spin: Move = { ...m, kind: 'spin', amount: 180 }
   same(transform(partsAt({ ...film, moves: [spin] }, 3, boxes).get('a')!, [0, 0, 0]), [1, 0, 1], 1e-9)
+})
+
+test('a product without any thickness can come apart too', () => {
+  const flat = new Map([['a', { min: [0, 0, 0], max: [0, 0, 0] } as Box]])
+  assert.deepEqual(apartDirections(flat).get('a'), [0, 0, 0])
+  const sheets = new Map([['a', { min: [0, 0, 0], max: [9, 9, 0] } as Box], ['b', { min: [0, 0, 0], max: [9, 9, 0] } as Box]])
+  for (const way of apartDirections(sheets).values()) for (const x of way) assert.ok(Number.isFinite(x))
 })
 
 test('a product comes apart along its own stack and closes again', () => {
@@ -301,7 +344,7 @@ test('a label on a flat part has its own size and the whole picture', () => {
   const f = decalFrame([0, 0, 1], 0)
   same(f.right, [1, 0, 0])
   same(f.up, [0, 1, 0])
-  const d = makeDecal(square(50, 7), [5, -3, 0], f, 30, 12, 0.02)
+  const d = makeDecal(square(50, 7), identity(), [5, -3, 0], f, 30, 12, 0.02)
   const xs = [...d.positions].filter((_, i) => i % 3 === 0)
   const ys = [...d.positions].filter((_, i) => i % 3 === 1)
   near(Math.min(...xs), -10, 1e-4)
@@ -326,7 +369,33 @@ test('a label turns with its angle, and keeps off the back of a part', () => {
   const back = square(50)
   back.indices.reverse()
   back.normals.forEach((_, i) => (back.normals[i] = i % 3 === 2 ? -1 : 0))
-  assert.equal(makeDecal(back, [0, 0, 0], decalFrame([0, 0, 1], 0), 30, 12, 0.02).indices.length, 0)
+  assert.equal(makeDecal(back, identity(), [0, 0, 0], decalFrame([0, 0, 1], 0), 30, 12, 0.02).indices.length, 0)
+})
+
+test('a label is as large in a file that counts in metres, turns and stretches its parts', () => {
+  const small = square(0.05, 7)
+  const place = multiply(translation([200, 0, 0]), multiply(rotation([0, 1, 0], 90), [1000, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 1]))
+  const at = transform(place, [0, 0, 0])
+  same(at, [200, 0, 0], 1e-9)
+  const d = makeDecal(small, place, at, decalFrame([1, 0, 0], 0), 30, 12, 0.02)
+  const reach = (axis: number): number[] => {
+    const all = [...d.positions].filter((_, i) => i % 3 === axis)
+    return [Math.min(...all), Math.max(...all)]
+  }
+  for (const [axis, lo, hi] of [[0, 200.02, 200.02], [1, -6, 6], [2, -15, 15]] as const) {
+    near(reach(axis)[0]!, lo, 1e-3, `axis ${axis}`)
+    near(reach(axis)[1]!, hi, 1e-3, `axis ${axis}`)
+  }
+  same([...d.normals.subarray(0, 3)] as Vec3, [1, 0, 0], 1e-6)
+})
+
+test('a click on a stretched part finds the direction that the surface really faces', () => {
+  // A slope of 45 degrees that is stretched to three times its width gets flatter
+  const s = square(50, 1, (x) => -x)
+  s.normals.forEach((_, i) => (s.normals[i] = i % 3 === 1 ? 0 : Math.SQRT1_2))
+  const wide = [3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as Parameters<typeof transform>[0]
+  const hit = pick({ from: [10, 5, 300], direction: [0, 0, -1] }, [{ id: 'slope', matrix: wide, box: { min: [-50, -50, -50], max: [50, 50, 50] }, ...s }])!
+  same(hit.normal, normalize([1, 0, 3]), 1e-6)
 })
 
 test('a click meets the nearest part and says where', () => {

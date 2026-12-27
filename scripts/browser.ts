@@ -17,7 +17,7 @@ export async function openPage(path: string, size = { width: 1440, height: 900 }
   await server.listen()
   const { port } = server.httpServer!.address() as { port: number }
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist'] })
-  const page = await browser.newPage({ viewport: size, deviceScaleFactor: scale })
+  const page = await (await browser.newContext({ viewport: size, deviceScaleFactor: scale })).newPage()
   const errors: string[] = []
   page.on('console', (m) => {
     if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`)

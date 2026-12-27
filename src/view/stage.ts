@@ -2,11 +2,11 @@
 import { GeometryAttribute as Attribute, Camera as TracedCamera, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, Render, RenderLoop, Texture } from '@meimu/mutracer'
 import type { RenderLoopStatus } from '@meimu/mutracer'
 import { fieldOfView, focusDistance, sensorHeight } from '../core/camera.ts'
-import { decalFrame, makeDecal, uprightFor } from '../core/decal.ts'
+import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
-import { paintLight } from '../core/light.ts'
+import { forRenderer, paintLight } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { diagonal, emptyBox, invert, isEmpty, multiply, transformBox, union } from '../core/math.ts'
+import { diagonal, emptyBox, identity, invert, isEmpty, multiply, rotation, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { lightBehind } from '../core/tone.ts'
 import { lightOf, lookOf } from '../core/project.ts'
@@ -29,6 +29,8 @@ export interface Library {
 export interface Passing {
   /** Extra movement of parts, for the film. */
   moved?: Map<string, Mat4>
+  /** How far the light has gone around the product, in degrees. */
+  turned?: number
   /** A material held over a part before it is let go. */
   trying?: { parts: string[]; material: Material } | null
   /** Leaves the backdrop out, for a picture with a see-through background. */
@@ -135,10 +137,10 @@ export class Stage {
   }
 
   private geometry(id: string): Geometry | null {
+    const s = this.library.shape(id)
+    if (!s || s.indices.length === 0) return null
     let g = this.geometries.get(id)
     if (!g) {
-      const s = this.library.shape(id)
-      if (!s || s.indices.length === 0) return null
       g = toGeometry(s)
       this.geometries.set(id, g)
     }
@@ -215,8 +217,7 @@ export class Stage {
         this.labels.set(label.id, shown)
       }
       labelSurface(shown.material, label, image, shown.last)
-      const moved = this.passing.moved?.get(part.id)
-      setMatrix(shown.mesh, moved ? multiply(moved, part.matrix) : part.matrix)
+      setMatrix(shown.mesh, this.passing.moved?.get(part.id) ?? identity())
       shown.mesh.visible = !look.hidden.includes(part.id)
       meshes.push(shown.mesh)
     }
@@ -245,9 +246,9 @@ export class Stage {
   }
 
   private labelGeometry(label: Label, shape: Shape, matrix: Mat4, layer: number): Geometry | null {
-    const frame = decalFrame(label.normal, label.angle, uprightFor(invert(matrix)))
+    const frame = decalFrame(transformNormal(invert(matrix), label.normal), label.angle)
     const lift = Math.max(0.01, label.width * 0.0004) * layer
-    const d = makeDecal(shape, label.at, frame, label.width, label.width / label.ratio, lift)
+    const d = makeDecal(shape, matrix, transform(matrix, label.at), frame, label.width, label.width / label.ratio, lift)
     if (d.indices.length === 0) return null
     return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })
   }
@@ -264,21 +265,25 @@ export class Stage {
       (last.light === light ||
         (last.light.lamps === light.lamps && last.light.sky === light.sky && last.light.ground === light.ground && last.light.ambient === light.ambient && last.light.brightness === light.brightness && last.light.turn === light.turn))
     if (!same) {
-      const painted = paintLight(light, size, size / 2, under)
+      const painted = forRenderer(paintLight(light, size, size / 2, under))
       const map = new Texture({ data: painted.data, width: painted.width, height: painted.height })
       if (this.scene.lights[0]) this.scene.lights[0].map = map
       else this.scene.lights = [new EnvironmentLight({ map })]
     }
+    setMatrix(this.scene.lights[0]!, rotation([0, 1, 0], this.passing.turned ?? 0))
     this.lit = { light, quick, size, under }
     const display = this.engine.display
     const tone = TONES[light.tone]
     display.toneMapping = tone.curve
     display.toneMappingExposure = 2 ** light.exposure * tone.level
-    if (light.backdrop === 'color' && !this.passing.clear) {
+    const behind: [number, number, number, number] | undefined = light.backdrop === 'light' && !this.passing.clear ? undefined : [0, 0, 0, 0]
+    if (behind && light.backdrop === 'color' && !this.passing.clear) {
       const exact = linear(light.backdropColor)
       globalThis.exactBackdrop = exact
-      this.scene.background = [...lightBehind(light.tone, exact, display.toneMappingExposure), 1]
-    } else this.scene.background = light.backdrop === 'light' ? undefined : [0, 0, 0, 0]
+      behind.splice(0, 4, ...lightBehind(light.tone, exact, display.toneMappingExposure), 1)
+    }
+    // A new list with the same numbers would begin the picture again
+    if (behind?.join() !== this.scene.background?.join()) this.scene.background = behind
     display.shadowCatcherAlpha = light.shadow
   }
 
@@ -404,8 +409,8 @@ function plane(): Geometry {
   })
 }
 
-function setMatrix(mesh: Mesh, m: Mat4): void {
-  const t = mesh.transform as unknown as number[]
+function setMatrix(it: Mesh | EnvironmentLight, m: Mat4): void {
+  const t = it.transform as unknown as number[]
   for (let i = 0; i < 16; i++) t[i] = m[i]!
 }
 

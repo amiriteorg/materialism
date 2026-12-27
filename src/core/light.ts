@@ -1,5 +1,6 @@
 // The light picture: a full view around the product, as bright as the lamps in it. The renderer lights the product with
-// it, and polished parts show it as their reflection.
+// it, and polished parts show it as their reflection. Its middle is in front of the product, where the camera usually is,
+// and its right side is on the right of the camera's picture: as a polished ball would show it.
 import { linear } from './color.ts'
 import { newId } from './id.ts'
 import { add, clamp, cross, degrees, dot, normalize, radians, scale, sub } from './math.ts'
@@ -94,7 +95,7 @@ export interface LightPicture {
   data: Float32Array
 }
 
-/** Paints the light picture. `under` is a picture from a file, in the same form and any size. */
+/** Paints the light picture. `under` is a picture from a file of any size, as somebody inside it sees it. */
 export function paintLight(light: Light, width: number, height: number, under?: LightPicture | null): LightPicture {
   const data = new Float32Array(width * height * 4)
   const lamps = light.lamps.filter((l) => l.on && l.power > 0).map(ready)
@@ -124,7 +125,9 @@ export function paintLight(light: Light, width: number, height: number, under?: 
       let g = g0
       let b = b0
       if (under) {
-        const from = ((((Math.floor(((x + 0.5) / width) * under.width - shift)) % under.width) + under.width) % under.width) + row
+        // Somebody inside has the camera's right side on the left
+        const across = under.width - 1 - Math.floor(((x + 0.5) / width) * under.width - shift)
+        const from = (((across % under.width) + under.width) % under.width) + row
         r += under.data[from * 4]! * light.brightness
         g += under.data[from * 4 + 1]! * light.brightness
         b += under.data[from * 4 + 2]! * light.brightness
@@ -150,6 +153,18 @@ export function paintLight(light: Light, width: number, height: number, under?: 
     }
   }
   return { width, height, data }
+}
+
+/** Puts the columns of a light picture in the order that the renderer has: it begins at -X and goes on over -Z, +X and +Z. */
+export function forRenderer({ width, height, data }: LightPicture): LightPicture {
+  const out = new Float32Array(data.length)
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const from = (y * width + ((width * 1.25 - 1 - x) % width)) * 4
+      const to = (y * width + x) * 4
+      for (let k = 0; k < 4; k++) out[to + k] = data[from + k]!
+    }
+  return { width, height, data: out }
 }
 
 const lamp = (name: string, turn: number, height: number, width: number, tall: number, power: number, more: Partial<Lamp> = {}): Lamp => ({
@@ -199,7 +214,7 @@ export const STUDIOS: { id: string; name: string; make: () => Light }[] = [
       base('Big window', [
         lamp('Window', -58, 34, 78, 62, 5.5, { color: '#f4f8ff', falloff: 0.35, softness: 0.15 }),
         lamp('Ceiling', 20, 82, 70, 60, 2.6, { softness: 0.6 }),
-        lamp('White card', 78, 8, 46, 60, 1.1, { softness: 0.5, color: '#fff6ea' }),
+        lamp('White card', 40, 0, 100, 70, 1.1, { softness: 0.9, falloff: 0.4, color: '#fff6ea' }),
       ]),
   },
   {
@@ -212,6 +227,8 @@ export const STUDIOS: { id: string; name: string; make: () => Light }[] = [
           lamp('Key', -46, 38, 36, 58, 11, { falloff: 0.3, softness: 0.12 }),
           lamp('Strip', 82, 16, 9, 84, 15, { softness: 0.12 }),
           lamp('Overhead', 5, 78, 84, 26, 5.5, { softness: 0.3 }),
+          // Metal that faces the camera shows what is behind the camera. Without this it is black
+          lamp('White card', 26, -4, 96, 64, 1.5, { softness: 0.9, falloff: 0.5 }),
         ],
         { ambient: 0.12, backdropColor: '#8d8f92' },
       ),
@@ -223,10 +240,10 @@ export const STUDIOS: { id: string; name: string; make: () => Light }[] = [
       base(
         'Dark with edges of light',
         [
-          lamp('Left edge', -118, 14, 11, 92, 26, { softness: 0.15 }),
-          lamp('Right edge', 118, 14, 11, 92, 26, { softness: 0.15 }),
+          lamp('Left edge', -112, 14, 14, 92, 26, { softness: 0.15 }),
+          lamp('Right edge', 112, 14, 14, 92, 26, { softness: 0.15 }),
           lamp('Top', 0, 86, 96, 14, 11, { softness: 0.3 }),
-          lamp('Front', -22, 30, 30, 20, 1.6, { softness: 0.8 }),
+          lamp('Front', 30, 4, 50, 34, 0.5, { softness: 1, falloff: 0.8 }),
         ],
         { ambient: 0.02, backdropColor: '#17181a', shadow: 0.9 },
       ),

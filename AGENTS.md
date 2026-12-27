@@ -9,11 +9,14 @@ the program does and what it can't do.
   a job is, not how a screen looks. Its name only appears in `README.md`.
 - **Files stay on the computer.** The program asks no other address for anything. `vite.config.ts` writes that into every
   page as a security policy, and `npm run test:build` fails when something breaks it.
-- **The project file stays readable.** `src/core/types.ts` is its format, `src/io/file.ts` reads it. An older file has to open. A
-  value that is new gets a normal value in `newProject` or `cleanMaterial`.
+- **The project file stays readable.** `src/core/types.ts` is its format, `src/io/file.ts` reads it. An older file has to open, and a
+  damaged or hostile one mustn't do harm: `src/core/clean.ts` checks every value. A value that is new gets a line and a normal value there.
 - **Every step can be undone,** and nothing that a person made goes away without a question or an Undo.
 - No new library without a measured need. We have six, with the typeface.
 - Changes in MuTracer go through `build-patches.ts`: small, exact, with the reason. Offer them to MuTracer as well.
+- **Directions are proven with pictures.** The renderer once lit everything from the wrong side while all the sums were right. A change
+  to light, labels, maps or the camera needs a window test that looks at the rendered points.
+- **Only a change of the picture begins the picture again.** Moving the mouse, choosing a part or a new name don't.
 - `README.md` says what is measured, when and on what. Measure again before you change a number.
 
 ## Where things are

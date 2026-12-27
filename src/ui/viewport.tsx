@@ -74,17 +74,24 @@ export function Viewport() {
       })
     }
 
+    // A project that can't be shown is no reason not to show the next one
+    let stumbled = false
     off.push(
       effect(() => {
         const { project, passing } = s.shown.value
         try {
           stage.show(project, passing)
+          if (stumbled) failed.value = null
+          stumbled = false
         } catch (e) {
+          console.error(e)
           failed.value = String(e)
+          stumbled = true
         }
-        void s.hovered.value
-        void s.picked.value
-        void s.playing.value
+      }),
+      // Only the lines depend on where the mouse is. The picture would begin again each time
+      effect(() => {
+        void [s.shown.value, s.hovered.value, s.picked.value, s.playing.value, s.saving.value, s.hiddenParts.value]
         draw()
       }),
       effect(() => {
@@ -98,7 +105,9 @@ export function Viewport() {
     off.push(
       stage.loop.on('status', ({ status }) => (s.pointing.value = { samples: stage.loop.samples, status })),
       stage.loop.on('sample', ({ samples }) => {
-        if (samples % 8 === 0 || samples < 8) s.pointing.value = { samples, status: stage.loop.status }
+        // Several can come at once, so the count may step over any particular number
+        const said = s.pointing.value.samples
+        if (samples < said || samples < 8 || samples >= said + 8) s.pointing.value = { samples, status: stage.loop.status }
       }),
       stage.engine.on('error', (e) => {
         console.error(e)

@@ -17,6 +17,17 @@ export interface Read {
   images: Image[]
 }
 
+/** The file's own name in an address. "100%.png" is no proper address, but people have such files. */
+function plainName(url: string): string {
+  let text = url
+  try {
+    text = decodeURIComponent(url)
+  } catch {
+    // Taken as it is
+  }
+  return text.split(/[\\/]/).pop()!.toLowerCase()
+}
+
 const one = (geometry: import('three').BufferGeometry, name: string): Object3D => {
   const mesh = new Mesh(geometry, new MeshStandardMaterial({ color: '#b9babb' }))
   mesh.name = name.replace(/\.[^.]+$/, '')
@@ -44,7 +55,7 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
   // Files that a model names are taken from the ones that were dropped with it, never from the network
   manager.setURLModifier((url) => {
     if (/^(data|blob):/.test(url)) return url
-    const name = decodeURIComponent(url).split(/[\\/]/).pop()!.toLowerCase()
+    const name = plainName(url)
     const found = beside.get(name)
     if (!found) return 'data:,'
     let made = urls.get(name)
@@ -89,11 +100,14 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
     }
     case '3mf': {
       const { ThreeMFLoader } = await import('three/examples/jsm/loaders/3MFLoader.js')
-      return { root: new ThreeMFLoader(manager).parse(buffer), unit: 1, up: 'z' }
+      return { root: new ThreeMFLoader(manager).parse(buffer), unit: await unitOf3mf(buffer), up: 'z' }
     }
     case 'fbx': {
       const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
-      return { root: new FBXLoader(manager).parse(buffer, ''), unit: 10, up: 'y' }
+      const root = new FBXLoader(manager).parse(buffer, '')
+      // The file counts in cm times this
+      const factor = Number(root.userData.unitScaleFactor)
+      return { root, unit: 10 * (factor > 0 ? factor : 1), up: 'y' }
     }
     case 'usdz': {
       const { USDLoader } = await import('three/examples/jsm/loaders/USDLoader.js')
@@ -107,6 +121,14 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
     default:
       throw new Error(`There is no reader for .${ending}`)
   }
+}
+
+/** three.js reads the unit of a 3MF file, but doesn't say it. */
+async function unitOf3mf(buffer: ArrayBuffer): Promise<number> {
+  const { strFromU8, unzipSync } = await import('three/examples/jsm/libs/fflate.module.js')
+  const [model] = Object.values(unzipSync(new Uint8Array(buffer), { filter: (f) => /^3D\/[^/]*\.model$/i.test(f.name) }))
+  const unit = model ? /<model\b[^>]*\bunit\s*=\s*["'](\w+)["']/.exec(strFromU8(model.subarray(0, 5000)))?.[1] : undefined
+  return { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 }[unit ?? 'millimeter'] ?? 1
 }
 
 /** What a file knows about its materials: their values, and the pictures that are laid on. */
@@ -180,7 +202,7 @@ async function pictureOf(texture: Texture, gltf: GLTF | undefined, beside: Map<s
     const name = image?.name || `Picture ${(source ?? 0) + 1}`
     if (image?.bufferView !== undefined) return { name, type: image.mimeType ?? 'image/png', bytes: new Uint8Array((await gltf.parser.getDependency('bufferView', image.bufferView)) as ArrayBuffer).slice() }
     if (image?.uri?.startsWith('data:')) return { name, type: /^data:([^;,]+)/.exec(image.uri)?.[1] ?? 'image/png', bytes: new Uint8Array(await (await fetch(image.uri)).arrayBuffer()) }
-    const file = image?.uri ? beside.get(decodeURIComponent(image.uri).split(/[\\/]/).pop()!.toLowerCase()) : undefined
+    const file = image?.uri ? beside.get(plainName(image.uri)) : undefined
     if (file) return { name: file.name, type: file.type || 'image/png', bytes: new Uint8Array(await file.arrayBuffer()) }
   }
   const image = texture.image as (CanvasImageSource & { width: number; height: number }) | undefined

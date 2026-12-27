@@ -75,7 +75,7 @@ const made = await o.page.evaluate(
     p = { ...p, camera: { position: [spot[0] - 95, spot[1] + 62, spot[2] + 210], target: [spot[0] - 4, spot[1] - 4, spot[2] - 6], lens: 100, fstop: 5.6, focus: spot } }
     p = edit.addShot(p, 'Dial')
     const dark = lab.light.STUDIOS[2]!.make()
-    dark.lamps = dark.lamps.map((l) => (l.name === 'Front' ? { ...l, power: 3.2, width: 46, tall: 34 } : l))
+    dark.lamps = dark.lamps.map((l) => (l.name === 'Front' ? { ...l, power: 1.2 } : l))
     p = { ...edit.useLight({ ...p, look: p.looks[1]!.id }, dark), camera: from([-250, 60, 380]) }
     p = edit.addShot(p, 'Night')
 

@@ -1,7 +1,7 @@
 // Finished pictures and films.
 import { signal } from '@preact/signals'
 import { zip } from 'three/examples/jsm/libs/fflate.module.js'
-import { filmCamera, frameCount, partsAt } from '../core/film.ts'
+import { filmAt, frameCount } from '../core/film.ts'
 import * as edit from '../core/project.ts'
 import type { Picture, Project } from '../core/types.ts'
 import { writeMp4 } from '../io/mp4.ts'
@@ -66,10 +66,11 @@ async function dressed(blob: Blob, picture: Picture): Promise<Blob> {
 const jobFor = (p: Picture, samples: number) => ({ width: p.width, height: p.height, samples, transparent: p.transparent && p.format !== 'jpeg', type: TYPES[p.format] })
 
 export function savePicture(quality: Quality): Promise<void> {
-  const p = s.project.value
+  // While the film is open, the picture is the one at its time
+  const { project: p, passing } = s.shown.value
   const look = edit.lookOf(p)
   return run('Making the picture', async (signal, onProgress) => {
-    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), signal, onProgress })
+    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), signal, onProgress }, { ...passing, trying: null, quick: false })
     s.give(await dressed(blob, p.picture), `${p.name} - ${look.name}.${ENDINGS[p.picture.format]}`)
     s.say('The picture is in your downloads')
   })
@@ -125,7 +126,8 @@ export function saveFilm(quality: Quality, height: number, asPictures: boolean):
   return run('Making the film', async (signal, onProgress, preview) => {
     const at = (i: number) => {
       const t = i / film.fps
-      return { project: { ...p, camera: filmCamera(p.camera, film, t, boxes, p.picture.width / p.picture.height) }, passing: { moved: partsAt(film, t, boxes) } }
+      const { camera, passing } = filmAt(p.camera, film, t, boxes, p.picture.width / p.picture.height)
+      return { project: { ...p, camera }, passing }
     }
     const base = { ...size, samples: QUALITY[quality].film, signal, onProgress }
     if (asPictures) {
@@ -146,7 +148,7 @@ export function saveFilm(quality: Quality, height: number, asPictures: boolean):
       output(chunk, meta) {
         const data = new Uint8Array(chunk.byteLength)
         chunk.copyTo(data)
-        samples.push({ data, key: chunk.type === 'key' })
+        samples.push({ data, key: chunk.type === 'key', shown: Math.round((chunk.timestamp * film.fps) / 1e6) })
         const d = meta?.decoderConfig?.description
         if (d) avcC = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array((d as ArrayBufferView).buffer, (d as ArrayBufferView).byteOffset, (d as ArrayBufferView).byteLength).slice()
       },

@@ -1,31 +1,34 @@
 // The state of the program, and what the buttons do.
-import { computed, signal } from '@preact/signals'
+import { batch, computed, signal } from '@preact/signals'
 import { frame } from '../core/camera.ts'
-import { filmCamera, partsAt } from '../core/film.ts'
+import { cleanProject } from '../core/clean.ts'
+import { filmAt } from '../core/film.ts'
 import { History } from '../core/history.ts'
 import { newId } from '../core/id.ts'
 import { STUDIOS } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
 import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
-import { diagonal, emptyBox, transformBox, union } from '../core/math.ts'
+import { diagonal, emptyBox, multiply, transformBox, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { matchParts } from '../core/parts.ts'
 import type { Target } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
 import type { Label, Material, Part, Project, Vec3 } from '../core/types.ts'
-import { ENDING, noAssets, openProject, saveProject } from '../io/file.ts'
+import { ENDING, imagesOf, noAssets, openProject, saveProject, usedImages, usedShapes } from '../io/file.ts'
 import type { Assets, Image } from '../io/file.ts'
 import { endingOf, openModel, MODELS } from '../io/open.ts'
 import type { Opened } from '../io/open.ts'
 import type { Shape } from '../io/shape.ts'
 import type { Library, Passing, Stage } from '../view/stage.ts'
-import { keep, kept } from './keep.ts'
+import { claim, keep, kept, rework } from './keep.ts'
 
 export type Mode = 'materials' | 'light' | 'camera' | 'film'
 export type Picked = { kind: 'parts'; ids: string[] } | { kind: 'label'; id: string } | { kind: 'lamp'; id: string } | { kind: 'move'; id: string } | null
 
-const history = new History(edit.newProject())
+// Looking around is no step of its own, so the camera of now stays when something else is undone. A change of the lens or
+// the sharp spot is a step, and undo brings the old one back
+const history = new History(edit.newProject(), 200, (to, now, step) => (step.before.camera === step.after.camera ? { ...to, camera: now.camera } : to))
 
 export const project = signal<Project>(history.current)
 export const steps = signal({ undo: false, redo: false })
@@ -50,6 +53,9 @@ export const arrived = signal(0)
 export const pointing = signal({ samples: 0, status: 'preparing' as string })
 
 let assets: Assets = noAssets()
+/** The pictures of the materials in the own library. They stay when another project is opened. */
+const mine = new Map<string, Image>()
+const mineRead = new Map<string, ImageBitmap>()
 const bitmaps = new Map<string, ImageBitmap>()
 const lightPictures = new Map<string, LightPicture>()
 let stage: Stage | null = null
@@ -58,7 +64,7 @@ export const useStage = (s: Stage | null): void => void (stage = s)
 
 export const shelf: Library = {
   shape: (id) => assets.shapes.get(id),
-  image: (id) => bitmaps.get(id),
+  image: (id) => bitmaps.get(id) ?? mineRead.get(id),
   lightPicture: (id) => lightPictures.get(id),
 }
 export const imageOf = (id: string): Image | undefined => assets.images.get(id)
@@ -84,7 +90,7 @@ export function change(next: Project, key: string | null = null): void {
   show(history.current)
 }
 
-/** Moving the camera isn't a step: undo gives back the material, not the view of a minute ago. */
+/** Moving the camera isn't a step. */
 export function look(next: Project): void {
   history.replace(next)
   project.value = next
@@ -95,8 +101,6 @@ export function look(next: Project): void {
 export const rest = (): void => history.rest()
 
 function travel(to: Project): void {
-  const camera = project.value.camera
-  history.replace({ ...to, camera })
   edits++
   show(history.current)
   const p = picked.value
@@ -178,12 +182,14 @@ export const boxes = computed<Map<string, Box>>(() => {
 })
 export const bounds = computed<Box>(() => [...boxes.value.values()].reduce(union, emptyBox()))
 
+/** What can be clicked, where it stands in the picture now. In the film that isn't where it stands in the product. */
 export function targets(): Target[] {
-  const p = project.value
+  const { project: p, passing } = shown.value
   return [...boxes.value.keys()].flatMap((id) => {
     const part = p.parts[id]!
     const s = assets.shapes.get(part.shape)
-    return s ? [{ id, matrix: part.matrix, box: s.box, positions: s.positions, normals: s.normals, indices: s.indices }] : []
+    const moved = passing.moved?.get(id)
+    return s ? [{ id, matrix: moved ? multiply(moved, part.matrix) : part.matrix, box: s.box, positions: s.positions, normals: s.normals, indices: s.indices }] : []
   })
 }
 
@@ -193,10 +199,8 @@ export const shown = computed<{ project: Project; passing: Passing }>(() => {
   const p = project.value
   const passing: Passing = { trying: trying.value ?? null, quick: quick.value }
   if (time.value === null) return { project: p, passing }
-  return {
-    project: { ...p, camera: filmCamera(p.camera, p.film, time.value, boxes.value, aspect.value) },
-    passing: { ...passing, moved: partsAt(p.film, time.value, boxes.value) },
-  }
+  const now = filmAt(p.camera, p.film, time.value, boxes.value, aspect.value)
+  return { project: { ...p, camera: now.camera }, passing: { ...passing, ...now.passing } }
 })
 
 export function frameAll(): void {
@@ -282,8 +286,8 @@ export async function addImage(file: File): Promise<string> {
   return image.id
 }
 
-function take(opened: Opened): void {
-  for (const s of opened.shapes) assets.shapes.set(s.id, s)
+function take(opened: Partial<Opened>): void {
+  for (const s of opened.shapes ?? []) assets.shapes.set(s.id, s)
   for (const i of opened.images ?? []) assets.images.set(i.id, i)
   if (opened.images?.length) void readImages(opened.images)
 }
@@ -300,23 +304,24 @@ export async function openFiles(files: File[]): Promise<void> {
   if (models.length > 0) {
     for (const file of models) {
       const known = sample.value ? undefined : project.value.files.find((f) => f.name === file.name)
-      if (known) await updateModel(known.id, file)
+      if (known) await updateModel(known.id, file, beside)
       else await addModel(file, beside)
     }
     return
   }
   const light = files.find((f) => LIGHTS.includes(endingOf(f.name)))
-  if (light) return void (await working(`Reading ${light.name}`, () => lightFrom(light)))
+  if (light) return openLight(light)
   const picture = files.find((f) => PICTURES.includes(endingOf(f.name)))
   if (picture) return void (await working(`Reading ${picture.name}`, () => startLabel(picture)))
   if (files.length > 0) say(`Materialism can't open ${files[0]!.name}. It opens ${MODELS.map((m) => m.toUpperCase()).join(', ')}, pictures for labels, and HDR or EXR for light.`, true)
 }
 
 async function addModel(file: File, beside: Map<string, File>): Promise<void> {
+  if (sample.value && !(await mayLeave())) return
   await working(`Opening ${file.name}`, async () => {
     const opened = await openModel(file, { beside })
     const first = Object.keys(project.value.parts).length === 0 || sample.value
-    if (sample.value) reset(edit.newProject(), assets)
+    if (sample.value) reset(edit.newProject(), noAssets())
     take(opened)
     change(edit.addFile(project.value, opened.file, opened.parts, opened.tree, opened.materials))
     sample.value = false
@@ -330,12 +335,19 @@ async function addModel(file: File, beside: Map<string, File>): Promise<void> {
   })
 }
 
+/** The files that were chosen for an update: the model, and what belongs to it. */
+export async function updateWith(id: string, files: File[]): Promise<void> {
+  const model = files.find((f) => MODELS.includes(endingOf(f.name)))
+  if (!model) return say(`Materialism can't open ${files[0]?.name ?? 'this'} as a 3D model.`, true)
+  await updateModel(id, model, new Map(files.map((f) => [f.name.toLowerCase(), f])))
+}
+
 /** Puts a newer version of a file in place of the old one, and keeps the materials. */
-export async function updateModel(id: string, file: File): Promise<void> {
+export async function updateModel(id: string, file: File, beside = new Map<string, File>()): Promise<void> {
   await working(`Updating ${file.name}`, async () => {
     const p = project.value
     const old = Object.values(p.parts).filter((part) => part.file === id)
-    const opened = await openModel(file)
+    const opened = await openModel(file, { beside })
     const incoming = opened.parts.map((part) => {
       const s = opened.shapes.find((x) => x.id === part.shape)!
       return { name: part.name, path: part.path, box: transformBox(part.matrix, s.box), triangles: s.indices.length / 3 }
@@ -359,24 +371,29 @@ export async function updateModel(id: string, file: File): Promise<void> {
 export const sample = signal(false)
 
 function reset(p: Project, a: Assets): void {
-  assets = a
-  bitmaps.clear()
-  lightPictures.clear()
-  picked.value = null
-  trying.value = null
-  time.value = null
-  playing.value = false
-  mode.value = 'materials'
-  aim.value = null
-  history.reset(p)
-  show(p)
+  // All at once: nothing may see the old project with the new shapes
+  batch(() => {
+    assets = a
+    bitmaps.clear()
+    lightPictures.clear()
+    picked.value = null
+    hovered.value = null
+    trying.value = null
+    time.value = null
+    playing.value = false
+    mode.value = 'materials'
+    aim.value = null
+    waitingLabel.value = null
+    history.reset(p)
+    show(p)
+  })
   void readImages(a.images.values())
 }
 
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
 async function mayLeave(): Promise<boolean> {
-  if (sample.value || edits === filed || Object.keys(project.value.parts).length === 0) return true
+  if (edits === filed || Object.keys(project.value.parts).length === 0) return true
   const answer = await new Promise<'save' | 'drop' | 'stay'>((done) => (leaving.value = done))
   leaving.value = null
   if (answer === 'save') await download()
@@ -417,6 +434,8 @@ export async function download(): Promise<void> {
     const bytes = await saveProject(project.value, assets)
     give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${project.value.name}${ENDING}`)
     filed = edits
+    changed++
+    soon()
   })
 }
 
@@ -430,56 +449,77 @@ export function give(blob: Blob, name: string): void {
 
 // The browser keeps the project, so that closing the tab loses nothing
 
-interface About {
-  /** Whether it is saved in a file as it is. */
-  filed: boolean
-  sample: boolean
-}
-
+let tab = ''
 let timer: ReturnType<typeof setTimeout> | undefined
 let written = 0
+let writing: Promise<void> | null = null
 function soon(): void {
   clearTimeout(timer)
-  timer = setTimeout(() => void keepNow(), 2500)
+  timer = setTimeout(() => void keepNow(), 600)
 }
-async function keepNow(): Promise<void> {
+/** What a person made since the browser last kept it. */
+const unkept = (): boolean => changed !== written && edits !== filed
+
+/** With `leaving` it doesn't wait for anything, because the page can be gone a moment later. */
+async function keepNow(leaving = false): Promise<void> {
+  clearTimeout(timer)
+  if (writing && !leaving) await writing
+  // The sample as it comes doesn't have to be kept
+  if (!tab || changed === written || (sample.value && edits === filed)) return
   const mark = changed
-  // The sample as it comes doesn't take the place of a project. One that somebody has worked on does
-  if (mark === written || (sample.value && edits === filed)) return
-  try {
-    const about: About = { filed: edits === filed, sample: sample.value }
-    await keep('project', await saveProject(project.value, assets))
-    await keep('about', about)
-    written = mark
-  } catch {
+  const p = project.value
+  const large = new Map<string, unknown>()
+  for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
+  for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
+  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value }, large).then(
+    () => void (written = Math.max(written, mark)),
     // A full disk or a private window. Saving to a file still works
-  }
+    () => undefined,
+  )
+  await writing
+  writing = null
 }
 
 /** False until it is known what to begin with. */
 export const ready = signal(false)
 
 export async function start(): Promise<void> {
+  void readLibrary()
   await begin()
   ready.value = true
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) void keepNow(true)
+    else void readLibrary()
+  })
+  window.addEventListener('beforeunload', (e) => {
+    if (!unkept()) return
+    void keepNow(true)
+    e.preventDefault()
+  })
 }
 
 async function begin(): Promise<void> {
-  library.value = (await kept<Material[]>('library').catch(() => undefined)) ?? []
-  const last = await kept<Uint8Array>('project').catch(() => undefined)
-  if (last) {
-    try {
-      const { project: p, assets: a } = await openProject(last)
+  try {
+    const { id, last } = await claim()
+    tab = id
+    if (last) {
+      const a = noAssets()
+      for (const name of last.large) {
+        const [kind, key] = name.split(' ') as [string, string]
+        if (kind === 'shape') a.shapes.set(key, last.get<Shape>(name)!)
+        else a.images.set(key, last.get<Image>(name)!)
+      }
+      const p = cleanProject(last.project, (x) => !!a.shapes.get(x), (x) => !!a.images.get(x))
       if (Object.keys(p.parts).length > 0) {
         reset(p, a)
-        const about = await kept<About>('about').catch(() => undefined)
-        filed = about?.filed ? edits : -1
-        sample.value = about?.sample ?? false
+        filed = last.filed ? edits : -1
+        written = changed
+        sample.value = last.sample
         return
       }
-    } catch {
-      // It can't be read any more: begin with the sample
     }
+  } catch {
+    // Nothing can be kept here, or it can't be read any more: begin with the sample
   }
   await openSample()
 }
@@ -490,47 +530,87 @@ export const allPresets = computed<Preset[]>(() => [...library.value.map((m) => 
 
 export function give_(p: Preset, parts: string[]): void {
   if (parts.length === 0) return
+  // A material from the library brings its pictures along into the project
+  for (const id of imagesOf(p as Material)) {
+    const image = mine.get(id)
+    if (image && !assets.images.has(id)) take({ images: [image] })
+  }
   change(edit.assignPreset(project.value, parts, p))
 }
 
-export function keepMaterial(m: Material): void {
-  const mine = { ...m, id: newId('mine'), name: edit.nextName(m.name, library.value.map((x) => x.name)) }
-  library.value = [mine, ...library.value]
-  void keep('library', library.value).catch(() => say('This browser could not keep the material. Save the project to keep it.', true))
-  say(`${mine.name} is in your library`)
+async function showLibrary(all: Material[], images: Image[]): Promise<void> {
+  for (const i of images) {
+    if (mineRead.has(i.id)) continue
+    mine.set(i.id, i)
+    await readPicture(i).then((b) => mineRead.set(i.id, b), () => undefined)
+  }
+  library.value = all
+}
+
+async function readLibrary(): Promise<void> {
+  const all = await kept<Material[]>('library').catch(() => undefined)
+  if (all && all.length + library.value.length > 0) await showLibrary(all, (await kept<Image[]>('library pictures').catch(() => undefined)) ?? [])
+}
+
+/** Another tab may have put something into it too, so what is there now is changed, and not what this tab knows of. */
+async function changeLibrary(what: (all: Material[]) => Material[], images: Image[] = []): Promise<void> {
+  try {
+    const all = await rework<Material[]>('library', (old) => what(old ?? library.value))
+    const used = new Set(all.flatMap(imagesOf))
+    const pictures = await rework<Image[]>('library pictures', (old) => [...new Map([...(old ?? []), ...images].map((i) => [i.id, i])).values()].filter((i) => used.has(i.id)))
+    await showLibrary(all, pictures)
+  } catch {
+    await showLibrary(what(library.value), images)
+    say('This browser could not keep the material. Save the project to keep it.', true)
+  }
+}
+
+export async function keepMaterial(m: Material): Promise<void> {
+  const images = imagesOf(m).flatMap((id) => assets.images.get(id) ?? [])
+  let name = m.name
+  await changeLibrary((all) => {
+    name = edit.nextName(m.name, all.map((x) => x.name))
+    return [{ ...m, id: newId('mine'), name }, ...all]
+  }, images)
+  if (!note.value?.bad) say(`${name} is in your library`)
 }
 
 export function forgetMaterial(id: string): void {
-  library.value = library.value.filter((m) => m.id !== id)
-  void keep('library', library.value).catch(() => undefined)
+  void changeLibrary((all) => all.filter((m) => m.id !== id))
 }
 
 // Labels
 
-export const waitingLabel = signal<string | null>(null)
+/** The label that the next click puts somewhere: a new picture, or one that is there already and moves. */
+export const waitingLabel = signal<{ image: string } | { label: string } | null>(null)
 
 export async function startLabel(file: File): Promise<void> {
   const image = await addImage(file)
-  waitingLabel.value = image
+  waitingLabel.value = { image }
   aim.value = 'label'
   mode.value = 'materials'
   say('Click the place on the product where it belongs')
 }
 
 export function placeLabel(part: string, at: Vec3, normal: Vec3): void {
-  const image = waitingLabel.value
-  const bitmap = image ? bitmaps.get(image) : undefined
-  if (!image || !bitmap) return
-  const box = transformBox([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], assets.shapes.get(project.value.parts[part]!.shape)!.box)
+  const w = waitingLabel.value
+  waitingLabel.value = null
+  aim.value = null
+  if (!w) return
+  if ('label' in w) return change(edit.changeLabel(project.value, w.label, { part, at, normal }))
+  const bitmap = bitmaps.get(w.image)
+  const on = project.value.parts[part]
+  const shape = on && assets.shapes.get(on.shape)
+  if (!bitmap || !shape) return
   const label: Label = {
     id: newId('l'),
-    name: assets.images.get(image)!.name.replace(/\.[^.]+$/, ''),
+    name: assets.images.get(w.image)!.name.replace(/\.[^.]+$/, ''),
     part,
-    image,
+    image: w.image,
     at,
     normal,
     angle: 0,
-    width: Math.max(2, Math.round(diagonal(box) * 0.16 * 10) / 10),
+    width: Math.max(2, Math.round(diagonal(transformBox(on.matrix, shape.box)) * 0.16 * 10) / 10),
     ratio: bitmap.width / bitmap.height,
     metal: 0,
     rough: 0.4,
@@ -540,8 +620,6 @@ export function placeLabel(part: string, at: Vec3, normal: Vec3): void {
   }
   change(edit.addLabel(project.value, label))
   picked.value = { kind: 'label', id: label.id }
-  waitingLabel.value = null
-  aim.value = null
 }
 
 // Light
@@ -555,6 +633,10 @@ export async function lightFrom(file: File): Promise<void> {
   arrived.value++
 }
 
+export async function openLight(file: File): Promise<void> {
+  await working(`Reading ${file.name}`, () => lightFrom(file))
+}
+
 export function useStudio(id: string): void {
   const s = STUDIOS.find((x) => x.id === id)
   if (!s) return
@@ -564,33 +646,39 @@ export function useStudio(id: string): void {
 
 // Shots
 
-export function thumbnail(width = 168): string | undefined {
-  const canvas = stage?.engine.display.canvas as HTMLCanvasElement | undefined
-  if (!canvas || canvas.width === 0) return undefined
-  const c = document.createElement('canvas')
-  c.width = width
-  c.height = Math.round(width / (canvas.width / canvas.height))
-  const g = c.getContext('2d')!
-  const light = currentLight.value
-  g.fillStyle = light.backdrop === 'color' ? light.backdropColor : '#222'
-  g.fillRect(0, 0, c.width, c.height)
-  g.drawImage(canvas, 0, 0, c.width, c.height)
-  return c.toDataURL('image/jpeg', 0.8)
+/** The picture as it is now, small. The canvas itself is empty again as soon as it has been shown. */
+async function thumbnail(width = 168): Promise<string | undefined> {
+  if (!stage) return undefined
+  try {
+    const image = await createImageBitmap(await stage.engine.display.toBlob(stage.loop.final))
+    const c = document.createElement('canvas')
+    c.width = width
+    c.height = Math.round(width / (image.width / image.height))
+    const g = c.getContext('2d')!
+    const light = currentLight.value
+    g.fillStyle = light.backdrop === 'color' ? light.backdropColor : '#222222'
+    g.fillRect(0, 0, c.width, c.height)
+    g.drawImage(image, 0, 0, c.width, c.height)
+    image.close()
+    return c.toDataURL('image/jpeg', 0.8)
+  } catch {
+    // There is no picture yet
+    return undefined
+  }
 }
 
-const withThumb = (p: Project, id: string): Project => {
-  const thumb = thumbnail()
-  return thumb ? { ...p, shots: p.shots.map((s) => (s.id === id ? { ...s, thumb } : s)) } : p
-}
-export function addShot(): void {
+const withThumb = (p: Project, id: string, thumb: string | undefined): Project => (thumb ? { ...p, shots: p.shots.map((s) => (s.id === id ? { ...s, thumb } : s)) } : p)
+export async function addShot(): Promise<void> {
+  const thumb = await thumbnail()
   const p = edit.addShot(project.value)
-  change(withThumb(p, p.shot!))
+  change(withThumb(p, p.shot!, thumb))
 }
-export const updateShot = (id: string): void => change(withThumb(edit.updateShot(project.value, id), id))
+export async function updateShot(id: string): Promise<void> {
+  const thumb = await thumbnail()
+  change(withThumb(edit.updateShot(project.value, id), id, thumb))
+}
 export function openShot(id: string): void {
-  const p = edit.openShot(project.value, id)
-  history.push(p)
-  show(p)
+  change(edit.openShot(project.value, id))
 }
 
 export type { Part }

@@ -129,7 +129,7 @@ function LabelSettings({ id }: { id: string }) {
           <Name value={l.name} label="Name of the label" onChange={(name) => set({ name })} />
           <p class="quiet">On {p.parts[l.part]?.name}</p>
           <p class="links">
-            <button type="button" class="text" onClick={() => { s.waitingLabel.value = l.image; s.aim.value = 'label'; s.change(edit.removeLabel(p, id)) }}>Place it again</button>
+            <button type="button" class="text" onClick={() => { s.waitingLabel.value = { label: id }; s.aim.value = 'label' }}>Put it somewhere else</button>
             <button type="button" class="text" onClick={() => { s.change(edit.removeLabel(p, id)); s.picked.value = null }}><Bin /> Delete</button>
           </p>
         </div>
@@ -185,7 +185,7 @@ function Files() {
         {p.files.map((f) => (
           <li key={f.id}>
             <span>{f.name}</span>
-            <button type="button" class="text" title="Parts keep their materials when the file changes" onClick={() => pickFile('', ([file]) => void s.updateModel(f.id, file!))}>
+            <button type="button" class="text" title="Parts keep their materials when the file changes" onClick={() => pickFile(ACCEPT, (files) => void s.updateWith(f.id, files), true)}>
               Update
             </button>
           </li>
@@ -404,8 +404,8 @@ function FilmSettings() {
   }
   return (
     <>
-      <Section title="Camera">
-        <Choice label="Turntable" value={String(Math.sign(f.turns))} options={[['0', 'Still'], ['1', 'Turntable'], ['-1', 'Other way']]} onChange={(v) => s.change(edit.setFilm(p, { turns: Number(v) * Math.max(1, Math.abs(f.turns)) }))} />
+      <Section title="Turntable">
+        <Choice label="Turntable" value={String(Math.sign(f.turns))} options={[['0', 'Still'], ['1', 'To the left'], ['-1', 'To the right']]} onChange={(v) => s.change(edit.setFilm(p, { turns: Number(v) * Math.max(1, Math.abs(f.turns)) }))} />
         {f.turns !== 0 && <Slider label="Full turns" value={Math.abs(f.turns)} min={0.25} max={4} step={0.25} onInput={(n) => s.change(edit.setFilm(p, { turns: n * Math.sign(f.turns) }), 'turns')} />}
       </Section>
       <Section title="Parts">

@@ -239,7 +239,7 @@ export interface Move {
   /** When it starts and ends, in seconds. */
   from: number
   to: number
-  /** Goes back afterwards, over the same time. */
+  /** Goes there in the first half of its time and back again in the second. */
   back: boolean
 }
 

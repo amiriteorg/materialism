@@ -1,6 +1,6 @@
 // Opens the files that people have: CAD files through a worker, 3D files through three.js.
 import { newId } from '../core/id.ts'
-import { identity, transformBox } from '../core/math.ts'
+import { emptyBox, identity, transformBox, union } from '../core/math.ts'
 import type { NewPart } from '../core/project.ts'
 import type { Mat4, Material, ModelFile, Node } from '../core/types.ts'
 import type { CadAnswer, CadNode, CadRequest } from './cad.ts'
@@ -81,7 +81,8 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
   const visit = (o: import('three').Object3D, path: string[]): Node[] => {
     if (!o.visible) return []
     const mesh = o as import('three').Mesh
-    const name = o.name.trim()
+    // Collada files may have things without a name
+    const name = ((o.name as string | null) ?? '').trim()
     const own: Node[] = []
     if (mesh.isMesh && mesh.geometry.getAttribute('position')) {
       const theirs = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -119,17 +120,9 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
 /** Mesh files are often in metres or in no unit at all. A product smaller than 5 mm or larger than 50 m gets a sensible size. */
 function settle(parts: NewPart[], shapes: Shape[]): void {
   const byId = new Map(shapes.map((s) => [s.id, s]))
-  let size = 0
-  let lo = Infinity
-  let hi = -Infinity
-  for (const p of parts) {
-    const b = transformBox(p.matrix, byId.get(p.shape)!.box)
-    for (let i = 0; i < 3; i++) {
-      lo = Math.min(lo, b.min[i]!)
-      hi = Math.max(hi, b.max[i]!)
-    }
-  }
-  size = hi - lo
+  const whole = parts.map((p) => transformBox(p.matrix, byId.get(p.shape)!.box)).reduce(union, emptyBox())
+  const size = Math.max(...whole.max.map((x, i) => x - whole.min[i]!))
+  if (!Number.isFinite(size) || size <= 0) throw new Error('The surfaces in this file have no size.')
   if (size >= 5 && size <= 50000) return
   const k = 200 / size
   for (const p of parts) p.matrix = p.matrix.map((x, i) => (i % 4 === 3 ? x : x * k))

@@ -22,6 +22,7 @@ It is free and open source, and it is made to be an alternative to KeyShot. It i
 | Put a logo on it | PNG, JPEG, WebP or SVG, as print, foil or lacquer |
 | Keep looks and shots | Every look in every shot, saved at once |
 | Make a film | A turntable, parts that slide or spin, a product that comes apart. MP4 or single pictures |
+| Go on later | The browser keeps the project of every tab. Save it as one file to take it somewhere else |
 
 Models with pictures of their own, such as the ones that AI makes, keep them.
 
@@ -33,7 +34,7 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - It renders on one computer. There is no farm and no queue.
 - There is no VR and no viewer for web shops.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
-- Without WebGPU it uses WebGL 2. The same draft took 18 times as long there.
+- Without WebGPU it uses WebGL 2. The same draft took 13 times as long there, 235 seconds instead of 18.
 
 ## How fast it is
 
@@ -41,11 +42,20 @@ Measured on 27 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
 
 | | |
 | --- | --- |
-| First picture after the camera moves | 0.8 s |
-| 100 samples | 2.9 s |
+| First picture after the camera moves | 0.6 s |
+| 100 samples | 2.5 s |
 | A5 at 300 points an inch, "Good" | 58 s |
 | STEP file, 211 parts, 1.4 million triangles | opened in 17 s |
 | GLB file, 5 million triangles | opened in 0.7 s, 60 samples 5.6 s later |
+
+## Where it was tried
+
+| | |
+| --- | --- |
+| Chrome 159 on macOS 27 | Every job above, with a test that looks at the pictures |
+| Safari's engine on macOS 27 | The sample opens and renders, with WebGPU |
+| Firefox 162 on macOS 27, a test build | The sample opens and renders, with WebGL 2 |
+| Windows, Linux, tablets and phones | Not tried yet |
 
 ## Others who are building this
 
@@ -68,7 +78,7 @@ npm run build    # the finished files, in dist/
 ## Test it
 
 ```sh
-npm run check        # types and 52 tests, without a browser
+npm run check        # types and 61 tests, without a browser
 npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
 npm run test:build   # tries the finished files with their real security policy
 ```

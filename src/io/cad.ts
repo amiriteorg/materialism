@@ -1,7 +1,7 @@
 // What comes out of a CAD file, sorted into parts with names. The reading itself happens in cad.worker.ts.
 import { hex } from '../core/color.ts'
 import type { Shape } from './shape.ts'
-import { joinShapes, pick } from './shape.ts'
+import { joinShapes, makeNormals, pick } from './shape.ts'
 
 interface Face {
   first: number
@@ -114,8 +114,9 @@ export function arrange(result: OcctResult, file = 'Part'): { parts: CadPart[]; 
 function toShape(m: OcctMesh): Omit<Shape, 'id' | 'box'> {
   const positions = turn(m.attributes.position.array)
   const indices = Uint32Array.from(m.index.array)
-  const normals = m.attributes.normal ? turn(m.attributes.normal.array) : new Float32Array(positions.length)
-  return { positions, normals, indices, faces: Uint32Array.from(m.brep_faces, (f) => f.first) }
+  const faces = Uint32Array.from(m.brep_faces, (f) => f.first)
+  if (!m.attributes.normal) return { ...makeNormals(positions, indices), faces }
+  return { positions, normals: turn(m.attributes.normal.array), indices, faces }
 }
 
 /** CAD files have Z upwards. Here Y points up, and the front (-Y there) looks towards the viewer. */

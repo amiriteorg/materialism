@@ -1,14 +1,23 @@
+/** One step, with what there was before and after it. */
+export interface Step<T> {
+  before: T
+  after: T
+}
+
 /** Undo and redo. A project is never changed in place, so every step can simply keep the whole of it. */
 export class History<T> {
-  private past: T[] = []
-  private future: T[] = []
+  private past: Step<T>[] = []
+  private future: Step<T>[] = []
   private now: T
   private key: string | null = null
   private readonly limit: number
+  private readonly carry: (to: T, now: T, step: Step<T>) => T
 
-  constructor(start: T, limit = 200) {
+  /** `carry` can take along what was changed by `replace`, for example a camera that has moved since. */
+  constructor(start: T, limit = 200, carry: (to: T, now: T, step: Step<T>) => T = (to) => to) {
     this.now = start
     this.limit = limit
+    this.carry = carry
   }
 
   get current(): T {
@@ -26,8 +35,10 @@ export class History<T> {
   /** `key` names a movement such as dragging one slider. Steps with the same key count as one, until `rest`. */
   push(next: T, key: string | null = null): void {
     if (next === this.now) return
-    if (key === null || key !== this.key) {
-      this.past.push(this.now)
+    const last = this.past.at(-1)
+    if (last && key !== null && key === this.key) last.after = next
+    else {
+      this.past.push({ before: this.now, after: next })
       if (this.past.length > this.limit) this.past.shift()
     }
     this.key = key
@@ -45,20 +56,20 @@ export class History<T> {
   }
 
   undo(): T {
-    const last = this.past.pop()
-    if (last !== undefined) {
-      this.future.push(this.now)
-      this.now = last
+    const step = this.past.pop()
+    if (step) {
+      this.future.push(step)
+      this.now = this.carry(step.before, this.now, step)
     }
     this.key = null
     return this.now
   }
 
   redo(): T {
-    const next = this.future.pop()
-    if (next !== undefined) {
-      this.past.push(this.now)
-      this.now = next
+    const step = this.future.pop()
+    if (step) {
+      this.past.push(step)
+      this.now = this.carry(step.after, this.now, step)
     }
     this.key = null
     return this.now

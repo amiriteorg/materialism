@@ -6,10 +6,20 @@ import type { Camera, Film, Mat4, Move, Vec3 } from './types.ts'
 
 export const frameCount = (film: Film): number => Math.max(1, Math.round(film.seconds * film.fps))
 
-/** A full turn ends one frame before its beginning, so the film can repeat without a jump. */
+/** How far the turntable has turned, in degrees. A full turn ends one frame before its beginning, so the film can repeat. */
+export const turnedAt = (film: Film, time: number): number => (360 * film.turns * time) / film.seconds
+
 export function cameraAt(camera: Camera, film: Film, time: number, around: Vec3): Camera {
   if (film.turns === 0) return camera
-  return turnAround(camera, (360 * film.turns * time) / film.seconds, around)
+  return turnAround(camera, turnedAt(film, time), around)
+}
+
+/**
+ * Everything that is different at one time of the film. On a turntable the product turns, and the camera and the lamps
+ * stand still. Here it is the other way round, which looks the same: the camera goes around, and the light goes with it.
+ */
+export function filmAt(camera: Camera, film: Film, time: number, boxes: Map<string, Box>, aspect: number): { camera: Camera; passing: { moved: Map<string, Mat4>; turned: number } } {
+  return { camera: filmCamera(camera, film, time, boxes, aspect), passing: { moved: partsAt(film, time, boxes), turned: turnedAt(film, time) } }
 }
 
 /** The film's camera. When the product comes apart it goes back far enough that every part stays in the picture. */
@@ -35,8 +45,9 @@ export function filmCamera(camera: Camera, film: Film, time: number, boxes: Map<
 export function progress(move: Move, time: number): number {
   const lasts = move.to - move.from
   if (lasts <= 0) return time >= move.to ? 1 : 0
-  const there = smooth((time - move.from) / lasts)
-  return move.back ? there - smooth((time - move.to) / lasts) : there
+  const done = clamp((time - move.from) / lasts, 0, 1)
+  if (!move.back) return smooth(done)
+  return done < 0.5 ? smooth(done * 2) : 1 - smooth(done * 2 - 1)
 }
 
 /** Out by the middle of the film, a short stay, and back at the end. */
@@ -60,7 +71,7 @@ export function apartDirections(boxes: Map<string, Box>): Map<string, Vec3> {
   const size = diagonal(whole)
   const volume = (b: Box): number => b.max.reduce((v, x, i) => v * (x - b.min[i]! + size * 0.001), 1)
   const largest = Math.max(...[...boxes.values()].map(volume))
-  const [bodyId, body] = [...boxes].filter(([, b]) => volume(b) > largest * 0.8).sort((a, b) => distance(middle(a[1]), centre) - distance(middle(b[1]), centre))[0]!
+  const [bodyId, body] = [...boxes].filter(([, b]) => volume(b) >= largest * 0.8).sort((a, b) => distance(middle(a[1]), centre) - distance(middle(b[1]), centre))[0]!
   const sides = new Map<string, { id: string; way: number; at: number }[]>()
   for (const [id, b] of boxes) {
     if (id === bodyId) {

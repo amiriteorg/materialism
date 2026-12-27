@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os'
 import { crc32, deflateSync } from 'node:zlib'
 import { join } from 'node:path'
 import type { Download, Page } from 'playwright-core'
+import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { openPage } from '../scripts/browser.ts'
+import { SIZE, blocks, exr, hdr } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), ...only] = process.argv.slice(2)
 mkdirSync(folder, { recursive: true })
@@ -45,7 +47,7 @@ async function find(name: string): Promise<[number, number]> {
     return Promise.all([import('/src/core/camera.ts'), import('/src/core/pick.ts')]).then(([c, k]) => {
       const targets = s.targets()
       const hits = []
-      for (let y = 0.02; y < 1; y += 0.02) for (let x = 0.02; x < 1; x += 0.0133) if (k.pick(c.rayAt(v.camera, x, y, s.aspect.value), targets)?.id === part.id) hits.push([x, y])
+      for (let y = 0.02; y < 1; y += 0.02) for (let x = 0.02; x < 1; x += 0.0133) if (k.pick(c.rayAt(s.shown.value.project.camera, x, y, s.aspect.value), targets)?.id === part.id) hits.push([x, y])
       if (hits.length === 0) return null
       const mid = hits.reduce((a, h) => [a[0] + h[0] / hits.length, a[1] + h[1] / hits.length], [0, 0])
       return hits.sort((a, b) => Math.hypot(a[0] - mid[0], a[1] - mid[1]) - Math.hypot(b[0] - mid[0], b[1] - mid[1]))[0]
@@ -76,6 +78,8 @@ const menu = async (item: string, answer: string | null = "Don't save"): Promise
 }
 const sampleAgain = async (): Promise<void> => {
   await menu('Open the sample')
+  await page.waitForTimeout(100)
+  await page.waitForFunction(() => !document.querySelector('.busy') && !document.querySelector('dialog[open]'), undefined, { timeout: 60000 })
   await page.waitForFunction(() => !!document.querySelector('.sample') && document.querySelectorAll('.part').length > 5, undefined, { timeout: 60000 })
 }
 const chip = async (name: string): Promise<[number, number]> => {
@@ -101,6 +105,52 @@ const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: numbe
     },
     { data: bytes.toString('base64'), places },
   )
+
+type Region = [number, number, number, number]
+/** The picture as a person sees it on the screen, with the mouse out of the way. */
+async function seen(): Promise<Buffer> {
+  await page.mouse.move(700, 3)
+  await page.waitForTimeout(100)
+  return page.locator('.sheet').screenshot()
+}
+/** The part of the picture around a place of the window. */
+async function around([x, y]: [number, number], size = 0.012): Promise<Region> {
+  const b = (await page.locator('.picture').boundingBox())!
+  const [u, v] = [(x - b.x) / b.width, (y - b.y) / b.height]
+  return [u - size, v - size * 1.5, u + size, v + size * 1.5]
+}
+/** The mean colour of a region from 0 to 255, how much its points differ from that, and how much they differ from another picture. */
+const measure = (bytes: Buffer, region: Region = [0, 0, 1, 1], other: Buffer = bytes): Promise<{ color: [number, number, number]; spread: number; change: number }> =>
+  page.evaluate(
+    async ({ files, region: [x0, y0, x1, y1] }) => {
+      const [a, b] = (await Promise.all(
+        files.map(async (data) => {
+          const image = await createImageBitmap(await (await fetch(`data:image/*;base64,${data}`)).blob())
+          // Both in the same size, so that a thumbnail can be compared with the picture
+          const c = new OffscreenCanvas(900, 600)
+          const g = c.getContext('2d', { willReadFrequently: true })!
+          g.drawImage(image, 0, 0, 900, 600)
+          return g.getImageData(Math.round(x0 * 900), Math.round(y0 * 600), Math.max(1, Math.round((x1 - x0) * 900)), Math.max(1, Math.round((y1 - y0) * 600))).data
+        }),
+      )) as [Uint8ClampedArray, Uint8ClampedArray]
+      const n = a.length / 4
+      const color = [0, 0, 0]
+      let change = 0
+      for (let i = 0; i < a.length; i += 4) for (let k = 0; k < 3; k++) { color[k]! += a[i + k]! / n; change += Math.abs(a[i + k]! - b[i + k]!) / n / 3 }
+      let spread = 0
+      for (let i = 0; i < a.length; i += 4) for (let k = 0; k < 3; k++) spread += (a[i + k]! - color[k]!) ** 2 / n / 3
+      return { color: color as [number, number, number], spread: Math.sqrt(spread), change }
+    },
+    { files: [bytes, other].map((b) => b.toString('base64')), region },
+  )
+const text = (name: string, content: string | Uint8Array, mimeType = 'application/octet-stream') => ({ name, mimeType, buffer: Buffer.from(content) })
+async function partCount(n: number): Promise<void> {
+  await page.waitForFunction((n) => document.querySelectorAll('.part').length === n || document.querySelector('.note[data-bad]'), n, { timeout: 60000 })
+  const note = page.locator('.note[data-bad] p')
+  assert.equal(await note.count(), 0, (await note.allTextContents()).join())
+}
+/** Where nothing stands in the way of a wrong answer: the panel that says the picture can't be drawn. */
+const isDrawn = async (): Promise<void> => assert.equal(await page.locator('.failed').count(), 0, (await page.locator('.failed').allTextContents()).join())
 
 /** A PNG of 256 by 256 points, from a function of the place. */
 function png(at: (x: number, y: number) => [number, number, number]): Buffer {
@@ -180,7 +230,69 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok(size[0]! > 5, `The boxes are ${size} mm`)
       await settle()
       await shot('1-mesh')
+      // A newer file with its colours beside it. They have to come along when the first one is updated
+      const mtl = box(1, 0).replace('o Box 1', 'mtllib boxes.mtl\no Box 1\nusemtl Red')
+      await give(() => button('Update').click(), [text('boxes.obj', mtl), text('boxes.mtl', 'newmtl Red\nKd 1 1 1\nmap_Kd 100%.png\n'), text('100%.png', png(() => [0.8, 0.05, 0.05]))])
+      await page.waitForFunction(() => /1 gone/.test(document.querySelector('.note')?.textContent ?? ''), undefined, { timeout: 30000 })
+      await menu('New project')
+      await give(() => button('Open').click(), [text('boxes.obj', mtl), text('boxes.mtl', 'newmtl Red\nKd 1 1 1\nmap_Kd 100%.png\n'), text('100%.png', png(() => [0.8, 0.05, 0.05]))])
+      await partCount(1)
+      assert.equal(await materialOf('Box 1'), 'Red')
       await sampleAgain()
+    },
+  ],
+  [
+    'formats: every other kind of file comes in at its real size, the right way up, and can have a label',
+    async () => {
+      for (const [name, bytes] of Object.entries(await blocks())) {
+        await menu('New project')
+        await give(() => button('Open').click(), [text(name, bytes)])
+        await partCount(1)
+        const size = await store<number[]>('const b = s.bounds.value; return b.max.map((x, i) => x - b.min[i])')
+        assert.ok(size.every((x, i) => Math.abs(x - SIZE[i]!) < 0.01), `${name} is ${size} mm`)
+        // From the front, where it is 60 wide and 30 high
+        await store(`return import('/src/core/project.ts').then((e) => { const b = s.bounds.value; const m = b.max.map((x, i) => (x + b.min[i]) / 2); const p = e.changeLight(s.project.value, { tone: 'true' }); s.change({ ...p, camera: { ...p.camera, position: [m[0], m[1], m[2] + 300], target: m, lens: 85 } }) })`)
+        const red = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#d01010"/></svg>'
+        await give(() => button('Add a label or logo').click(), [text('red.svg', red, 'image/svg+xml')])
+        await page.waitForSelector('.aim')
+        await page.mouse.click(...(await at(0.5, 0.5)))
+        const width = await store<number>('return s.project.value.labels[0].width')
+        assert.ok(Math.abs(width - 11.2) < 0.2, `${name}: a new label is ${width} mm wide`)
+        await page.keyboard.press('Escape')
+        await settle(24)
+        const picture = await seen()
+        // 300 mm away, an 85 mm lens shows 84.7 mm of height
+        const mm = (x: number, y: number): Region => { const h = (24 / 85) * 300 - 0; const [u, v] = [0.5 + x / h / 1.5, 0.5 - y / h]; return [u - 0.004, v - 0.006, u + 0.004, v + 0.006] }
+        const inside = (await measure(picture, mm(4, 4))).color
+        const beside = (await measure(picture, mm(9, 9))).color
+        assert.ok(inside[0] > inside[1] * 2, `${name}: the label isn't there, ${inside}`)
+        assert.ok(beside[0] < beside[1] * 1.3, `${name}: the label is too large, ${beside}`)
+        await isDrawn()
+      }
+      await shot('1-formats')
+      await sampleAgain()
+    },
+  ],
+  [
+    'switch: another project opens while a part is chosen, and one that fails leaves the picture alone',
+    async () => {
+      await settle(8)
+      await click('Case')
+      await give(() => button('Open').click(), [text('radio.step', step)])
+      await page.waitForFunction(() => !document.querySelector('.sample') && document.querySelectorAll('.part').length === 26, undefined, { timeout: 60000 })
+      await isDrawn()
+      await click('Knob')
+      await sampleAgain()
+      await isDrawn()
+      await settle(20)
+      assert.ok((await measure(await seen())).spread > 15, 'the picture is empty')
+      for (const bad of ['nothing.stl', 'nothing.glb', 'nothing.step', 'nothing.3mf', 'nothing.materialism']) {
+        await give(() => button('Open').click(), [text(bad, 'This is no model')])
+        await page.waitForSelector('.note[data-bad]', { timeout: 30000 })
+        await button('Close this message').click()
+        assert.ok(await page.locator('.sample').count(), `${bad} took the place of the sample`)
+      }
+      await isDrawn()
     },
   ],
   [
@@ -199,7 +311,6 @@ const jobs: [string, () => Promise<void>][] = [
       const glb = plate([color, relief, matt], { name: 'Enamel', pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicRoughnessTexture: { index: 2 } }, normalTexture: { index: 1 } })
       // The same plate as an OBJ file, which has its picture beside it and counts from the bottom
       const obj = 'mtllib plate.mtl\no Plate\nv -50 0 0\nv 50 0 0\nv 50 100 0\nv -50 100 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nusemtl Enamel\nf 1/1/1 2/2/1 3/3/1 4/4/1\n'
-      const text = (name: string, content: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) })
       for (const [kind, files] of [
         ['obj', [text('plate.obj', obj), text('plate.mtl', 'newmtl Enamel\nKd 1 1 1\nmap_Kd plate.png\n'), { name: 'plate.png', mimeType: 'image/png', buffer: color }]],
         ['glb', [{ name: 'plate.glb', mimeType: 'model/gltf-binary', buffer: glb }]],
@@ -243,7 +354,10 @@ const jobs: [string, () => Promise<void>][] = [
     'drag: a material goes onto a part, and its changes show on every part that shares it',
     async () => {
       await settle()
-      const [x, y] = await find('Front plate')
+      const plate = await find('Front plate')
+      const [x, y] = plate
+      const orange = async (): Promise<boolean> => { const [r, , b] = (await measure(await seen(), await around(plate))).color; return r > b * 2 }
+      assert.equal(await orange(), false)
       const from = await chip('Anodised orange')
       await page.mouse.move(...from)
       await page.mouse.down()
@@ -251,7 +365,11 @@ const jobs: [string, () => Promise<void>][] = [
       await page.waitForTimeout(1500)
       assert.notEqual(await materialOf('Front plate'), 'Anodised orange', 'nothing changes before the button is let go')
       await shot('2-trying')
+      const trying = (await measure(await page.locator('.sheet').screenshot(), await around([plate[0] + 24, plate[1] + 24]))).color
+      assert.ok(trying[0] > trying[2] * 2, `the picture has to show it before the button is let go, ${trying}`)
       await page.mouse.up()
+      await settle(20)
+      assert.ok(await orange())
       assert.equal(await materialOf('Front plate'), 'Anodised orange')
       assert.equal(await materialOf('Case'), 'Oak, oiled', 'only the part under the pointer changes')
       await click('Button left')
@@ -275,15 +393,30 @@ const jobs: [string, () => Promise<void>][] = [
       await sampleAgain()
       await settle(8)
       const before = await store<number[]>('return s.project.value.camera.position')
+      const still = await seen()
       const t0 = Date.now()
       await drag(await at(0.05, 0.1), await at(0.35, 0.2))
       const after = await store<number[]>('return s.project.value.camera.position')
       assert.ok(Math.hypot(...before.map((x, i) => x - after[i]!)) > 50)
       await settle(4)
       const first = Date.now() - t0
+      const early = await seen()
       await settle(100)
       console.log(`    a picture ${((first) / 1000).toFixed(1)} s after the movement began, 100 samples after ${((Date.now() - t0) / 1000).toFixed(1)} s`)
       await shot('3-turned')
+      // Neither the mouse nor a new name is a reason to begin again
+      await page.mouse.move(...(await find('Case')))
+      await page.mouse.move(...(await find('Strap')))
+      await store("return void s.change({ ...s.project.value, name: 'Another name' })")
+      await page.waitForTimeout(200)
+      assert.ok((await store<number>('return s.theStage().loop.samples')) >= 100, 'the picture began again')
+      const hundred = await seen()
+      await settle(100000)
+      const finished = await seen()
+      assert.ok((await measure(still, undefined, finished)).change > 5, 'the picture has to turn')
+      const [a, b] = [(await measure(early, undefined, finished)).change, (await measure(hundred, undefined, finished)).change]
+      console.log(`    away from the finished picture: ${a.toFixed(2)} of 255 at first, ${b.toFixed(2)} at 100 samples`)
+      assert.ok(b < a && b < 2, 'the picture has to get cleaner')
       await button('Show all of the product').click()
     },
   ],
@@ -295,9 +428,11 @@ const jobs: [string, () => Promise<void>][] = [
       await button('Dark with edges of light').click()
       await settle()
       await button('Add a lamp').click()
+      await slide('Brightness', '0')
       const spot = await find('Case')
       await page.mouse.click(...spot)
       await settle(60)
+      const dark = await seen()
       const angle = await store<number>(`
         return Promise.all([import('/src/core/light.ts'), import('/src/core/camera.ts'), import('/src/core/pick.ts'), import('/src/core/math.ts')]).then(([l, c, k, m]) => {
           const v = s.project.value; const b = document.querySelector('.picture').getBoundingClientRect()
@@ -310,6 +445,10 @@ const jobs: [string, () => Promise<void>][] = [
       await slide('Brightness', '30')
       await settle(60)
       await shot('4-lamp')
+      const lit = await seen()
+      const sum = (c: number[]): number => c.reduce((n, x) => n + x, 0)
+      const [was0, is0] = [sum((await measure(dark, await around(spot))).color), sum((await measure(lit, await around(spot))).color)]
+      assert.ok(is0 > was0 * 1.5 + 30, `it has to get bright where the click was, ${was0} and ${is0}`)
       // A lamp can be moved in the picture of the light too
       const lamp = page.locator('.lamp[data-on]')
       const b = (await lamp.boundingBox())!
@@ -329,12 +468,48 @@ const jobs: [string, () => Promise<void>][] = [
       await slide('Aperture', '1.4')
       await button('Click what should be sharp').click()
       await page.mouse.click(...(await find('Knob')))
+      await settle(100)
+      // Without the ring around the sharp spot
+      await mode('Materials')
+      const blurred = await seen()
+      await mode('Camera')
+      await page.getByRole('switch', { name: /Blur/ }).uncheck()
+      await settle(100)
+      await mode('Materials')
+      const sharp = await seen()
+      await mode('Camera')
+      writeFileSync(join(folder, '5-blurred.png'), blurred)
+      writeFileSync(join(folder, '5-sharp.png'), sharp)
+      // Undo brings the blur back, and with another undo the sharp spot goes
+      await button('Undo').click()
       const camera = await store<{ lens: number; fstop: number; focus: number[] | null }>('return s.project.value.camera')
+      assert.equal(camera.fstop, 1.4)
+      await button('Undo').click()
+      assert.equal(await store('return s.project.value.camera.focus'), null)
+      await button('Redo').click()
+      // The knob is sharp, and the far end of the case isn't
+      const near = (await measure(blurred, await around(await find('Knob'), 0.012), sharp)).change
+      const far = (await measure(blurred, await around(await find('Grille'), 0.05), sharp)).change
+      assert.ok(far > near * 1.5 && far > 5, `the blur changes the grille by ${far} and the sharp spot by ${near}`)
       assert.equal(camera.lens, 50)
       assert.ok(camera.focus && camera.focus[2]! > 30)
       await settle(80)
       await button('Keep this view').click()
-      assert.equal(await page.locator('.shots li img').count(), 5)
+      await page.waitForFunction(() => document.querySelectorAll('.shots li img').length === 5)
+      const thumb = Buffer.from((await page.locator('.shots li img').last().getAttribute('src'))!.split(',')[1]!, 'base64')
+      const like = await measure(thumb, undefined, await seen())
+      assert.ok(like.spread > 15 && like.change < 8, `the small picture has to show the shot: it varies by ${like.spread} and is ${like.change} away from the picture`)
+      const update = page.locator('.shots').getByRole('button', { name: 'Update', exact: true })
+      assert.equal(await update.count(), 0, 'nothing changed yet')
+      // Another light belongs to the shot too
+      await mode('Light')
+      await button('Dark with edges of light').click()
+      await settle(30)
+      await mode('Camera')
+      await update.click()
+      await update.waitFor({ state: 'detached' })
+      const darker = Buffer.from((await page.locator('.shots li img').last().getAttribute('src'))!.split(',')[1]!, 'base64')
+      assert.ok((await measure(darker, undefined, thumb)).change > 10, 'the small picture has to show the new light')
       await shot('5-camera')
       await button(/^Open Front/, false).click()
       assert.notEqual(await store<number>('return s.project.value.camera.lens'), 50)
@@ -356,6 +531,11 @@ const jobs: [string, () => Promise<void>][] = [
       assert.deepEqual([a.width, a.height], [2480, 1653])
       for (const c of a.colors) assert.deepEqual(c, [0xb9, 0xb7, 0xb2, 255], 'the backdrop has exactly its colour')
       assert.equal(full.bytes.readUInt32BE(full.bytes.indexOf('pHYs') + 4), 11811)
+      const product = (await look(full.bytes, [[0.4, 0.5], [0.6, 0.55]])).colors
+      assert.ok(product.some((c) => c.slice(0, 3).some((x, i) => Math.abs(x - [0xb9, 0xb7, 0xb2][i]!) > 20)), 'the product has to be in the picture')
+      // A backdrop that shows the light mustn't come back in a see-through picture
+      await mode('Light')
+      await page.getByRole('radio', { name: 'The light' }).click()
       await button('Save picture').click()
       await button('Web').click()
       await page.getByRole('switch', { name: /See-through/ }).check()
@@ -374,16 +554,31 @@ const jobs: [string, () => Promise<void>][] = [
       await give(() => button('Add a label or logo').click(), [{ name: 'badge.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) }])
       await page.waitForSelector('.aim')
       const b = (await page.locator('.picture').boundingBox())!
-      const [x, y] = await find('Case')
-      await page.mouse.click(x, y)
-      assert.equal(await store<number>('return s.project.value.labels.length'), 2)
       void b
+      const first = await find('Case')
+      const reddish = async (place: [number, number]): Promise<boolean> => { const [r, g, b] = (await measure(await seen(), await around(place, 0.005))).color; return r > g * 1.7 && r > b * 1.7 }
+      assert.equal(await reddish(first), false)
+      await page.mouse.click(...first)
+      assert.equal(await store<number>('return s.project.value.labels.length'), 2)
+      await settle(30)
+      assert.ok(await reddish(first), 'the logo has to be where the click was')
       await slide('Width', '26')
       await slide('Metal', '100')
       const l = await store<{ width: number; metal: number; ratio: number }>('return s.project.value.labels.at(-1)')
       assert.deepEqual([l.width, l.metal, l.ratio], [26, 1, 1])
       await settle(80)
       await shot('7-label')
+      await slide('Metal', '0')
+      // It moves to another part with all of its settings, and the old place is empty again
+      await button('Put it somewhere else').click()
+      const second = await find('Front plate')
+      await page.mouse.click(...second)
+      assert.equal(await store<number>('return s.project.value.labels.length'), 2)
+      assert.equal(await store<number>('return s.project.value.labels.at(-1).width'), 26)
+      await settle(30)
+      assert.ok(await reddish(second), 'the logo has to be at its new place')
+      assert.equal(await reddish(first), false, 'the logo has to leave its old place')
+      await shot('7-label-moved')
     },
   ],
   [
@@ -402,11 +597,31 @@ const jobs: [string, () => Promise<void>][] = [
       await button('Keep in my library').click()
       await settle(60)
       await shot('8-library')
-      await page.waitForTimeout(500)
+      await page.waitForFunction(() => /in your library/.test(document.querySelector('.note')?.textContent ?? ''))
+      // One with a picture of its own, in another project
+      await click('Front plate')
+      await give(() => page.getByLabel('Pattern').selectOption('image'), [text('dots.png', png((x, y) => (Math.hypot(((x * 4) % 1) - 0.5, ((y * 4) % 1) - 0.5) < 0.3 ? [0.9, 0.1, 0.1] : [0.95, 0.95, 0.9])), 'image/png')])
+      await page.waitForFunction(() => (document.querySelector('.select select, select') as HTMLSelectElement | null)?.value === 'image')
+      const dots = await materialOf('Front plate')
+      await button('Keep in my library').click()
+      await page.waitForFunction((name) => (document.querySelector('.note')?.textContent ?? '').startsWith(name), dots)
+      await menu('New project')
+      await give(() => button('Open').click(), [text('radio.step', step)])
+      await partCount(26)
+      await page.locator('.tabs').getByRole('button', { name: 'Mine' }).click()
+      await drag(await chip(dots), await find('Front plate'))
+      await page.getByPlaceholder('Find a material').fill('')
+      await settle(60)
+      await shot('8-library-picture')
+      const [r, , blue] = (await measure(await seen(), await around(await find('Front plate'), 0.04))).color
+      assert.ok(r > blue * 1.15, `the red dots have to be there, ${r} and ${blue}`)
+      const packed = unzipSync((await saved(() => button('Save project').click())).bytes)
+      assert.equal(Object.keys(packed).filter((x) => x.startsWith('images/')).length, 1, 'the picture has to be in the project file')
+      await sampleAgain()
       await page.reload()
       await page.waitForFunction(() => document.querySelectorAll('.part').length > 5, undefined, { timeout: 60000 })
       await page.locator('.tabs').getByRole('button', { name: 'Mine' }).click()
-      await drag(await (async () => { const b = (await page.locator('.chip').first().boundingBox())!; return [b.x + 44, b.y + 40] as [number, number] })(), await find('Front plate'))
+      await drag(await (async () => { const b = (await page.locator('.chip').nth(1).boundingBox())!; return [b.x + 44, b.y + 40] as [number, number] })(), await find('Front plate'))
       const m = await store<{ color: string; rough: number; finish: string; finishSize: number }>(`const p = s.project.value; const part = Object.values(p.parts).find((x) => x.name === 'Front plate'); return p.materials[s.currentLook.value.assign[part.id]]`)
       assert.deepEqual([m.color, m.rough, m.finish, m.finishSize], ['#2f6f62', 0.2, 'hammered', 30])
     },
@@ -425,6 +640,14 @@ const jobs: [string, () => Promise<void>][] = [
       const zip = await saved(() => button('Save all pictures').click(), 400000)
       const names = [...zip.bytes.toString('latin1').matchAll(/PK\x01\x02[\s\S]{42}(Table radio - [^\x00-\x1f]+?\.png)/g)].map((m) => m[1])
       assert.equal(new Set(names).size, 12)
+      const files = unzipSync(zip.bytes)
+      const pictures = names.map((n) => Buffer.from(files[n!]!))
+      for (const [i, one] of pictures.entries()) {
+        const a = await look(one, [[0, 0]])
+        assert.deepEqual([a.width, a.height], [600, 400])
+        assert.ok((await measure(one)).spread > 15, `${names[i]} is empty`)
+        for (const other of pictures.slice(0, i)) assert.ok((await measure(one, undefined, other)).change > 1, `${names[i]} is there twice`)
+      }
       console.log(`    12 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
     },
   ],
@@ -433,13 +656,19 @@ const jobs: [string, () => Promise<void>][] = [
     async () => {
       await sampleAgain()
       await mode('Film')
-      await page.getByRole('radio', { name: 'Turntable' }).click()
+      await page.getByRole('radio', { name: 'To the left' }).click()
       await slide('Seconds', '2')
       await page.getByRole('radio', { name: '24', exact: true }).click()
       const ruler = (await page.locator('.ruler').boundingBox())!
       await page.mouse.click(ruler.x + ruler.width / 2, ruler.y + 10)
       await settle(40)
       await shot('10-apart')
+      const apart = await seen()
+      // A click meets the part where it is shown now, not where it is in the product
+      const moved = await find('Strap')
+      await page.mouse.click(...moved)
+      assert.equal(await store('return s.project.value.parts[s.chosenParts.value[0]].name'), 'Strap')
+      await page.keyboard.press('Escape')
       await button('Save film').click()
       await page.getByRole('radio', { name: '720p' }).click()
       await page.getByRole('radio', { name: 'Draft' }).click()
@@ -452,17 +681,27 @@ const jobs: [string, () => Promise<void>][] = [
         video.src = URL.createObjectURL(await (await fetch(`data:video/mp4;base64,${data}`)).blob())
         await new Promise((ok, no) => { video.onloadeddata = ok; video.onerror = () => no(new Error(video.error?.message)) })
         const colors: number[][] = []
-        for (const t of [0.02, 1]) {
+        const pictures: string[] = []
+        for (const t of [0.02, 1, 1.98]) {
           video.currentTime = t
           await new Promise((ok) => (video.onseeked = ok))
           const c = new OffscreenCanvas(video.videoWidth, video.videoHeight)
           const g = c.getContext('2d', { willReadFrequently: true })!
           g.drawImage(video, 0, 0)
           colors.push([...g.getImageData(10, 10, 1, 1).data])
+          const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer())
+          pictures.push(btoa(Array.from(bytes, (x) => String.fromCharCode(x)).join('')))
         }
-        return { width: video.videoWidth, height: video.videoHeight, seconds: video.duration, colors }
+        return { width: video.videoWidth, height: video.videoHeight, seconds: video.duration, colors, pictures }
       }, film.bytes.toString('base64'))
       assert.deepEqual([v.width, v.height, v.seconds], [1080, 720, 2])
+      const [begin, middle, end] = v.pictures.map((x) => Buffer.from(x, 'base64')) as [Buffer, Buffer, Buffer]
+      const by = async (a: Buffer, b: Buffer): Promise<number> => (await measure(a, undefined, b)).change
+      assert.ok((await measure(begin)).spread > 15, 'the film is empty')
+      assert.ok((await by(begin, middle)) > 5, 'the product has to move')
+      assert.ok((await by(begin, end)) < (await by(begin, middle)) / 2, 'the film has to end where it began')
+      // The picture on the screen stands in the middle of the film
+      assert.ok((await by(apart, middle)) < 5, `the film shows something else than the screen: ${await by(apart, middle)}`)
       for (const c of v.colors) for (const [i, x] of [0xb9, 0xb7, 0xb2].entries()) assert.ok(Math.abs(c[i]! - x) <= 3, `the backdrop is ${c}`)
     },
   ],
@@ -506,14 +745,86 @@ const jobs: [string, () => Promise<void>][] = [
       await page.waitForFunction(() => document.querySelectorAll('.part').length > 5)
       assert.deepEqual(JSON.parse(await store<string>('return JSON.stringify(s.project.value)')), JSON.parse(before))
       await button('Graphite').click()
-      await page.waitForTimeout(4000)
+      await page.waitForTimeout(2000)
+      questions.length = 0
       await page.reload()
       await page.waitForFunction(() => document.querySelectorAll('.part').length > 5, undefined, { timeout: 60000 })
       assert.equal(await store<string>('return s.currentLook.value.name'), 'Graphite')
+      assert.deepEqual(questions, [], 'nothing is lost, so nobody has to be asked')
+      // At once after a change: the browser asks, and the change is there afterwards too
+      for (const other of ['Clay', 'Graphite', 'Oak and aluminium', 'Clay']) {
+        questions.length = 0
+        await button(other).click()
+        await page.reload()
+        await page.waitForFunction(() => document.querySelectorAll('.part').length > 5, undefined, { timeout: 60000 })
+        assert.deepEqual(questions, ['beforeunload'])
+        assert.equal(await store<string>('return s.currentLook.value.name'), other)
+      }
+    },
+  ],
+  [
+    'tabs: two tabs have a project of their own, and one library',
+    async () => {
+      const opened = async (p: Page): Promise<void> => void (await p.waitForFunction(() => document.querySelectorAll('.part').length > 5, undefined, { timeout: 60000 }))
+      const name = (p: Page): Promise<string> => p.evaluate("import('/src/app/store.ts').then((s) => s.project.value.name)") as Promise<string>
+      const rename = async (p: Page, to: string): Promise<void> => {
+        await p.evaluate(`import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: ${JSON.stringify(to)} }))`)
+        await p.waitForTimeout(1500)
+      }
+      const keepOne = (p: Page, part: string): Promise<unknown> => p.evaluate(`import('/src/app/store.ts').then((s) => { const v = s.project.value; const x = Object.values(v.parts).find((x) => x.name === '${part}'); return s.keepMaterial({ ...v.materials[s.currentLook.value.assign[x.id]], name: 'Mine from ${part}' }) })`)
+      const mine = (p: Page): Promise<string[]> => p.evaluate("import('/src/app/store.ts').then((s) => s.library.value.map((m) => m.name).filter((n) => n.startsWith('Mine from')).sort())") as Promise<string[]>
+      await rename(page, 'First tab')
+      const second = await page.context().newPage()
+      await second.goto(page.url())
+      await opened(second)
+      assert.equal(await name(second), 'Table radio', 'a new tab must not take the project of an open one')
+      await rename(second, 'Second tab')
+      await rename(page, 'First tab, later')
+      await Promise.all([keepOne(page, 'Case'), keepOne(second, 'Knob')])
+      await Promise.all([page.reload(), second.reload()])
+      await Promise.all([opened(page), opened(second)])
+      assert.deepEqual([await name(page), await name(second)], ['First tab, later', 'Second tab'])
+      assert.deepEqual(await mine(page), ['Mine from Case', 'Mine from Knob'])
+      // The project of a closed tab comes back in the next one
+      await second.close()
+      const third = await page.context().newPage()
+      await third.goto(page.url())
+      await opened(third)
+      assert.equal(await name(third), 'Second tab')
+      await third.close()
+      await page.bringToFront()
+    },
+  ],
+  [
+    'light files: a picture, an HDR and an EXR file light the product from the right side',
+    async () => {
+      const both = await blocks()
+      for (const [name, bytes] of [['left.exr', await exr('left')], ['right.exr', await exr('right')], ['left.hdr', hdr('left')], ['right.hdr', hdr('right')], ['left.png', png((x, y) => (Math.abs(x - 0.25) < 0.08 && Math.abs(y - 0.38) < 0.19 ? [1, 1, 1] : [0.05, 0.05, 0.05]))]] as const) {
+        await menu('New project')
+        await give(() => button('Open').click(), [text('block.obj', both['block.obj']!)])
+        await partCount(1)
+        await mode('Light')
+        await give(() => button('Light picture from a file').click(), [text(name, bytes, name.endsWith('png') ? 'image/png' : 'application/octet-stream')])
+        await page.waitForFunction((n) => (document.querySelector('.settings')?.textContent ?? '').includes(n), name, { timeout: 30000 })
+        // One edge of the block in the middle, so that one side looks to the left and the other to the right
+        await store(`return import('/src/core/project.ts').then((e) => { const b = s.bounds.value; const m = b.max.map((x, i) => (x + b.min[i]) / 2); const p = e.changeLight(s.project.value, { tone: 'true', shadow: 0 }); s.change({ ...p, camera: { ...p.camera, position: [m[0] + 250, m[1] + 30, m[2] + 250], target: [b.max[0], m[1], b.max[2]], lens: 85 } }) })`)
+        await settle(40)
+        await shot(`4-${name.replace('.', '-')}`)
+        const picture = await seen()
+        const [front, side] = [await measure(picture, [0.42, 0.45, 0.47, 0.55]), await measure(picture, [0.53, 0.45, 0.56, 0.55])].map((x) => x.color[1]) as [number, number]
+        // Who looks at the camera from inside the light has on the left what is on the right of the picture
+        if (name.startsWith('left')) assert.ok(side > front * 1.5, `${name}: ${front} on the left and ${side} on the right`)
+        else assert.ok(front > side * 1.5, `${name}: ${front} on the left and ${side} on the right`)
+      }
+      await sampleAgain()
       await store(`return new Promise((ok) => { const r = indexedDB.deleteDatabase('materialism'); r.onsuccess = r.onerror = r.onblocked = ok })`)
     },
   ],
 ]
+
+/** What the browser asked, such as whether to leave the page. The answer is always yes, a moment later. */
+const questions: string[] = []
+page.on('dialog', (d) => { questions.push(d.type()); setTimeout(() => void d.accept(), 700) })
 
 let failed = 0
 await page.waitForFunction(() => document.querySelectorAll('.part').length > 5, undefined, { timeout: 60000 })
@@ -523,7 +834,7 @@ for (const [name, run] of jobs) {
   const errors = o.errors.length
   try {
     await run()
-    assert.deepEqual(o.errors.slice(errors).filter((e) => !e.includes('404')), [], 'the browser reported errors')
+    assert.deepEqual(o.errors.slice(errors).filter((e) => !e.includes('404') && !e.includes('with a Z-UP coordinate system')), [], 'the browser reported errors')
     console.log(`ok      ${name} (${((Date.now() - t0) / 1000).toFixed(0)} s)`)
   } catch (e) {
     failed++

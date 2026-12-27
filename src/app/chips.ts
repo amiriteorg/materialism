@@ -10,7 +10,7 @@ const known = new Map(PRESETS.map((p) => [p.name, p]))
 
 const keyOf = (m: Material | Preset): string => {
   const { id: _id, name: _name, family: _family, ...rest } = m
-  return JSON.stringify(rest, Object.keys(rest).sort())
+  return JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)))
 }
 
 /** Whether a material still looks as it does in the library. */

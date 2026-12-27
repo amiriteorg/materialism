@@ -265,6 +265,14 @@ export function openShot(p: Project, id: string): Project {
   return { ...p, camera: shot.camera, look: lookOf(p, shot.look).id, lights: [...p.lights.filter((l) => kept.has(l.id)), light], light: light.id, shot: id }
 }
 
+/** Whether a shot is what the picture shows now. The light has another number, because an open shot works on a copy of it. */
+export function shotIsNow(p: Project, id: string): boolean {
+  const shot = p.shots.find((s) => s.id === id)
+  if (!shot) return false
+  const told = (camera: Camera, look: string, light: string): string => JSON.stringify([camera, look, { ...lightOf(p, light), id: '' }])
+  return told(shot.camera, shot.look, shot.light) === told(p.camera, p.look, p.light)
+}
+
 /** Puts the present camera, look and light into a shot. */
 export function updateShot(p: Project, id: string): Project {
   const light = { ...lightOf(p), id: newId('light') }

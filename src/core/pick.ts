@@ -1,6 +1,6 @@
 // Finds what lies under the pointer.
 import type { Ray } from './camera.ts'
-import { invert, normalize, sub, transform, transformDirection } from './math.ts'
+import { invert, normalize, sub, transform, transformNormal } from './math.ts'
 import type { Box } from './math.ts'
 import type { Mat4, Vec3 } from './types.ts'
 
@@ -104,7 +104,7 @@ export function pick(ray: Ray, targets: Iterable<Target>): Hit | null {
       id: t.id,
       distance: near,
       point: transform(t.matrix, localPoint),
-      normal: transformDirection(t.matrix, localNormal),
+      normal: transformNormal(invert(t.matrix), localNormal),
       localPoint,
       localNormal,
       triangle: found / 3,

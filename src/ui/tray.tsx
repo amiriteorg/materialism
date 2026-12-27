@@ -167,7 +167,7 @@ function Lights() {
             {x.name}
           </button>
         ))}
-        <button type="button" onClick={() => pickFile('.hdr,.exr,image/*', (f) => void s.openFiles(f))}>Light picture from a file</button>
+        <button type="button" onClick={() => pickFile('.hdr,.exr,image/*', ([f]) => void s.openLight(f!))}>Light picture from a file</button>
       </div>
       <div
         class="sky"
@@ -187,7 +187,7 @@ function Lights() {
           s.aim.value = 'lamp'
         }}
       >
-        <canvas ref={canvas} width={512} height={256} aria-label="The light around the product, seen from the product. Double-click to add a lamp." />
+        <canvas ref={canvas} width={512} height={256} aria-label="The light around the product, as a polished ball in its place would show it. Double-click to add a lamp." />
         {light.lamps.map((l) => (
           <button
             type="button"
@@ -244,10 +244,6 @@ function Lights() {
 
 function Shots() {
   const p = s.project.value
-  const same = (id: string): boolean => {
-    const x = p.shots.find((q) => q.id === id)!
-    return x.camera === p.camera && x.look === p.look
-  }
   return (
     <div class="tray shots">
       <ul>
@@ -260,7 +256,7 @@ function Shots() {
               </button>
               <div class="under">
                 <Name value={x.name} label="Name of the shot" onChange={(name) => s.change(edit.renameShot(p, x.id, name))} />
-                {on && !same(x.id) && (
+                {on && !edit.shotIsNow(p, x.id) && (
                   <button type="button" class="text" title="Keep the camera, look and light as they are now" onClick={() => s.updateShot(x.id)}>
                     Update
                   </button>
@@ -347,7 +343,7 @@ function FilmStrip() {
           {Array.from({ length: Math.floor(film.seconds) + 1 }, (_, i) => <i key={i} style={{ left: pc(i) }}>{i}</i>)}
         </div>
         <div class="lane" data-fixed>
-          {film.turns !== 0 && <span class="bar" style={{ left: 0, width: '100%' }}>Camera goes around {Math.abs(film.turns) === 1 ? 'once' : `${Math.abs(film.turns)} times`}</span>}
+          {film.turns !== 0 && <span class="bar" style={{ left: 0, width: '100%' }}>Turns around {Math.abs(film.turns) === 1 ? 'once' : `${Math.abs(film.turns)} times`}</span>}
           {film.turns === 0 && <span class="none">The camera stands still</span>}
         </div>
         {film.apart > 0 && (

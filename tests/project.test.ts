@@ -9,6 +9,8 @@ import { hintFor, matchParts } from '../src/core/parts.ts'
 import type { Incoming, Known } from '../src/core/parts.ts'
 import * as edit from '../src/core/project.ts'
 import type { NewPart } from '../src/core/project.ts'
+import { cleanProject } from '../src/core/clean.ts'
+import { depthOf } from './help.ts'
 import type { Label, Node, Project } from '../src/core/types.ts'
 import { arrange } from '../src/io/cad.ts'
 import type { Occt } from '../src/io/cad.ts'
@@ -208,9 +210,13 @@ test('a shape is the same after writing and reading', () => {
 test('a damaged shape is refused', () => {
   const bytes = writeShape(cube('s1'))
   assert.throws(() => readShape('s1', bytes.subarray(0, bytes.length - 4)), /damaged/)
-  const wrong = bytes.slice()
-  new DataView(wrong.buffer).setUint32(24 + 36 * 24, 9999, true)
-  assert.throws(() => readShape('s1', wrong), /damaged/)
+  assert.throws(() => readShape('s1', bytes.subarray(0, 10)), /damaged/)
+  const vertices = cube('s1').positions.length / 3
+  for (const [at, value] of [[0, 1], [4, 2], [8, 0xffffffff], [12, 35], [12, 0xfffffffd], [24 + vertices * 24, 9999], [24, 0x7fc00000]] as const) {
+    const wrong = bytes.slice()
+    new DataView(wrong.buffer).setUint32(at, value, true)
+    assert.throws(() => readShape('s1', wrong), /damaged/, `${value} at ${at}`)
+  }
 })
 
 const assets = (): Assets => {
@@ -237,6 +243,75 @@ test('a project with parts missing opens with what is left', async () => {
   assert.equal(Object.keys(project.parts).length, 4)
   assert.equal(project.tree.flatMap(edit.partsIn).length, 4)
   assert.equal(edit.lookOf(project).assign[id('Knob')], undefined)
+})
+
+test('a project made to do harm opens as a sound one, or not at all', () => {
+  const { p, id } = start()
+  const all = (x: unknown): Project => cleanProject(x, (s) => s === 's1', (i) => i === 'i1')
+  const plain = JSON.parse(JSON.stringify(p)) as Record<string, unknown>
+  assert.deepEqual(JSON.parse(JSON.stringify(all(plain))), plain)
+  // Whatever stands anywhere: the result has to have the same form as a good project
+  const nasty: unknown[] = [null, 7, -1e308, 'x', '__proto__', [], [null], {}, { id: 'constructor' }, true, 'javascript:alert(1)', '<img src=x>']
+  const walk = (at: Record<string, unknown> | unknown[], done: () => void): void => {
+    for (const key of Object.keys(at)) {
+      const box = at as Record<string, unknown>
+      const good = box[key]
+      for (const bad of nasty) {
+        box[key] = bad
+        done()
+      }
+      delete box[key]
+      if (!Array.isArray(at)) done()
+      box[key] = good
+      if (good && typeof good === 'object') walk(good as unknown[], done)
+    }
+  }
+  const labelled = edit.setFilm(edit.addShot(edit.addLabel(p, label(id('Case'))), 'Front'), { moves: [{ id: 'm', name: 'Out', parts: [id('Knob')], kind: 'slide', axis: [0, 0, 1], amount: 20, pivot: null, from: 0, to: 1, back: true }] })
+  const raw = JSON.parse(JSON.stringify(labelled)) as Record<string, unknown>
+  let count = 0
+  walk(raw, () => {
+    count++
+    const q = all(raw)
+    const parts = Object.keys(q.parts)
+    assert.deepEqual(q.tree.flatMap(edit.partsIn).sort(), parts.sort(), 'every part is in the list once')
+    for (const part of parts) assert.ok(edit.materialOf(q, part)?.color, 'every part has a material')
+    for (const l of q.labels) assert.ok(q.parts[l.part] && l.image === 'i1')
+    for (const n of [q.camera.position, q.camera.target, [q.camera.lens, q.camera.fstop, q.film.seconds, q.picture.width], ...Object.values(q.parts).map((x) => x.matrix)].flat()) assert.ok(Number.isFinite(n))
+    assert.ok(edit.lightOf(q) && edit.lookOf(q) && q.film.moves.every((m) => m.parts.every((x) => q.parts[x])))
+    assert.equal(({} as Record<string, unknown>).id, undefined)
+  })
+  assert.ok(count > 1000, `${count} damaged projects`)
+  // A tree that is a thousand groups deep doesn't fill the stack
+  let deep: unknown = { id: 'a', name: 'a', part: id('Case'), children: [] }
+  for (let i = 0; i < 1000; i++) deep = { id: `g${i}`, name: 'g', children: [deep] }
+  assert.ok(depthOf(all({ ...raw, tree: [deep] }).tree) < 70)
+})
+
+test('a small file that would fill the memory is refused, and other files in it are left alone', async () => {
+  const { p } = start()
+  const good = await saveProject(p, assets())
+  const { unzipSync, zipSync } = await import('three/examples/jsm/libs/fflate.module.js')
+  const files = unzipSync(good)
+  const more = await openProject(zipSync({ ...files, '../evil.sh': Uint8Array.from([1]), 'shapes/../../x.bin': Uint8Array.from([1]) }))
+  assert.deepEqual([...more.assets.shapes.keys()], ['s1'])
+  const bomb = zipSync({ ...files, 'shapes/big.bin': new Uint8Array(3e8) })
+  assert.ok(bomb.length < 1e6)
+  await assert.rejects(openProject(bomb), /more memory/)
+})
+
+test('a shot knows whether the picture still shows it', () => {
+  let { p, id } = start()
+  p = edit.addShot(p, 'Front')
+  const shot = p.shot!
+  assert.equal(edit.shotIsNow(p, shot), true)
+  // After a file was read, nothing is the same object any more
+  assert.equal(edit.shotIsNow(JSON.parse(JSON.stringify(p)) as Project, shot), true)
+  assert.equal(edit.shotIsNow(edit.changeLight(p, { exposure: 1 }), shot), false)
+  assert.equal(edit.shotIsNow({ ...p, camera: { ...p.camera, lens: 200 } }, shot), false)
+  assert.equal(edit.shotIsNow(edit.addLook(p), shot), false)
+  assert.equal(edit.shotIsNow(edit.openShot(edit.changeLight(p, { exposure: 1 }), shot), shot), true)
+  // The look's materials belong to the look, not to the shot
+  assert.equal(edit.shotIsNow(edit.assignPreset(p, [id('Case')], preset('carbon')), shot), true)
 })
 
 test('a file that is no project says so', async () => {
@@ -318,6 +393,21 @@ test('a film says where each of its pictures is', () => {
   }
   assert.equal(at, bytes.length)
   assert.deepEqual(names, ['ftyp', 'moov', 'mdat'])
+})
+
+test('a film from an encoder that changes the order says when each picture is shown', () => {
+  const film = (shown?: number[]) => writeMp4({ width: 320, height: 180, fps: 30, avcC: Uint8Array.from([1]), samples: [0, 1, 2, 3].map((i) => ({ data: new Uint8Array(4), key: i === 0, ...(shown ? { shown: shown[i]! } : {}) })) })
+  const plain = film()
+  assert.deepEqual(film([0, 1, 2, 3]), plain)
+  assert.equal(Buffer.from(plain).indexOf('ctts'), -1)
+  const mixed = film([0, 3, 1, 2])
+  const v = new DataView(mixed.buffer)
+  const at = Buffer.from(mixed).indexOf('ctts') + 8
+  const count = v.getUint32(at)
+  const wait = v.getInt32(Buffer.from(mixed).indexOf('elst') + 16)
+  // Its turn, plus how much later it is shown, minus what is cut off at the beginning
+  const times = Array.from({ length: count }, (_, i) => i * 1000 + v.getUint32(at + 8 + i * 8) - wait)
+  assert.deepEqual(times, [0, 3000, 1000, 2000])
 })
 
 test('a box turned by a quarter stays a box', () => {

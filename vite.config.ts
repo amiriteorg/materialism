@@ -52,6 +52,13 @@ function licences(): Plugin {
     generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk') for (const id of chunk.moduleIds) all.add(packageOf(id) ?? '')
       all.delete('')
+      // three.js has copies of other people's work in its own folder, without their licences. The packages have them
+      const inside = Object.values(bundle).flatMap((chunk) => (chunk.type === 'chunk' ? chunk.moduleIds : [])).flatMap((id) => /three\/examples\/jsm\/libs\/(\w+)/.exec(id)?.[1] ?? [])
+      for (const name of new Set(inside)) {
+        const known = { fflate: 'fflate', meshopt_decoder: 'meshoptimizer' }[name]
+        if (!known) throw new Error(`Whose work is ${name} in three.js? Its licence has to be in licences.txt`)
+        all.add(known)
+      }
       const read = (folder: string): string[] =>
         readdirSync(folder, { recursive: true, encoding: 'utf8' })
           .filter((f) => !f.includes('node_modules') && /(^|\/)[^/]*(licen[cs]e|notice)[^/]*$/i.test(f) && /(\.txt|\.md|licen[cs]e|notices?)$/i.test(f))
