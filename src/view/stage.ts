@@ -137,6 +137,7 @@ export class Stage {
   }
 
   private put(project: Project, passing: Passing): void {
+    this.hold(false)
     this.passing = passing
     this.showParts(project, passing)
     this.showLabels(project)
@@ -302,12 +303,34 @@ export class Stage {
   private composeAgain(): void {
     if (this.taking || !this.keepsGoing || this.loop.final.samples === 0) return
     this.loop.stop()
+    this.hold(true)
     this.engine.display.present(this.loop.final)
     clearTimeout(this.waiting)
     this.waiting = setTimeout(() => {
       if (!this.taking) this.loop.start()
+      const wait = (): void => {
+        this.waiting = setTimeout(() => (this.loop.final.denoising ? wait() : this.hold(false)), 60)
+      }
+      wait()
     }, 150)
   }
+
+  /**
+   * While the noise filter runs again over a changed picture, the loop would show the blurred one that it has for camera
+   * moves. Without that one it stays with the picture that is there.
+   */
+  private hold(on: boolean): void {
+    const { final } = this.loop
+    if (on) {
+      this.blurred ??= final.fallback
+      final.fallback = null
+    } else if (this.blurred) {
+      final.fallback = this.blurred
+      this.blurred = null
+    }
+  }
+
+  private blurred: Render | null = null
 
   private waiting: ReturnType<typeof setTimeout> | undefined
 

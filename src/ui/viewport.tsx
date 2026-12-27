@@ -110,7 +110,7 @@ export function Viewport() {
         // It draws again, so whatever went wrong before is over
         if (failed.value && !stumbled) failed.value = null
         // Several can come at once, so the count may step over any particular number
-        if (s.poster.value === 'on' && samples >= CLEAN * (stage.withoutFilter ? 6 : 1)) s.poster.value = 'fading'
+        if (s.poster.value === 'on' && samples >= CLEAN * (stage.withoutFilter ? 6 : 1)) s.poster.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'fading'
         const said = s.pointing.value.samples
         if (samples < said || samples < 8 || samples >= said + 8) s.pointing.value = { samples, status: stage.loop.status }
       }),

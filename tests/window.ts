@@ -720,6 +720,18 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok((await measure(bare, [0, 0.75, 0.3, 1], lit)).change > 1, 'the shadow has to get weaker')
       await page.waitForTimeout(400)
       assert.ok((await samples()) > before, 'the picture has to go on')
+      // After a camera move there is a blurred picture too. It mustn't come up while the shadow changes
+      const [px, py] = await at(0.04, 0.5)
+      await drag([px, py], [px + 40, py])
+      await settle(70)
+      await store(`const { loop } = s.theStage(); window.blurs = 0; window.off = loop.on('status', (e) => { if (e.status === 'previewing') window.blurs++ })`)
+      for (const shadow of [0.5, 0.9]) {
+        await store(`return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: ${shadow} }), 'shadow'))`)
+        await page.waitForTimeout(700)
+      }
+      assert.equal(await page.evaluate('window.off(), window.blurs'), 0, 'the blurred picture came up')
+      await store("return s.theStage().loop.final.fallback === s.theStage().loop.preview ? 1 : Promise.reject(new Error('camera moves have lost their quick picture'))")
+      await button('Undo').click()
       await button('Undo').click()
       // Another studio has other lamps, so the click for the old one is over
       await page.getByText('Click the product where this lamp').waitFor()
@@ -911,6 +923,9 @@ const jobs: [string, () => Promise<void>][] = [
         await visitor.getByRole('button', { name: 'Clay' }).click()
         assert.ok((await measure(await now(), undefined, front)).change > 5, 'another look')
         assert.equal(await visitor.getByRole('button').count(), 2)
+        // In a small frame on another page the product stays the main thing
+        await visitor.setViewportSize({ width: 320, height: 213 })
+        assert.ok((await visitor.locator('canvas').boundingBox())!.height > 130, 'the names take the room of the product')
         assert.deepEqual(wrong, [])
       } finally {
         await visitor.close()

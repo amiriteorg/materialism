@@ -423,15 +423,19 @@ export async function startNew(): Promise<void> {
 
 export async function openSample(): Promise<void> {
   if (!(await mayLeave())) return
-  poster.value = 'loading'
-  await working('Opening the sample', async () => {
+  // Over nothing it can be there at once. Over another project it has to wait until that one is gone
+  if (Object.keys(project.value.parts).length === 0) poster.value = 'loading'
+  const done = await working('Opening the sample', async () => {
     const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
     if (!answer.ok) throw new Error('The sample could not be loaded.')
     const { project: p, assets: a } = await openProject(new Uint8Array(await answer.arrayBuffer()))
     reset(p, a)
     filed = edits
     sample.value = true
+    poster.value = 'loading'
+    return true
   })
+  if (!done) return void (poster.value = 'off')
   const opened = project.value
   // For a moment the count of samples is still that of the picture before
   requestAnimationFrame(() => requestAnimationFrame(() => poster.value === 'loading' && (poster.value = 'on')))
