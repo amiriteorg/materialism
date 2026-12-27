@@ -43,8 +43,19 @@ const PATCHES: Patch[] = [
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/compose\.frag\.wgsl\.js$/,
-    why: 'The noise filter can draw a coloured line along the edge of an even backdrop. Where every point around one has exactly its colour there is no noise, so near the edge such a point stays as it is.',
+    why: 'The noise filter can draw a coloured line along the edge of an even backdrop. Where every point around one has its colour there is no noise, so near the edge such a point stays as it is. And the backdrop can get darker away from the product. We grade pictures ourselves, so the numbers for grading are free to carry that: how much, and how much larger the canvas is than the picture.',
     replace: [
+      [
+        'fn fm(kc:vec3f)->vec3f{\n',
+        `fn backdropShade(at:vec2f)->f32{
+return 1.0-colorGradingParams.w*0.75*smoothstep(0.0,1.4,length((at-vec2f(0.5))*colorGradingParams.xy)/0.72);
+}
+fn fm(kc:vec3f)->vec3f{
+if(colorGradingParams.x>=1.0){return max(kc,vec3f(0.0));}
+`,
+      ],
+      ['let qY=linearToSrgb(max(flatBackgroundColor.rgb,vec3f(0.0)));', 'let qY=linearToSrgb(max(flatBackgroundColor.rgb,vec3f(0.0)))*backdropShade(vec2f(uv)/vec2f(colorTexRegion()));'],
+      ['backgroundColor=linearToSrgb(max(flatBackgroundColor.rgb,vec3f(0.0)))+xO;', 'backgroundColor=linearToSrgb(max(flatBackgroundColor.rgb,vec3f(0.0)))*backdropShade(vec2f(uv)/vec2f(colorTexRegion()))+xO;'],
       [
         'let linear=max(denoised.rgb,vec3f(0.0));',
         `let raw=load_composedTex(uv,0);
@@ -53,7 +64,7 @@ let toEdge=min(vec2i(uv),last-vec2i(uv));
 var even=min(toEdge.x,toEdge.y)<32;
 for(var i=0;i<49&&even;i++){
 let near=clamp(vec2i(uv)+vec2i(i%7,i/7)-vec2i(3),vec2i(0),last);
-even=all(load_composedTex(near,0)==raw);
+even=all(abs(load_composedTex(near,0)-raw)<=vec4f(0.004));
 }
 let linear=max(select(denoised.rgb,raw.rgb,even),vec3f(0.0));`,
       ],
@@ -62,7 +73,7 @@ let linear=max(select(denoised.rgb,raw.rgb,even),vec3f(0.0));`,
   {
     file: /mutracer\/lib\/renderer\/WGPURenderingPipeline\.js$/,
     why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through.',
-    replace: [['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrop ?? flatColor).slice(0, 3), 1]']],
+    replace: [['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrops?.get(flatColor.slice(0, 3).join()) ?? flatColor).slice(0, 3), 1]']],
   },
 ]
 

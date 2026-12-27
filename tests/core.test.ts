@@ -8,7 +8,7 @@ import { apartDirections, cameraAt, filmCamera, frameCount, partsAt, progress } 
 import { FINISHES, PRESETS, cleanMaterial, preset } from '../src/core/materials.ts'
 import { makeTile } from '../src/core/finish.ts'
 import { History } from '../src/core/history.ts'
-import { STUDIOS, forRenderer, fromPicture, lampFor, newLamp, paintLight, toDirection, toPicture } from '../src/core/light.ts'
+import { studio, forRenderer, fromPicture, lampFor, newLamp, paintLight, toDirection, toPicture } from '../src/core/light.ts'
 import { add, cross, distance, dot, identity, invert, length, middle, multiply, normalize, rotation, scale, sub, transform, transformBox, translation } from '../src/core/math.ts'
 import type { Box } from '../src/core/math.ts'
 import { pick } from '../src/core/pick.ts'
@@ -138,7 +138,7 @@ test('a lamp hangs where its reflection meets the eye', () => {
 })
 
 test('the light picture is brightest where a lamp hangs', () => {
-  const light = { ...STUDIOS[0]!.make(), lamps: [{ ...newLamp({ turn: 60, height: 25 }), width: 10, tall: 10 }], ambient: 0.1 }
+  const light = { ...studio('daylight').make(), lamps: [{ ...newLamp({ turn: 60, height: 25 }), width: 10, tall: 10 }], ambient: 0.1 }
   const p = paintLight(light, 360, 180)
   const most = p.data.reduce((a, b) => Math.max(a, b))
   const bright = [...Array(p.width * p.height).keys()].filter((i) => p.data[i * 4]! > most * 0.9)
@@ -153,7 +153,7 @@ test('the light picture is brightest where a lamp hangs', () => {
 
 test('the renderer finds a lamp in the direction where it hangs', () => {
   for (const [turn, height] of [[0, 0], [90, 10], [-90, 40], [180, -20], [37, 60]] as const) {
-    const light = { ...STUDIOS[0]!.make(), lamps: [{ ...newLamp({ turn, height }), width: 8, tall: 8 }], ambient: 0.01 }
+    const light = { ...studio('daylight').make(), lamps: [{ ...newLamp({ turn, height }), width: 8, tall: 8 }], ambient: 0.01 }
     const p = forRenderer(paintLight(light, 360, 180))
     const [x, y, z] = toDirection(turn, height)
     // How the renderer finds the place of a direction, in envMapSampling of its shaders
@@ -167,7 +167,7 @@ test('the renderer finds a lamp in the direction where it hangs', () => {
 test('a light picture from a file keeps its size and turns with the slider', () => {
   const under = { width: 8, height: 4, data: new Float32Array(8 * 4 * 4) }
   for (let y = 0; y < 4; y++) under.data[(y * 8 + 2) * 4] = 1
-  const light = { ...STUDIOS[0]!.make(), lamps: [], ambient: 0 }
+  const light = { ...studio('daylight').make(), lamps: [], ambient: 0 }
   const column = (turn: number): number => {
     const p = paintLight({ ...light, turn }, 8, 4, under)
     return [...Array(8).keys()].find((x) => p.data[(8 + x) * 4]! > 0.5)!

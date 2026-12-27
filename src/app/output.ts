@@ -4,6 +4,7 @@ import { zip } from 'three/examples/jsm/libs/fflate.module.js'
 import { around } from '../core/around.ts'
 import type { Around } from '../core/around.ts'
 import { filmAt, frameCount } from '../core/film.ts'
+import { gradeColor } from '../core/grade.ts'
 import * as edit from '../core/project.ts'
 import type { Picture, Project } from '../core/types.ts'
 import { writeMp4 } from '../io/mp4.ts'
@@ -111,6 +112,8 @@ export function filmSize(p: Project, height: number): { width: number; height: n
 }
 
 export const canFilm = (): boolean => typeof VideoEncoder !== 'undefined'
+export const filmHeight = signal(1080)
+export const filmAsPictures = signal(!canFilm())
 
 async function codecFor(width: number, height: number, fps: number): Promise<VideoEncoderConfig> {
   const bitrate = Math.round(width * height * fps * 0.16)
@@ -207,7 +210,8 @@ export const turningName = (p: Project): string => `${p.name.replace(/[\\/:*?"<>
 
 /** The product from all around in every chosen look, as one page that visitors can turn. */
 export function saveTurning(quality: Quality, looks: string[], long: number, way: Around): Promise<void> {
-  const p = s.project.value
+  // Darker corners would show where the picture ends and the website begins
+  const p = edit.changeLight(edit.setGrade(s.project.value, { vignette: 0 }), { fade: 0 })
   const size = turningSize(p, long)
   const { transparent } = p.picture
   const light = edit.lightOf(p)
@@ -237,7 +241,7 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
       name: p.name,
       language: navigator.language,
       ...size,
-      background: transparent || light.backdrop !== 'color' ? null : light.backdropColor,
+      background: transparent || light.backdrop !== 'color' ? null : gradeColor(light.backdropColor, p.grade),
       soft: transparent || light.backdrop !== 'light',
       steps: way.steps,
       rows,

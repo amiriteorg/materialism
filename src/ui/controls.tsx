@@ -5,18 +5,31 @@ import { clamp } from '../core/math.ts'
 import { rest } from '../app/store.ts'
 import { ENDING } from '../io/file.ts'
 import { MODELS } from '../io/open.ts'
+import { Fold } from './icons.tsx'
 
 /** Everything that can be opened: models, projects, pictures for labels and pictures of light. */
 export const ACCEPT = [...MODELS.map((m) => `.${m}`), ENDING, '.bin', '.mtl', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.hdr', '.exr'].join(',')
 
-export function Section({ title, children, aside }: { title: string; children: ComponentChildren; aside?: ComponentChildren }) {
+/** A group with a title. With `shut` it can be folded, and begins like that when it is true. */
+export function Section({ title, children, aside, shut }: { title: string; children: ComponentChildren; aside?: ComponentChildren; shut?: boolean }) {
+  const [open, setOpen] = useState(!shut)
+  const folds = shut !== undefined
   return (
-    <section class="section">
+    <section class="section" data-shut={(folds && !open) || undefined}>
       <header>
-        <h3>{title}</h3>
+        {folds ? (
+          <h3>
+            <button type="button" class="folder" aria-expanded={open} onClick={() => setOpen(!open)}>
+              <Fold open={open} />
+              {title}
+            </button>
+          </h3>
+        ) : (
+          <h3>{title}</h3>
+        )}
         {aside}
       </header>
-      {children}
+      {open && children}
     </section>
   )
 }
@@ -28,41 +41,60 @@ interface SliderProps {
   max: number
   step?: number
   unit?: string
-  /** Shows and reads the number in another scale, for example 0.4 as 40 %. */
-  times?: number
   /** Small values get more room. */
   curve?: number
   hint?: string
-  /** What is at the two ends, when the number alone says little. */
-  ends?: [string, string]
   onInput: (value: number) => void
   onStart?: () => void
   onEnd?: () => void
 }
 
-export function Slider({ label, value, min, max, step, unit = '', times = 1, curve = 1, hint, ends, onInput, onStart, onEnd }: SliderProps) {
+export function Slider({ label, value, min, max, step, unit = '', curve = 1, hint, onInput, onStart, onEnd }: SliderProps) {
   const id = useId()
   const [typed, setTyped] = useState<string | null>(null)
-  const digits = step !== undefined ? Math.max(0, -Math.floor(Math.log10(step * times) + 1e-9)) : times === 100 ? 0 : max - min > 50 ? 0 : max - min > 5 ? 1 : 2
-  const place = ((clamp(value, min, max) - min) / (max - min)) ** (1 / curve)
+  const digits = step !== undefined ? Math.max(0, -Math.floor(Math.log10(step) + 1e-9)) : max - min > 50 ? (curve > 1 && value < 10 ? 1 : 0) : max - min > 5 ? 1 : 2
+  const place = (v: number): number => ((clamp(v, min, max) - min) / (max - min)) ** (1 / curve)
   const round = (v: number): number => (step ? Math.round(v / step) * step : v)
+  const at = place(value)
+  // A setting that goes both ways is filled from its middle
+  const from = min < 0 && max > 0 ? place(0) : 0
   const enter = (): void => {
     const n = typed === null ? NaN : Number(typed.replace(',', '.').replace(/[^\d.-]/g, ''))
-    if (Number.isFinite(n)) onInput(clamp(n / times, min, max))
+    if (Number.isFinite(n)) onInput(clamp(n, min, max))
     setTyped(null)
     rest()
   }
   return (
     <div class="slider" title={hint}>
       <label for={id}>{label}</label>
+      <input
+        id={id}
+        type="range"
+        min={0}
+        max={1}
+        step={0.001}
+        value={at}
+        style={{ '--from': `${Math.min(from, at) * 100}%`, '--to': `${Math.max(from, at) * 100}%` }}
+        aria-valuetext={`${value.toFixed(digits)} ${unit}`}
+        onPointerDown={onStart}
+        onInput={(e) => onInput(clamp(round(min + (max - min) * Number(e.currentTarget.value) ** curve), min, max))}
+        onDblClick={() => {
+          if (from > 0) onInput(0)
+          rest()
+        }}
+        onChange={() => {
+          rest()
+          onEnd?.()
+        }}
+      />
       <span class="number">
         <input
           type="text"
           inputMode="decimal"
           aria-label={`${label}${unit ? `, ${unit}` : ''}`}
-          value={typed ?? (value * times).toFixed(digits)}
+          value={typed ?? value.toFixed(digits)}
           onFocus={(e) => {
-            setTyped((value * times).toFixed(digits))
+            setTyped(value.toFixed(digits))
             e.currentTarget.select()
           }}
           onInput={(e) => setTyped(e.currentTarget.value)}
@@ -70,32 +102,16 @@ export function Slider({ label, value, min, max, step, unit = '', times = 1, cur
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur()
             if (e.key === 'Escape') setTyped(null)
+            const by = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0
+            if (!by) return
+            e.preventDefault()
+            const next = clamp(value + by * (e.shiftKey ? 10 : 1) * (step ?? 10 ** -digits), min, max)
+            onInput(next)
+            setTyped(next.toFixed(digits))
           }}
         />
         {unit && <i>{unit}</i>}
       </span>
-      <input
-        id={id}
-        type="range"
-        min={0}
-        max={1}
-        step={0.001}
-        value={place}
-        style={{ '--at': `${place * 100}%` }}
-        aria-valuetext={`${(value * times).toFixed(digits)} ${unit}`}
-        onPointerDown={onStart}
-        onInput={(e) => onInput(clamp(round(min + (max - min) * Number(e.currentTarget.value) ** curve), min, max))}
-        onChange={() => {
-          rest()
-          onEnd?.()
-        }}
-      />
-      {ends && (
-        <span class="ends" aria-hidden="true">
-          <i>{ends[0]}</i>
-          <i>{ends[1]}</i>
-        </span>
-      )}
     </div>
   )
 }
@@ -111,6 +127,9 @@ export function ColorField({ label, value, onInput }: { label: string; value: st
   return (
     <div class="color">
       <span>{label}</span>
+      <label class="well" style={{ background: value }}>
+        <input type="color" value={value} aria-label={label} onInput={(e) => onInput(e.currentTarget.value)} onChange={rest} />
+      </label>
       <input
         type="text"
         spellcheck={false}
@@ -124,9 +143,6 @@ export function ColorField({ label, value, onInput }: { label: string; value: st
         onBlur={enter}
         onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
       />
-      <label class="well" style={{ background: value }}>
-        <input type="color" value={value} aria-label={label} onInput={(e) => onInput(e.currentTarget.value)} onChange={rest} />
-      </label>
     </div>
   )
 }
@@ -166,11 +182,13 @@ export function Select<T extends string>({ label, value, options, onChange }: { 
   )
 }
 
-export function Tick({ label, value, onChange, hint }: { label: string; value: boolean; onChange: (value: boolean) => void; hint?: string }) {
+/** A switch. With `bare` its label is only read out, because a heading beside it says the same. */
+export function Tick({ label, value, onChange, hint, icon, bare }: { label: string; value: boolean; onChange: (value: boolean) => void; hint?: string; icon?: ComponentChildren; bare?: boolean }) {
   return (
     <label class="tick" title={hint}>
-      <span>{label}</span>
-      <input type="checkbox" role="switch" checked={value} onChange={(e) => onChange(e.currentTarget.checked)} />
+      {icon}
+      {!bare && <span>{label}</span>}
+      <input type="checkbox" role="switch" aria-label={bare ? label : undefined} checked={value} onChange={(e) => onChange(e.currentTarget.checked)} />
     </label>
   )
 }

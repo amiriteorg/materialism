@@ -24,6 +24,7 @@ export interface Project {
   shot: string | null
   picture: Picture
   film: Film
+  grade: Grade
 }
 
 /** A file that was opened. Its parts can be updated from a newer version of it. */
@@ -113,7 +114,8 @@ export interface Material {
   /** The pictures for the finish 'skin'. */
   skin?: Skin
   /** 'box' lays the pattern on from six sides at its real size. 'uv' uses the model's own map. */
-  mapping: 'box' | 'uv'
+  /** 'flat' is only for the ball that materials are shown on: its map is in mm. */
+  mapping: 'box' | 'uv' | 'flat'
 }
 
 /** One version of the product: which part has which material, and which parts are left out. */
@@ -190,6 +192,8 @@ export interface Light {
   turn: number
   backdrop: Backdrop
   backdropColor: string
+  /** How much darker the backdrop gets away from the product, 0 to 1. */
+  fade: number
   shadow: number
   /** In stops: 1 is twice as bright. */
   exposure: number
@@ -205,6 +209,8 @@ export interface Camera {
   fstop: number
   /** The point that is sharp. Without one it is the target. */
   focus: Vec3 | null
+  /** Without perspective: what is further away isn't smaller, as in a drawing. */
+  parallel?: boolean
 }
 
 export interface Shot {
@@ -251,4 +257,17 @@ export interface Film {
   /** How far the parts come apart at the middle of the film, 0 to 2. */
   apart: number
   moves: Move[]
+}
+
+/** The last touch on the finished picture. 0 changes nothing. All go from -1 to 1, the last two from 0 to 1. */
+export interface Grade {
+  contrast: number
+  highlights: number
+  shadows: number
+  warmth: number
+  saturation: number
+  /** Darker corners. */
+  vignette: number
+  /** Bright places shine over their edges. */
+  bloom: number
 }

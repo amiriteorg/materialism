@@ -1,17 +1,22 @@
 import { useComputed, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
 import { frameCount } from '../core/film.ts'
-import { STUDIOS, fromPicture, newLamp, paintLight, toPicture } from '../core/light.ts'
+import { sameCamera } from '../core/camera.ts'
+import { STYLES, sameGrade } from '../core/grade.ts'
+import { STUDIOS } from '../core/light.ts'
+import type { Place } from '../core/light.ts'
 import { FAMILIES } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { clamp } from '../core/math.ts'
 import * as edit from '../core/project.ts'
-import type { Lamp, Material } from '../core/types.ts'
+import type { Material } from '../core/types.ts'
+import { viewsOf } from '../core/views.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
+import { scouted, views } from '../app/scout.ts'
 import { ACCENT, hitAt } from './viewport.tsx'
-import { Name, pickFile } from './controls.tsx'
-import { Close, Pause, Play, Plus } from './icons.tsx'
+import { filterOf, vignetteOf } from './grade.tsx'
+import { Close, Pause, Play, Search } from './icons.tsx'
 
 // Materials
 
@@ -65,7 +70,7 @@ function Chip({ preset, material }: { preset?: Preset; material?: Material }) {
   }
   const own = preset?.family === 'Mine'
   return (
-    <li class="chip" data-on={(material && s.chosenMaterial.value?.id === material.id) || undefined}>
+    <li class="chip" data-on={(material ? s.chosenMaterial.value?.id === material.id : s.chosenMaterial.value?.name === it.name) || undefined}>
       <button
         type="button"
         onPointerDown={down}
@@ -80,7 +85,7 @@ function Chip({ preset, material }: { preset?: Preset; material?: Material }) {
         }}
         title={it.name}
       >
-        <img src={image} alt="" draggable={false} loading="lazy" width={72} height={72} />
+        <img src={image} alt="" draggable={false} loading="lazy" width={84} height={84} />
         <span>{it.name}</span>
       </button>
       {own && (
@@ -108,14 +113,18 @@ function Materials() {
   return (
     <div class="tray materials">
       <nav class="tabs" aria-label="Kinds of material">
+        <h2>Materials</h2>
         {names.map((n) => (
           <button type="button" key={n} aria-pressed={!text && shown.value === n} onClick={() => { shown.value = family.value = n; find.value = ''; list.current?.scrollTo({ left: 0 }) }}>
             {n}
           </button>
         ))}
-        <input type="search" placeholder="Find a material" aria-label="Find a material" value={find.value} onInput={(e) => (find.value = e.currentTarget.value)} />
+        <label class="find">
+          <Search />
+          <input type="search" placeholder="Find a material" aria-label="Find a material" value={find.value} onInput={(e) => (find.value = e.currentTarget.value)} />
+        </label>
       </nav>
-      <ul class="chips" ref={list} onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) list.current!.scrollLeft += e.deltaY }}>
+      <ul class="chips" ref={list} onWheel={sideways}>
         {!text && shown.value === 'In use' ? used.map((m) => <Chip material={m} key={m.id} />) : presets.map((m) => <Chip preset={m} key={m.id} />)}
         {presets.length === 0 && shown.value !== 'In use' && <li class="empty">No material is called that.</li>}
       </ul>
@@ -123,160 +132,71 @@ function Materials() {
   )
 }
 
-// Light
+// Presets: pictures of what a click will do, on the person's own product
+
+function Tile({ name, on, image, filter, dark, onClick }: { name: string; on: boolean; image: string | undefined; filter?: string; dark?: number; onClick: () => void }) {
+  return (
+    <li class="tile" data-on={on || undefined}>
+      <button type="button" aria-pressed={on} onClick={onClick} title={name}>
+        <span class="shows" data-waits={!image || undefined}>
+          {image && <img src={image} alt="" draggable={false} {...(filter ? { style: { filter } } : {})} />}
+          {!!dark && <i style={{ background: vignetteOf(dark) }} />}
+        </span>
+        <span class="called">{name}</span>
+      </button>
+    </li>
+  )
+}
+
+const sideways = (e: WheelEvent & { currentTarget: HTMLElement }): void => {
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
+}
+
+const place = { value: 'All' as 'All' | Place }
 
 function Lights() {
   const light = s.currentLight.value
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const box = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ id: string; dx: number; dy: number; x: number; y: number } | null>(null)
-  const chosen = s.picked.value?.kind === 'lamp' ? s.picked.value.id : null
-  useEffect(() => {
-    // Painted small and drawn with the same curve as the picture
-    const w = 512
-    const h = 256
-    const under = light.image ? s.shelf.lightPicture(light.image) : null
-    const { data } = paintLight(light, w, h, under)
-    const px = new ImageData(w, h)
-    for (let i = 0; i < data.length; i += 4) {
-      for (let k = 0; k < 3; k++) {
-        const v = data[i + k]! * 0.55
-        px.data[i + k] = 255 * clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0, 1) ** (1 / 2.2)
-      }
-      px.data[i + 3] = 255
-    }
-    canvas.current!.getContext('2d')!.putImageData(px, 0, 0)
-  }, [light.lamps, light.sky, light.ground, light.ambient, light.brightness, light.turn, light.image, s.arrived.value])
-
-  const at = (e: PointerEvent | MouseEvent): { x: number; y: number } => {
-    const b = box.current!.getBoundingClientRect()
-    return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height }
-  }
-  const outline = (l: Lamp) => {
-    const { x, y } = toPicture(l.turn, l.height)
-    const wide = clamp(l.width / Math.max(0.2, Math.cos((l.height * Math.PI) / 180)), 6, 360) / 360
-    return { left: `${x * 100}%`, top: `${clamp(y, 0, 1) * 100}%`, width: `${wide * 100}%`, height: `${(l.tall / 180) * 100}%` }
-  }
-  const p = s.project.value
+  const shown = useSignal(place.value)
+  const list = STUDIOS.filter((x) => shown.value === 'All' || x.place === shown.value)
   return (
-    <div class="tray lights">
-      <div class="starts">
-        <h2>Start from</h2>
-        {STUDIOS.map((x) => (
-          <button type="button" key={x.id} aria-pressed={light.name === x.name} onClick={() => s.useStudio(x.id)}>
-            {x.name}
-          </button>
+    <div class="tray">
+      <nav class="tabs" aria-label="Kinds of light">
+        <h2>Lighting</h2>
+        {(['All', 'Studio', 'Indoors', 'Outdoors'] as const).map((n) => (
+          <button type="button" key={n} aria-pressed={shown.value === n} onClick={() => (shown.value = place.value = n)}>{n}</button>
         ))}
-        <button type="button" onClick={() => pickFile('.hdr,.exr,image/*', ([f]) => void s.openLight(f!))}>Light picture from a file</button>
-      </div>
-      <div
-        class="sky"
-        ref={box}
-        onPointerMove={(e) => {
-          if (!drag.current) return
-          // A click with an unsteady hand moves nothing
-          if (!s.quick.value && Math.hypot(e.clientX - drag.current.x, e.clientY - drag.current.y) < 3) return
-          s.quick.value = true
-          const m = at(e)
-          s.change(edit.changeLamp(s.project.value, drag.current.id, fromPicture((((m.x + drag.current.dx) % 1) + 1) % 1, clamp(m.y + drag.current.dy, 0, 1))), 'lamp')
-        }}
-        onPointerUp={() => { drag.current = null; s.quick.value = false; s.rest() }}
-        onPointerCancel={() => { drag.current = null; s.quick.value = false; s.rest() }}
-        onDblClick={(e) => {
-          const m = at(e)
-          const l = newLamp(fromPicture(m.x, m.y), edit.nextName('Lamp', light.lamps.map((x) => x.name)))
-          s.change(edit.addLamp(p, l))
-          s.picked.value = { kind: 'lamp', id: l.id }
-          s.aim.value = 'lamp'
-        }}
-      >
-        <canvas ref={canvas} width={512} height={256} aria-label="The light around the product, as a polished ball in its place would show it. Double-click to add a lamp." />
-        {light.lamps.map((l) => (
-          <button
-            type="button"
-            key={l.id}
-            class="lamp"
-            data-on={chosen === l.id || undefined}
-            data-off={!l.on || undefined}
-            data-round={l.shape === 'round' || undefined}
-            style={outline(l)}
-            aria-label={`${l.name}. Drag to move it.`}
-            onPointerDown={(e) => {
-              e.preventDefault()
-              box.current!.setPointerCapture(e.pointerId)
-              const m = at(e)
-              const c = toPicture(l.turn, l.height)
-              drag.current = { id: l.id, dx: c.x - m.x, dy: c.y - m.y, x: e.clientX, y: e.clientY }
-              s.picked.value = { kind: 'lamp', id: l.id }
-              s.aim.value = 'lamp'
-            }}
-            onKeyDown={(e) => {
-              const by = { ArrowLeft: [-3, 0], ArrowRight: [3, 0], ArrowUp: [0, 3], ArrowDown: [0, -3] }[e.key]
-              if (!by) return
-              e.preventDefault()
-              s.change(edit.changeLamp(p, l.id, { turn: l.turn + by[0]!, height: clamp(l.height + by[1]!, -90, 90) }), 'lamp')
-            }}
-            onClick={() => { s.picked.value = { kind: 'lamp', id: l.id }; s.aim.value = 'lamp' }}
-          >
-            <span>{l.name}</span>
-          </button>
-        ))}
-        <span class="where" aria-hidden="true"><i>Behind</i><i>Left</i><i>In front</i><i>Right</i><i>Behind</i></span>
-      </div>
-      <div class="side">
-        <button
-          type="button"
-          class="button"
-          onClick={() => {
-            const l = newLamp({ turn: -30, height: 35 }, edit.nextName('Lamp', light.lamps.map((x) => x.name)))
-            s.change(edit.addLamp(p, l))
-            s.picked.value = { kind: 'lamp', id: l.id }
-            s.aim.value = 'lamp'
-          }}
-        >
-          <Plus /> Add a lamp
-        </button>
-        <p class="quiet">Then click the product where it should shine. The lamp moves to the right place by itself.</p>
-      </div>
+      </nav>
+      <ul class="tiles" onWheel={sideways}>
+        {list.map((x) => <Tile key={x.id} name={x.name} on={light.name === x.name} image={scouted.value.get(`light ${x.id}`)} onClick={() => s.useStudio(x.id)} />)}
+      </ul>
     </div>
   )
 }
 
-// Camera
+function Views() {
+  const p = s.project.value
+  // The small pictures have a shape of their own, so the view is worked out again for the real one
+  const real = useComputed(() => new Map(viewsOf(s.project.value, s.boxes.value, s.bounds.value, s.aspect.value).map((v) => [v.id, { ...v.camera, fstop: s.project.value.camera.fstop }])))
+  return (
+    <div class="tray">
+      <nav class="tabs" aria-label="Views"><h2>Views</h2></nav>
+      <ul class="tiles" onWheel={sideways}>
+        {views.value.map((v) => {
+          const c = real.value.get(v.id)
+          return <Tile key={v.id} name={v.name} on={!!c && sameCamera({ ...c, focus: p.camera.focus }, p.camera)} image={scouted.value.get(`view ${v.id}`)} onClick={() => c && s.mayMove() && s.look({ ...p, camera: c })} />
+        })}
+      </ul>
+    </div>
+  )
+}
 
-function Shots() {
+function Styles() {
   const p = s.project.value
   return (
-    <div class="tray shots">
-      <ul>
-        {p.shots.map((x) => {
-          const on = p.shot === x.id
-          return (
-            <li key={x.id} data-on={on || undefined}>
-              <button type="button" class="frame" onClick={() => s.openShot(x.id)} aria-pressed={on} title={`Open ${x.name}`}>
-                {x.thumb ? <img src={x.thumb} alt="" /> : <span class="blank" />}
-              </button>
-              <div class="under">
-                <Name value={x.name} label="Name of the shot" onChange={(name) => s.change(edit.renameShot(p, x.id, name))} />
-                {on && !edit.shotIsNow(p, x.id) && (
-                  <button type="button" class="text" title="Keep the camera, look and light as they are now" onClick={() => s.updateShot(x.id)}>
-                    Update
-                  </button>
-                )}
-                <button type="button" class="icon late" aria-label={`Delete ${x.name}`} onClick={() => { s.change(edit.removeShot(p, x.id)); s.say(`${x.name} deleted`, false, { name: 'Undo', run: s.undo }) }}>
-                  <Close />
-                </button>
-              </div>
-            </li>
-          )
-        })}
-        <li>
-          <button type="button" class="frame add" onClick={s.addShot}>
-            <Plus />
-            Keep this view
-          </button>
-          <div class="under"><span class="quiet">{p.shots.length === 0 ? 'A shot remembers the camera, the look and the light' : ''}</span></div>
-        </li>
+    <div class="tray">
+      <nav class="tabs" aria-label="Styles"><h2>Styles</h2></nav>
+      <ul class="tiles" onWheel={sideways}>
+        {STYLES.map((x) => <Tile key={x.id} name={x.name} on={sameGrade(x.grade, p.grade)} image={s.plain.value?.url} filter={filterOf(x.id, x.grade)} dark={x.grade.vignette} onClick={() => s.change({ ...p, grade: x.grade })} />)}
       </ul>
     </div>
   )
@@ -399,8 +319,8 @@ function FilmStrip() {
 
 export function Tray() {
   if (s.mode.value === 'light') return <Lights />
-  if (s.mode.value === 'camera') return <Shots />
-  if (s.mode.value === 'film') return <FilmStrip />
+  if (s.mode.value === 'camera') return <Views />
+  if (s.mode.value === 'film') return s.output.value === 'still' ? <Styles /> : <FilmStrip />
   return <Materials />
 }
 

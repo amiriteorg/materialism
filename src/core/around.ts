@@ -43,7 +43,7 @@ function needed(c: Camera, corners: Vec3[], aspect: number): number {
   let far = 0
   for (const corner of corners) {
     const p = sub(corner, c.target)
-    far = Math.max(far, dot(p, back) + Math.max(Math.abs(dot(p, level)) / (tanV * aspect), Math.abs(dot(p, up)) / tanV))
+    far = Math.max(far, (c.parallel ? 0 : dot(p, back)) + Math.max(Math.abs(dot(p, level)) / (tanV * aspect), Math.abs(dot(p, up)) / tanV))
   }
   return far
 }

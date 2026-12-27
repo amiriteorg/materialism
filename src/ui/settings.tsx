@@ -1,17 +1,31 @@
-import { useSignal } from '@preact/signals'
-import { fieldOfView, focusDistance, frame, sharpRange, withLens } from '../core/camera.ts'
+import { signal, useComputed } from '@preact/signals'
+import type { ComponentChildren, JSX } from 'preact'
+import { focusAt, focusDistance, sharpRange, withLens } from '../core/camera.ts'
 import { kelvin } from '../core/color.ts'
 import { nearestAxis } from '../core/film.ts'
+import { NEUTRAL, applyGrade, histogram, isNeutral } from '../core/grade.ts'
 import { newId } from '../core/id.ts'
+import { FAMILIES, PRESETS } from '../core/materials.ts'
 import { middle, sub, union, emptyBox, diagonal } from '../core/math.ts'
 import * as edit from '../core/project.ts'
-import type { Finish, Lamp, Light, Material, Move, Vec3 } from '../core/types.ts'
+import type { Finish, Grade, Lamp, Light, Material, Move } from '../core/types.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
 import { ACCEPT, Choice, ColorField, Name, Section, Select, Slider, Tick, pickFile } from './controls.tsx'
+import { LightMap } from './map.tsx'
+import * as icon from './icons.tsx'
 import { Bin, Close, Heart, Plus } from './icons.tsx'
+import { PICTURES } from './size.tsx'
 
-const PICTURES = 'image/png,image/jpeg,image/webp,image/svg+xml,image/avif'
+function Head({ Icon, children, aside }: { Icon: () => JSX.Element; children: ComponentChildren; aside?: ComponentChildren }) {
+  return (
+    <header class="head">
+      <Icon />
+      <h2>{children}</h2>
+      {aside}
+    </header>
+  )
+}
 
 const FINISHES: [Finish, string][] = [
   ['none', 'Smooth'],
@@ -29,19 +43,42 @@ const FINISHES: [Finish, string][] = [
 
 function MaterialSettings({ m }: { m: Material }) {
   const p = s.project.value
-  const more = useSignal(false)
   const set = (change: Partial<Material>, key?: string): void => s.change(edit.changeMaterial(p, m.id, change), key ?? `${m.id} ${Object.keys(change).join()}`)
   const others = edit.partsWith(p, m.id)
   const chosen = s.chosenParts.value
   const shares = others.length > chosen.length
   const alike = chosen.length === 1 ? edit.alike(p, chosen[0]!, (shape) => s.shapeOf(shape)?.indices.length ?? 0) : []
+  const preset = PRESETS.find((x) => x.name === m.name)
   return (
     <>
-      <div class="subject">
-        <img src={chipFor(m, true)} alt="" width={64} height={64} />
-        <div>
-          <Name value={m.name} label="Name of the material" onChange={(name) => set({ name })} />
-          <p class="quiet">{others.length === 1 ? 'On 1 part' : `On ${others.length} parts, which change together`}</p>
+      <Head Icon={icon.Part}>{chosen.length === 1 ? p.parts[chosen[0]!]?.name : `${chosen.length} parts`}</Head>
+      <Section title="Material">
+        <div class="subject">
+          <img src={chipFor(m, true)} alt="" width={84} height={84} />
+          <div>
+            <label class="swap" title="Another material">
+              <span>{m.name}</span>
+              <icon.Down />
+              <select
+                aria-label="Material"
+                value={preset?.id ?? ''}
+                onChange={(e) => {
+                  const next = PRESETS.find((x) => x.id === e.currentTarget.value)
+                  if (next) s.give_(next, chosen)
+                }}
+              >
+                {!preset && <option value="">{m.name}</option>}
+                {FAMILIES.map((f) => (
+                  <optgroup label={f} key={f}>
+                    {PRESETS.filter((x) => x.family === f).map((x) => <option value={x.id} key={x.id}>{x.name}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <p class="quiet">{others.length === 1 ? 'On 1 part' : `On ${others.length} parts, which change together`}</p>
+          </div>
+        </div>
+        {(shares || alike.length > 1) && (
           <p class="links">
             {shares && (
               <button type="button" class="text" title="Changes stay on the chosen parts from now on" onClick={() => s.change(edit.separate(p, chosen))}>
@@ -53,24 +90,13 @@ function MaterialSettings({ m }: { m: Material }) {
                 Choose all {alike.length} like it
               </button>
             )}
-            <button type="button" class="text" onClick={() => s.keepMaterial(m)}>
-              <Heart /> Keep in my library
-            </button>
           </p>
-        </div>
-      </div>
-      <Section title="Colour">
-        <ColorField label={m.clear > 0 ? 'Colour of the glass' : 'Colour'} value={m.color} onInput={(color) => set({ color })} />
-        {m.clear > 0 && m.depth > 0 && <Slider label="Full colour at" value={m.depth} min={0.2} max={200} curve={2.5} unit="mm" hint="How thick the glass has to be to have the colour above" onInput={(depth) => set({ depth })} />}
+        )}
+        <ColorField label={m.clear > 0 ? 'Glass colour' : 'Colour'} value={m.color} onInput={(color) => set({ color })} />
+        <Slider label="Roughness" value={m.rough} min={0} max={1} hint="From a mirror to matt" onInput={(rough) => set({ rough })} />
+        <Slider label="Metal" value={m.metal} min={0} max={1} onInput={(metal) => set({ metal })} />
       </Section>
-      <Section title="Surface">
-        <Slider label="Roughness" value={m.rough} min={0} max={1} times={100} ends={['Mirror', 'Matt']} onInput={(rough) => set({ rough })} />
-        <Slider label="Metal" value={m.metal} min={0} max={1} times={100} onInput={(metal) => set({ metal })} />
-        <Slider label="Lacquer" value={m.coat} min={0} max={1} times={100} hint="A clear layer on top, as on car paint" onInput={(coat) => set({ coat })} />
-        {m.coat > 0 && <Slider label="Lacquer roughness" value={m.coatRough} min={0} max={1} times={100} onInput={(coatRough) => set({ coatRough })} />}
-        <Slider label="Soft edges" value={m.edge} min={0} max={5} curve={2} unit="mm" hint="Rounds sharp edges so that they catch the light. The shape itself stays the same." onInput={(edge) => set({ edge })} />
-      </Section>
-      <Section title="Finish">
+      <Section title="Texture" shut={m.finish === 'none'}>
         <Select
           label="Pattern"
           value={m.finish}
@@ -83,36 +109,40 @@ function MaterialSettings({ m }: { m: Material }) {
         {m.finish !== 'none' && (
           <>
             {m.finish !== 'skin' && <Slider label="Size" value={m.finishSize} min={1} max={500} curve={3} unit="mm" hint="The width of one tile of the pattern, on the real product" onInput={(finishSize) => set({ finishSize })} />}
-            {m.finish !== 'image' && (m.finish !== 'skin' || m.skin?.relief) && <Slider label="Depth" value={m.finishDepth} min={0} max={1} times={100} onInput={(finishDepth) => set({ finishDepth })} />}
+            {m.finish !== 'image' && (m.finish !== 'skin' || m.skin?.relief) && <Slider label="Relief" value={m.finishDepth} min={0} max={1} onInput={(finishDepth) => set({ finishDepth })} />}
             {(m.finish === 'brushed' || m.finish === 'wood' || m.finish === 'carbon') && (
               <Choice label="Direction" value={Math.abs(m.finishAngle % 180) === 90 ? '90' : '0'} options={[['0', 'Along'], ['90', 'Across']]} onChange={(a) => set({ finishAngle: Number(a) })} />
             )}
             {m.finish === 'image' && (
-              <Select label="Laid on" value={m.mapping} options={[['box', 'From six sides, at its size'], ['uv', "With the model's own map"]]} onChange={(mapping) => set({ mapping })} />
+              <Select label="Laid on" value={m.mapping === 'uv' ? 'uv' : 'box'} options={[['box', 'From six sides, at its size'], ['uv', "With the model's own map"]]} onChange={(mapping) => set({ mapping })} />
             )}
           </>
         )}
       </Section>
-      <button type="button" class="text more" aria-expanded={more.value} onClick={() => (more.value = !more.value)}>
-        {more.value ? 'Fewer settings' : 'More settings'}
-      </button>
-      {more.value && (
-        <>
-          <Section title="Glass">
-            <Slider label="Lets light through" value={m.clear} min={0} max={1} times={100} onInput={(clear) => set({ clear })} />
+      <Section title="Advanced" shut>
+        <Slider label="Clear coat" value={m.coat} min={0} max={1} hint="A clear layer on top, as on car paint" onInput={(coat) => set({ coat })} />
+        {m.coat > 0 && <Slider label="Coat matt" value={m.coatRough} min={0} max={1} hint="How rough the clear layer is" onInput={(coatRough) => set({ coatRough })} />}
+        <Slider label="Soft edges" value={m.edge} min={0} max={5} curve={2} unit="mm" hint="Rounds sharp edges so that they catch the light. The shape itself stays the same" onInput={(edge) => set({ edge })} />
+        <Slider label="Clear" value={m.clear} min={0} max={1} hint="Lets light through, as glass does" onInput={(clear) => set({ clear })} />
+        {m.clear > 0 && (
+          <>
+            {m.depth > 0 && <Slider label="Colour at" value={m.depth} min={0.2} max={200} curve={2.5} unit="mm" hint="How thick the glass has to be to have its colour" onInput={(depth) => set({ depth })} />}
             <Slider label="Refraction" value={m.ior} min={1} max={2.5} hint="Water 1.33, glass 1.52, diamond 2.42" onInput={(ior) => set({ ior })} />
-            <Slider label="Splits light into colours" value={m.dispersion} min={0} max={1} times={100} onInput={(dispersion) => set({ dispersion })} />
-          </Section>
-          <Section title="Special">
-            <Slider label="Light inside" value={m.soft} min={0} max={1} times={100} hint="Light goes in and comes out again nearby, as in silicone, wax and skin. The picture takes longer" onInput={(soft) => set({ soft })} />
-            {m.soft > 0 && <Slider label="How far inside" value={m.softDepth} min={0.1} max={20} curve={2} unit="mm" onInput={(softDepth) => set({ softDepth })} />}
-            <Slider label="Fine hairs" value={m.fuzz} min={0} max={1} times={100} hint="Cloth and velvet get light along their edges" onInput={(fuzz) => set({ fuzz })} />
-            {m.fuzz > 0 && <ColorField label="Colour of the hairs" value={m.fuzzColor} onInput={(fuzzColor) => set({ fuzzColor })} />}
-            <Slider label="Rainbow film" value={m.film} min={0} max={1000} unit="nm" hint="A thin layer that shows changing colours, as on heated steel" onInput={(film) => set({ film })} />
-            <Slider label="Gives off light" value={m.glow} min={0} max={50} curve={2} onInput={(glow) => set({ glow })} />
-          </Section>
-        </>
-      )}
+            <Slider label="Dispersion" value={m.dispersion} min={0} max={1} hint="Splits light into colours, as a prism does" onInput={(dispersion) => set({ dispersion })} />
+          </>
+        )}
+        <Slider label="Light inside" value={m.soft} min={0} max={1} hint="Light goes in and comes out again nearby, as in silicone, wax and skin. The picture takes longer" onInput={(soft) => set({ soft })} />
+        {m.soft > 0 && <Slider label="How deep" value={m.softDepth} min={0.1} max={20} curve={2} unit="mm" onInput={(softDepth) => set({ softDepth })} />}
+        <Slider label="Fine hairs" value={m.fuzz} min={0} max={1} hint="Cloth and velvet get light along their edges" onInput={(fuzz) => set({ fuzz })} />
+        {m.fuzz > 0 && <ColorField label="Hair colour" value={m.fuzzColor} onInput={(fuzzColor) => set({ fuzzColor })} />}
+        <Slider label="Thin film" value={m.film} min={0} max={1000} unit="nm" hint="A thin layer that shows changing colours, as on heated steel" onInput={(film) => set({ film })} />
+        <Slider label="Glow" value={m.glow} min={0} max={50} curve={2} hint="Gives off light" onInput={(glow) => set({ glow })} />
+        <div class="row-field"><span>Name</span><Name value={m.name} label="Name of the material" onChange={(name) => set({ name })} /></div>
+      </Section>
+      <div class="foot">
+        <button type="button" class="text" onClick={() => s.keepMaterial(m)}><Heart /> Keep in my library</button>
+        <button type="button" class="text" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch((e: Error) => s.say(e.message, true)))}><Plus /> Add a label or logo</button>
+      </div>
     </>
   )
 }
@@ -124,15 +154,13 @@ function LabelSettings({ id }: { id: string }) {
   const set = (change: Partial<typeof l>): void => s.change(edit.changeLabel(p, id, change), `${id} ${Object.keys(change).join()}`)
   return (
     <>
-      <div class="subject">
-        <div>
-          <Name value={l.name} label="Name of the label" onChange={(name) => set({ name })} />
-          <p class="quiet">On {p.parts[l.part]?.name}</p>
-          <p class="links">
-            <button type="button" class="text" onClick={() => { s.waitingLabel.value = { label: id }; s.aim.value = 'label' }}>Put it somewhere else</button>
-            <button type="button" class="text" onClick={() => { s.change(edit.removeLabel(p, id)); s.picked.value = null }}><Bin /> Delete</button>
-          </p>
-        </div>
+      <Head Icon={icon.Label}><Name value={l.name} label="Name of the label" onChange={(name) => set({ name })} /></Head>
+      <div class="under">
+        <p class="quiet">On {p.parts[l.part]?.name}</p>
+        <p class="links">
+          <button type="button" class="text" onClick={() => { s.waitingLabel.value = { label: id }; s.aim.value = 'label' }}>Put it somewhere else</button>
+          <button type="button" class="text" onClick={() => { s.change(edit.removeLabel(p, id)); s.picked.value = null }}><Bin /> Delete</button>
+        </p>
       </div>
       <Section title="Place">
         <Slider label="Width" value={l.width} min={1} max={Math.max(100, diagonal(s.bounds.value))} curve={2} unit="mm" onInput={(width) => set({ width })} />
@@ -141,9 +169,9 @@ function LabelSettings({ id }: { id: string }) {
       <Section title="Print">
         <Tick label="One colour" value={l.tint !== null} hint="Uses only the shape of the picture" onChange={(on) => set({ tint: on ? '#111111' : null })} />
         {l.tint !== null && <ColorField label="Colour" value={l.tint} onInput={(tint) => set({ tint })} />}
-        <Slider label="Roughness" value={l.rough} min={0} max={1} times={100} ends={['Mirror', 'Matt']} onInput={(rough) => set({ rough })} />
-        <Slider label="Metal" value={l.metal} min={0} max={1} times={100} hint="For foil and metal badges" onInput={(metal) => set({ metal })} />
-        <Slider label="Lacquer" value={l.coat} min={0} max={1} times={100} onInput={(coat) => set({ coat })} />
+        <Slider label="Roughness" value={l.rough} min={0} max={1} onInput={(rough) => set({ rough })} />
+        <Slider label="Metal" value={l.metal} min={0} max={1} hint="For foil and metal badges" onInput={(metal) => set({ metal })} />
+        <Slider label="Clear coat" value={l.coat} min={0} max={1} onInput={(coat) => set({ coat })} />
       </Section>
     </>
   )
@@ -163,12 +191,14 @@ function Materials() {
           <button type="button" class="button" onClick={() => pickFile(ACCEPT, (f) => void s.openFiles(f), true)}>Open a file</button>
         </section>
       )}
-      <h2>Drag a material onto a part</h2>
-      <p>Or click a part, in the picture or in the list, and then a material.</p>
       {Object.keys(p.parts).length > 0 && (
-        <button type="button" class="button" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch((e: Error) => s.say(e.message, true)))}>
-          <Plus /> Add a label or logo
-        </button>
+        <>
+          <h2>Drag a material onto a part</h2>
+          <p>Or click a part, in the picture or in the list, and then a material.</p>
+          <button type="button" class="button" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch((e: Error) => s.say(e.message, true)))}>
+            <Plus /> Add a label or logo
+          </button>
+        </>
       )}
       <Files />
     </div>
@@ -195,41 +225,41 @@ function Files() {
   )
 }
 
+const QUICK = { onStart: () => (s.quick.value = true), onEnd: () => (s.quick.value = false) }
+
 function LampSettings({ l }: { l: Lamp }) {
   const p = s.project.value
   const set = (change: Partial<Lamp>): void => s.change(edit.changeLamp(p, l.id, change), `${l.id} ${Object.keys(change).join()}`)
-  const quick = { onStart: () => (s.quick.value = true), onEnd: () => (s.quick.value = false) }
   return (
     <>
-      <div class="subject">
-        <div>
-          <Name value={l.name} label="Name of the lamp" onChange={(name) => set({ name })} />
-          <p class="links">
-            <button type="button" class="text" onClick={() => { s.change(edit.removeLamp(p, l.id)); s.picked.value = null; s.aim.value = null }}><Bin /> Delete</button>
-          </p>
-        </div>
-        <Tick label="On" value={l.on} onChange={(on) => set({ on })} />
-      </div>
+      <Head Icon={icon.Light} aside={<button type="button" class="icon" aria-label={`Delete ${l.name}`} title="Delete this lamp" onClick={() => { s.change(edit.removeLamp(p, l.id)); s.picked.value = null; s.aim.value = null }}><Bin /></button>}>
+        <Name value={l.name} label="Name of the lamp" onChange={(name) => set({ name })} />
+      </Head>
+      <LightMap />
       <Section title="Light">
-        <Slider label="Brightness" value={l.power} min={0} max={100} curve={2.5} onInput={(power) => set({ power })} {...quick} />
+        <Slider label="Power" value={l.power} min={0} max={100} curve={2.5} onInput={(power) => set({ power })} {...QUICK} />
         <ColorField label="Colour" value={l.color} onInput={(color) => set({ color })} />
         <div class="warmth" role="group" aria-label="White of the light">
           {[2700, 4000, 5500, 8000].map((k) => (
-            <button type="button" key={k} title={`${k} kelvin`} aria-label={`${k} kelvin`} aria-pressed={l.color === kelvin(k)} onClick={() => set({ color: kelvin(k) })} style={{ background: kelvin(k) }} />
+            <button type="button" key={k} title={`${k} kelvin`} aria-label={`${k} kelvin`} aria-pressed={l.color === kelvin(k)} onClick={() => set({ color: kelvin(k) })} style={{ '--white': kelvin(k) }}>
+              {k} K
+            </button>
           ))}
         </div>
       </Section>
       <Section title="Shape">
         <Choice label="Shape" value={l.shape} options={[['box', 'Softbox'], ['round', 'Round']]} onChange={(shape) => set({ shape })} />
-        <Slider label="Width" value={l.width} min={1} max={170} unit="°" step={1} onInput={(width) => set(l.shape === 'round' ? { width, tall: (l.tall / l.width) * width } : { width })} {...quick} />
-        <Slider label="Height" value={l.tall} min={1} max={170} unit="°" step={1} onInput={(tall) => set({ tall })} {...quick} />
-        <Slider label="Turn" value={l.roll} min={-90} max={90} unit="°" step={1} onInput={(roll) => set({ roll })} {...quick} />
-        <Slider label="Soft edge" value={l.softness} min={0} max={1} times={100} onInput={(softness) => set({ softness })} {...quick} />
-        <Slider label="Fades downwards" value={l.falloff} min={0} max={1} times={100} onInput={(falloff) => set({ falloff })} {...quick} />
+        <Slider label="Width" value={l.width} min={1} max={170} unit="°" step={1} onInput={(width) => set(l.shape === 'round' ? { width, tall: (l.tall / l.width) * width } : { width })} {...QUICK} />
+        <Slider label="Height" value={l.tall} min={1} max={170} unit="°" step={1} onInput={(tall) => set({ tall })} {...QUICK} />
+        <Slider label="Rotation" value={l.roll} min={-90} max={90} unit="°" step={1} onInput={(roll) => set({ roll })} {...QUICK} />
+        <Slider label="Softness" value={l.softness} min={0} max={1} onInput={(softness) => set({ softness })} {...QUICK} />
+        <Slider label="Fade down" value={l.falloff} min={0} max={1} hint="Darker towards its lower edge" onInput={(falloff) => set({ falloff })} {...QUICK} />
       </Section>
     </>
   )
 }
+
+const TONES = [['film', 'Like film'], ['true', 'True colours'], ['soft', 'Soft']] as const
 
 function LightSettings() {
   const p = s.project.value
@@ -237,22 +267,20 @@ function LightSettings() {
   const lamp = s.picked.value?.kind === 'lamp' ? l.lamps.find((x) => x.id === (s.picked.value as { id: string }).id) : undefined
   if (lamp) return <LampSettings l={lamp} />
   const set = (change: Partial<Light>): void => s.change(edit.changeLight(p, change), `light ${Object.keys(change).join()}`)
-  const quick = { onStart: () => (s.quick.value = true), onEnd: () => (s.quick.value = false) }
   return (
     <>
-      <Section title="Backdrop">
-        <Choice label="Backdrop" value={l.backdrop} options={[['color', 'Colour'], ['light', 'The light'], ['none', 'Nothing']]} onChange={(backdrop) => set({ backdrop })} />
-        {l.backdrop === 'color' && <ColorField label="Colour" value={l.backdropColor} onInput={(backdropColor) => set({ backdropColor })} />}
-        {l.backdrop !== 'light' && <Slider label="Shadow on the floor" value={l.shadow} min={0} max={1} times={100} onInput={(shadow) => set({ shadow })} />}
+      <Head Icon={icon.Light}>All of the light</Head>
+      <LightMap />
+      <Section title="Brightness">
+        <Slider label="Exposure" value={l.exposure} min={-4} max={4} unit="EV" step={0.05} onInput={(exposure) => set({ exposure })} />
+        <Select label="Bright parts" value={l.tone} options={TONES} onChange={(tone) => set({ tone })} />
       </Section>
-      <Section title="All of the light">
-        <Slider label="Exposure" value={l.exposure} min={-4} max={4} unit="stops" step={0.05} onInput={(exposure) => set({ exposure })} />
-        <Choice label="Bright parts" value={l.tone} options={[['film', 'Like film'], ['true', 'True colours'], ['soft', 'Soft']]} onChange={(tone) => set({ tone })} />
-        <Slider label="Light from everywhere" value={l.ambient} min={0} max={3} curve={2} onInput={(ambient) => set({ ambient })} {...quick} />
+      <Section title="Light all around">
+        <Slider label="Power" value={l.ambient} min={0} max={3} curve={2} onInput={(ambient) => set({ ambient })} {...QUICK} />
         <ColorField label="From above" value={l.sky} onInput={(sky) => set({ sky })} />
         <ColorField label="From below" value={l.ground} onInput={(ground) => set({ ground })} />
       </Section>
-      {l.image && (
+      {l.image ? (
         <Section
           title="Light picture"
           aside={
@@ -262,85 +290,95 @@ function LightSettings() {
           }
         >
           <p class="quiet">{l.imageName}</p>
-          <Slider label="Brightness" value={l.brightness} min={0} max={10} curve={2} onInput={(brightness) => set({ brightness })} {...quick} />
-          <Slider label="Turn" value={l.turn} min={-180} max={180} unit="°" step={1} onInput={(turn) => set({ turn })} {...quick} />
+          <Slider label="Brightness" value={l.brightness} min={0} max={10} curve={2} onInput={(brightness) => set({ brightness })} {...QUICK} />
+          <Slider label="Turn" value={l.turn} min={-180} max={180} unit="°" step={1} onInput={(turn) => set({ turn })} {...QUICK} />
         </Section>
+      ) : (
+        <div class="foot">
+          <button type="button" class="text" onClick={() => pickFile('.hdr,.exr,image/*', ([f]) => void s.openLight(f!))}><Plus /> Light picture from a file</button>
+        </div>
       )}
     </>
   )
 }
 
-export const FORMATS: [string, number, number][] = [
-  ['3:2', 3, 2],
-  ['1:1', 1, 1],
-  ['4:5', 4, 5],
-  ['16:9', 16, 9],
-  ['9:16', 9, 16],
-]
+const LENSES: [number, string][] = [[24, 'Wide'], [35, 'Moderate wide'], [50, 'Standard'], [85, 'Portrait'], [135, 'Tele']]
+const keepSize = signal(true)
 
 function CameraSettings() {
   const p = s.project.value
   const c = p.camera
-  const keepSize = useSignal(true)
   const range = sharpRange(c)
   const sharp = range.far - range.near
-  const shape = FORMATS.find(([, w, h]) => Math.abs(w / h - s.aspect.value) < 0.004)?.[0] ?? ''
-  const views: [string, Vec3][] = [['Front', [0, 0, 1]], ['Side', [1, 0, 0]], ['Top', [0, 1, 0.0001]], ['Three-quarter', [0.52, 0.34, 1]]]
+  const shot = p.shots.find((x) => x.id === p.shot)
+  const lens = LENSES.find(([mm]) => mm === Math.round(c.lens))
+  const setLens = (mm: number, key?: string): void => s.change({ ...p, camera: withLens(c, mm, keepSize.value) }, key ?? null)
+  const far = focusDistance(c)
   return (
     <>
-      <Section title="View">
-        <div class="buttons">
-          {views.map(([name, d]) => (
-            <button type="button" class="button" key={name} onClick={() => { const t = middle(s.bounds.value); s.look({ ...p, camera: frame({ ...c, target: t, position: [t[0] + d[0], t[1] + d[1], t[2] + d[2]] }, s.bounds.value, s.aspect.value) }) }}>
-              {name}
-            </button>
-          ))}
-        </div>
-      </Section>
+      <Head Icon={icon.Camera}>{shot?.name ?? 'Camera'}</Head>
       <Section title="Lens">
-        <div class="lenses" role="group" aria-label="Lenses">
-          {[24, 35, 50, 85, 135].map((mm) => (
-            <button type="button" key={mm} aria-pressed={Math.round(c.lens) === mm} onClick={() => s.change({ ...p, camera: withLens(c, mm, keepSize.value) })}>
-              {mm}
-            </button>
-          ))}
-        </div>
-        <Slider label="Focal length" value={c.lens} min={12} max={300} curve={2} unit="mm" step={1} onInput={(lens) => s.change({ ...p, camera: withLens(c, lens, keepSize.value) }, 'lens')} />
+        <Select label="Lens" value={lens ? String(lens[0]) : 'own'} options={[...LENSES.map(([mm, name]) => [String(mm), `${name} (${mm} mm)`] as const), ...(lens ? [] : [['own', `${Math.round(c.lens)} mm`] as const])]} onChange={(mm) => mm !== 'own' && setLens(Number(mm))} />
+        <Slider label="Focal length" value={c.lens} min={12} max={300} curve={2} unit="mm" step={1} onInput={(mm) => setLens(mm, 'lens')} />
         <Tick label="Keep the product's size" value={keepSize.value} hint="The camera moves nearer or further away at the same time" onChange={(v) => (keepSize.value = v)} />
-        <p class="quiet">Sees {Math.round(fieldOfView(c.lens, s.aspect.value))}° from top to bottom</p>
+        <Tick label="Parallel lines" value={!!c.parallel} hint="No perspective, as in a drawing" onChange={(on) => s.setParallel(on)} />
       </Section>
-      <Section title="Sharpness">
-        <Tick label="Blur what is nearer and further" value={c.fstop > 0} onChange={(on) => s.change({ ...p, camera: { ...c, fstop: on ? 5.6 : 0 } })} />
-        {c.fstop > 0 && (
+      <Section title="Depth of field" aside={!c.parallel && <Tick bare label="Depth of field" value={c.fstop > 0} hint="Blurs what is nearer and further" onChange={(on) => s.change({ ...p, camera: { ...c, fstop: on ? 5.6 : 0 } })} />}>
+        {c.parallel ? (
+          <p class="quiet">With parallel lines everything is sharp.</p>
+        ) : c.fstop > 0 ? (
           <>
-            <Slider label="Aperture" value={c.fstop} min={0.7} max={32} curve={2} unit="f" ends={['More blur', 'Less']} onInput={(fstop) => s.change({ ...p, camera: { ...c, fstop } }, 'fstop')} />
+            <Slider label="Aperture" value={c.fstop} min={0.7} max={32} curve={2} unit="f" hint="A small number blurs more" onInput={(fstop) => s.change({ ...p, camera: { ...c, fstop } }, 'fstop')} />
+            <Slider label="Focus" value={far} min={Math.min(10, far)} max={Math.max(far * 1.2, diagonal(s.bounds.value) * 8)} curve={2} step={1} unit="mm" hint="How far away it is sharp" onInput={(to) => s.change({ ...p, camera: focusAt(c, to) }, 'focus')} />
             <button type="button" class="button" aria-pressed={s.aim.value === 'focus'} onClick={() => (s.aim.value = s.aim.value === 'focus' ? null : 'focus')}>
-              Click what should be sharp
+              <icon.Turntable /> Click what should be sharp
             </button>
-            <p class="quiet">
-              Sharp at {Math.round(focusDistance(c))} mm{Number.isFinite(sharp) ? `, over ${sharp < 10 ? sharp.toFixed(1) : Math.round(sharp)} mm` : ''}
-            </p>
+            <p class="quiet">{Number.isFinite(sharp) ? `${sharp < 10 ? sharp.toFixed(1) : Math.round(sharp)} mm are sharp` : 'Everything behind it is sharp too'}</p>
           </>
+        ) : (
+          <p class="quiet">Everything is sharp.</p>
         )}
       </Section>
-      <Section title="Picture">
-        <div class="lenses" role="group" aria-label="Shape of the picture">
-          {FORMATS.map(([name, w, h]) => (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={shape === name}
-              onClick={() => {
-                const area = p.picture.width * p.picture.height
-                const width = Math.round(Math.sqrt((area * w) / h) / 2) * 2
-                s.change(edit.setPicture(p, { width, height: Math.round((width * h) / w / 2) * 2 }))
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      </Section>
+    </>
+  )
+}
+
+/** The curve of how bright the picture is, in red, green and blue. */
+function Curve() {
+  const paths = useComputed(() => {
+    const from = s.plain.value
+    if (!from) return null
+    const px = new Uint8ClampedArray(from.px.data)
+    applyGrade(px, from.px.width, from.px.height, s.project.value.grade)
+    return histogram(px).map((c) => `M0 60${c.map((v, i) => `L${((i / (c.length - 1)) * 256).toFixed(1)} ${(60 - v * 56).toFixed(1)}`).join('')}L256 60Z`)
+  })
+  return (
+    <svg class="curve" viewBox="0 0 256 60" preserveAspectRatio="none" role="img" aria-label="How bright the picture is, from black on the left to white on the right">
+      {paths.value?.map((d, i) => <path key={i} d={d} fill={['#e5484d', '#46a758', '#3e7bfa'][i]} stroke={['#e5484d', '#46a758', '#3e7bfa'][i]} />)}
+    </svg>
+  )
+}
+
+function Grading() {
+  const p = s.project.value
+  const g = p.grade
+  const l = s.currentLight.value
+  const set = (change: Partial<Grade>): void => s.change(edit.setGrade(p, change), `grade ${Object.keys(change).join()}`)
+  const light = (change: Partial<Light>): void => s.change(edit.changeLight(p, change), `light ${Object.keys(change).join()}`)
+  const slider = (label: string, key: keyof Grade, hint?: string, min = -1) => <Slider label={label} value={g[key]} min={min} max={1} {...(hint ? { hint } : {})} onInput={(v) => set({ [key]: v })} />
+  return (
+    <>
+      <Curve />
+      <Select label="Tone" value={l.tone} options={TONES} onChange={(tone) => light({ tone })} />
+      <Slider label="Exposure" value={l.exposure} min={-4} max={4} unit="EV" step={0.05} onInput={(exposure) => light({ exposure })} />
+      {slider('Contrast', 'contrast')}
+      {slider('Highlights', 'highlights')}
+      {slider('Shadows', 'shadows')}
+      {slider('Warmth', 'warmth', 'From blue to orange')}
+      {slider('Saturation', 'saturation')}
+      {slider('Bloom', 'bloom', 'Bright places shine over their edges', 0)}
+      {slider('Vignette', 'vignette', 'Darker corners', 0)}
+      {(!isNeutral(g) || g.bloom > 0 || g.vignette > 0) && <button type="button" class="text" onClick={() => s.change({ ...p, grade: NEUTRAL })}>Back to neutral</button>}
     </>
   )
 }
@@ -352,15 +390,10 @@ function MoveSettings({ m }: { m: Move }) {
   const size = diagonal(s.bounds.value) || 100
   return (
     <>
-      <div class="subject">
-        <div>
-          <Name value={m.name} label="Name of the movement" onChange={(name) => set({ name })} />
-          <p class="quiet">{m.parts.map((id) => p.parts[id]?.name).slice(0, 3).join(', ')}{m.parts.length > 3 ? ` and ${m.parts.length - 3} more` : ''}</p>
-          <p class="links">
-            <button type="button" class="text" onClick={() => { s.change(edit.setFilm(p, { moves: p.film.moves.filter((x) => x.id !== m.id) })); s.picked.value = null }}><Bin /> Delete</button>
-          </p>
-        </div>
-      </div>
+      <Head Icon={icon.Film} aside={<button type="button" class="icon" aria-label="Delete this movement" onClick={() => { s.change(edit.setFilm(p, { moves: p.film.moves.filter((x) => x.id !== m.id) })); s.picked.value = null }}><Bin /></button>}>
+        <Name value={m.name} label="Name of the movement" onChange={(name) => set({ name })} />
+      </Head>
+      <p class="quiet under">{m.parts.map((id) => p.parts[id]?.name).slice(0, 3).join(', ')}{m.parts.length > 3 ? ` and ${m.parts.length - 3} more` : ''}</p>
       <Section title="Movement">
         <Choice label="Kind" value={m.kind} options={[['slide', 'Slides'], ['spin', 'Turns']]} onChange={(kind) => set({ kind, amount: kind === 'spin' ? 90 : Math.round(size / 5) })} />
         <Choice label="Direction" value={axis} options={[['x', 'Sideways'], ['y', 'Up'], ['z', 'Forwards']]} onChange={(a) => set({ axis: a === 'x' ? [1, 0, 0] : a === 'y' ? [0, 1, 0] : [0, 0, 1] })} />
@@ -402,23 +435,36 @@ function FilmSettings() {
     s.change(edit.setFilm(p, { moves: [...f.moves, m] }))
     s.picked.value = { kind: 'move', id: m.id }
   }
+  const looks = <Section title="Colours of the film" shut><Grading /></Section>
+  if (s.output.value === 'still')
+    return (
+      <>
+        <Head Icon={icon.Film}>Film</Head>
+        <div class="section"><Grading /></div>
+      </>
+    )
+  if (s.output.value === 'turntable')
+    return (
+      <>
+        <Head Icon={icon.Turntable}>Turntable</Head>
+        <Section title="Turn">
+          <Choice label="Turntable" value={String(Math.sign(f.turns))} options={[['1', 'To the left'], ['-1', 'To the right'], ['0', 'Still']]} onChange={(v) => s.change(edit.setFilm(p, { turns: Number(v) * Math.max(1, Math.abs(f.turns)) }))} />
+          {f.turns !== 0 && <Slider label="Full turns" value={Math.abs(f.turns)} min={0.25} max={4} step={0.25} onInput={(n) => s.change(edit.setFilm(p, { turns: n * Math.sign(f.turns) }), 'turns')} />}
+          <p class="quiet">Render makes a film of it. "Website" in the same window makes a page where visitors turn the product themselves.</p>
+        </Section>
+        {looks}
+      </>
+    )
   return (
     <>
-      <Section title="Turntable">
-        <Choice label="Turntable" value={String(Math.sign(f.turns))} options={[['0', 'Still'], ['1', 'To the left'], ['-1', 'To the right']]} onChange={(v) => s.change(edit.setFilm(p, { turns: Number(v) * Math.max(1, Math.abs(f.turns)) }))} />
-        {f.turns !== 0 && <Slider label="Full turns" value={Math.abs(f.turns)} min={0.25} max={4} step={0.25} onInput={(n) => s.change(edit.setFilm(p, { turns: n * Math.sign(f.turns) }), 'turns')} />}
-      </Section>
+      <Head Icon={icon.Film}>Animation</Head>
       <Section title="Parts">
-        <Slider label="Comes apart" value={f.apart} min={0} max={2} times={100} hint="All parts move away from the middle and come back" onInput={(apart) => s.change(edit.setFilm(p, { apart }), 'apart')} />
+        <Slider label="Apart" value={f.apart} min={0} max={2} hint="All parts move away from the middle and come back" onInput={(apart) => s.change(edit.setFilm(p, { apart }), 'apart')} />
         <button type="button" class="button" disabled={chosen.length === 0} onClick={add}>
           <Plus /> {chosen.length === 0 ? 'Choose a part to move it' : chosen.length === 1 ? `Move ${p.parts[chosen[0]!]?.name}` : `Move these ${chosen.length} parts`}
         </button>
       </Section>
-      <Section title="Length">
-        <Slider label="Seconds" value={f.seconds} min={1} max={60} curve={2} step={0.5} unit="s" onInput={(seconds) => s.change(edit.setFilm(p, { seconds, moves: f.moves.map((m) => ({ ...m, from: Math.min(m.from, seconds - 0.05), to: Math.min(m.to, seconds) })) }), 'seconds')} />
-        <Choice label="Pictures a second" value={String(f.fps)} options={[['24', '24'], ['30', '30'], ['60', '60']]} onChange={(v) => s.change(edit.setFilm(p, { fps: Number(v) }))} />
-        <p class="quiet">Pictures a second</p>
-      </Section>
+      {looks}
     </>
   )
 }

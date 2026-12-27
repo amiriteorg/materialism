@@ -32,6 +32,11 @@ export function sharpRange(c: Camera): { near: number; far: number } {
   return { near, far }
 }
 
+/** Puts the sharp spot at a distance, straight ahead. */
+export function focusAt(c: Camera, far: number): Camera {
+  return { ...c, focus: add(c.position, scale(normalize(sub(c.target, c.position)), Math.max(0.1, far))) }
+}
+
 /** The line that points to the right of the picture, for a camera that looks from `back`. Straight from above there is none, so it is x. */
 export function levelOf(back: Vec3): Vec3 {
   const side = cross([0, 1, 0], back)
@@ -53,7 +58,8 @@ export function frame(c: Camera, box: Box, aspect: number, space = 1.12): Camera
   for (let i = 0; i < 8; i++) {
     const p = sub([i & 1 ? box.max[0] : box.min[0], i & 2 ? box.max[1] : box.min[1], i & 4 ? box.max[2] : box.min[2]], target)
     const near = dot(p, back)
-    away = Math.max(away, near + (Math.abs(dot(p, level)) * space) / tanH, near + (Math.abs(dot(p, up)) * space) / tanV)
+    const ahead = c.parallel ? 0 : near
+    away = Math.max(away, ahead + (Math.abs(dot(p, level)) * space) / tanH, ahead + (Math.abs(dot(p, up)) * space) / tanV)
   }
   return { ...c, target, position: add(target, scale(back, away)) }
 }
@@ -109,7 +115,11 @@ export function rayAt(c: Camera, x: number, y: number, aspect: number): Ray {
   const right = levelOf(scale(forward, -1))
   const up = cross(right, forward)
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
-  return { from: c.position, direction: normalize(add(forward, add(scale(right, (2 * x - 1) * t * aspect), scale(up, (1 - 2 * y) * t)))) }
+  const aside = add(scale(right, (2 * x - 1) * t * aspect), scale(up, (1 - 2 * y) * t))
+  if (!c.parallel) return { from: c.position, direction: normalize(add(forward, aside)) }
+  // Parallel lines see everything, also what is beside or behind the place where the camera would stand
+  const far = distance(c.position, c.target)
+  return { from: add(c.target, add(scale(aside, far), scale(forward, -1000 * far))), direction: forward }
 }
 
 /** Where a point of the scene lands in the picture, or null when it is behind the camera. */
@@ -118,11 +128,11 @@ export function project(c: Camera, p: Vec3, aspect: number): { x: number; y: num
   const right = levelOf(scale(forward, -1))
   const up = cross(right, forward)
   const d = sub(p, c.position)
-  const ahead = dot(d, forward)
+  const ahead = c.parallel ? distance(c.position, c.target) : dot(d, forward)
   if (ahead <= 0) return null
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2) * ahead
   return { x: 0.5 + dot(d, right) / (2 * t * aspect), y: 0.5 - dot(d, up) / (2 * t) }
 }
 
 export const sameCamera = (a: Camera, b: Camera): boolean =>
-  distance(a.position, b.position) < 1e-6 && distance(a.target, b.target) < 1e-6 && a.lens === b.lens && a.fstop === b.fstop && (a.focus === b.focus || (!!a.focus && !!b.focus && distance(a.focus, b.focus) < 1e-6))
+  distance(a.position, b.position) < 1e-6 && distance(a.target, b.target) < 1e-6 && a.lens === b.lens && a.fstop === b.fstop && !!a.parallel === !!b.parallel && (a.focus === b.focus || (!!a.focus && !!b.focus && distance(a.focus, b.focus) < 1e-6))

@@ -1,0 +1,31 @@
+// A second, small renderer for the little pictures: materials, lights and views. The large picture isn't disturbed by it.
+import type { Project } from '../core/types.ts'
+import { chipShapes } from '../view/chip.ts'
+import { Stage } from '../view/stage.ts'
+import type { PictureJob } from '../view/stage.ts'
+import { shelf } from './store.ts'
+
+let stage: Promise<Stage> | null = null
+let last: Promise<unknown> = Promise.resolve()
+
+async function open(): Promise<Stage> {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 64
+  const s = new Stage(canvas, { ...shelf, shape: (id) => chipShapes.get(id) ?? shelf.shape(id) })
+  s.keepsGoing = false
+  await s.engine.init()
+  return s
+}
+
+/** One after the other. The project is asked for when its turn comes, or null when nobody wants the picture any more. */
+export function sidePicture(what: () => Project | null, job: Omit<PictureJob, 'type'>): Promise<Blob | null> {
+  const mine = last.then(async () => {
+    const project = what()
+    if (!project) return null
+    stage ??= open()
+    const s = await stage
+    return s.take(project, { ...job, type: 'image/webp' })
+  })
+  last = mine.catch(() => undefined)
+  return mine
+}

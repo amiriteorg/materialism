@@ -6,17 +6,18 @@ import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
 import { forRenderer, paintLight } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { diagonal, emptyBox, identity, invert, isEmpty, multiply, rotation, transform, transformBox, transformNormal, union } from '../core/math.ts'
+import { degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
+import { applyGrade, isNeutral } from '../core/grade.ts'
 import { lightBehind } from '../core/tone.ts'
 import { lightOf, lookOf } from '../core/project.ts'
-import type { Camera, Label, Lamp, Light, Mat4, Material, Project } from '../core/types.ts'
+import type { Grade, Label, Lamp, Light, Mat4, Material, Project, Vec3 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Surface, labelSurface } from './surface.ts'
 
 declare global {
   /** Read by our patch for MuTracer, see build-patches.ts. */
-  var exactBackdrop: number[] | undefined
+  var exactBackdrops: Map<string, number[]> | undefined
 }
 
 export interface Library {
@@ -47,6 +48,8 @@ export interface PictureJob {
   type: 'image/png' | 'image/jpeg' | 'image/webp'
   /** For JPEG and WebP, 0 to 1. */
   quality?: number
+  /** Shows this many times more than the picture, with the picture in the middle. */
+  around?: number
   onProgress?: (done: number) => void
   signal?: AbortSignal
 }
@@ -83,6 +86,7 @@ export class Stage {
   private lit: { light: Light; quick: boolean; size: number; under: LightPicture | undefined } | null = null
   private wanted: { project: Project; passing: Passing } | null = null
   private taking = false
+  private around = 1
   private passing: Passing = {}
   private pictureWidth = 1024
   /** The box around everything that is visible, in the scene. */
@@ -104,6 +108,8 @@ export class Stage {
     await this.engine.init()
     if (this.withoutFilter) this.loop.final.maxSamples *= MORE
     else void this.denoise(this.loop.final, 'progressive')
+    // Only now is it known what the graphics card can do
+    if (this.wanted) this.showFinish(lightOf(this.wanted.project), this.wanted.project.grade.bloom)
     this.loop.start()
   }
 
@@ -125,9 +131,16 @@ export class Stage {
     return this.loop.status
   }
 
-  setSize(width: number, height: number): void {
+  /** How much wider and higher the canvas is than the picture. It shows what lies around it too. */
+  spread = { x: 1, y: 1 }
+
+  setSize(width: number, height: number, spread = { x: 1, y: 1 }): void {
     const { canvas } = this.engine.display
     if (canvas.width !== width || canvas.height !== height) this.engine.display.setSize(width, height)
+    this.spread = spread
+    if (!this.wanted || this.taking) return
+    this.showCamera(this.wanted.project)
+    this.showFinish(lightOf(this.wanted.project), this.wanted.project.grade.bloom)
   }
 
   /** While pictures are being made this waits, so that nothing gets into them that came later. */
@@ -141,8 +154,8 @@ export class Stage {
     this.passing = passing
     this.showParts(project, passing)
     this.showLabels(project)
-    this.showLight(lightOf(project), passing.quick ?? false)
-    this.showCamera(project.camera, project.picture.width / project.picture.height)
+    this.showLight(lightOf(project), passing.quick ?? false, project.grade.bloom)
+    this.showCamera(project)
   }
 
   private geometry(id: string): Geometry | null {
@@ -234,7 +247,8 @@ export class Stage {
     for (const id of this.labels.keys()) if (!kept.has(id)) this.labels.delete(id)
     const light = lightOf(p)
     if (light.shadow > 0 && light.backdrop !== 'light' && !isEmpty(this.bounds)) {
-      const size = diagonal(this.bounds) * 30
+      // So large that its far edge, a line that nobody wants to see, is nearly at the horizon
+      const size = diagonal(this.bounds) * 200
       setMatrix(this.floor, [size, 0, 0, 0, 0, 1, 0, 0, 0, 0, size, 0, (this.bounds.min[0] + this.bounds.max[0]) / 2, this.floorHeight(p) - size * 2e-7, (this.bounds.min[2] + this.bounds.max[2]) / 2, 1])
       meshes.push(this.floor)
     }
@@ -262,7 +276,7 @@ export class Stage {
     return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })
   }
 
-  private showLight(light: Light, quick: boolean): void {
+  private showLight(light: Light, quick: boolean, bloom: number): void {
     const under = light.image ? this.library.lightPicture(light.image) : undefined
     const size = quick ? 512 : this.pictureWidth
     const last = this.lit
@@ -288,18 +302,34 @@ export class Stage {
     const behind: [number, number, number, number] | undefined = light.backdrop === 'light' && !this.passing.clear ? undefined : [0, 0, 0, 0]
     if (behind && light.backdrop === 'color' && !this.passing.clear) {
       const exact = linear(light.backdropColor)
-      globalThis.exactBackdrop = exact
       behind.splice(0, 4, ...lightBehind(light.tone, exact, display.toneMappingExposure), 1)
+      // By the light it goes with, because more than one stage can be at work
+      globalThis.exactBackdrops = new Map([...(globalThis.exactBackdrops ?? [])].slice(-40)).set(behind.slice(0, 3).join(), exact)
     }
     // A new list with the same numbers would begin the picture again
     if (behind?.join() !== this.scene.background?.join()) this.scene.background = behind
-    if (display.shadowCatcherAlpha !== light.shadow) {
+    this.showFinish(light, bloom)
+  }
+
+  /** What only needs the picture put together again: the shadow, the bloom and how the backdrop fades. */
+  private showFinish(light: Light, bloom: number): void {
+    const { display } = this.engine
+    const { x, y } = this.taking ? { x: this.around, y: this.around } : this.spread
+    const fade = this.engine.backend === 'webgpu' && light.backdrop === 'color' ? light.fade : 0
+    if (display.shadowCatcherAlpha !== light.shadow || display.bloomIntensity !== bloom || display.tint !== fade || (fade > 0 && (display.contrast !== x || display.saturation !== y))) {
       display.shadowCatcherAlpha = light.shadow
+      display.bloomIntensity = bloom
+      // Not what their names say: see build-patches.ts
+      display.tint = fade
+      if (this.engine.backend === 'webgpu') {
+        display.contrast = x
+        display.saturation = y
+      }
       this.composeAgain()
     }
   }
 
-  /** The strength of the shadow needs no new light, only the picture put together again. New light waits, or it would be in the way. */
+  /** New light waits, or it would be in the way. */
   private composeAgain(): void {
     if (this.taking || !this.keepsGoing || this.loop.final.samples === 0) return
     this.loop.stop()
@@ -334,18 +364,39 @@ export class Stage {
 
   private waiting: ReturnType<typeof setTimeout> | undefined
 
-  private showCamera(c: Camera, aspect: number): void {
+  private showCamera(p: Project): void {
+    const c = p.camera
+    const aspect = p.picture.width / p.picture.height
+    const { x, y } = this.taking ? { x: this.around, y: this.around } : this.spread
     const t = this.camera
-    t.position = [...c.position]
+    const far = distance(c.position, c.target)
+    const half = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2) * y
+    t.projection = c.parallel ? 'orthographic' : 'perspective'
+    if (c.parallel) {
+      // From where nothing of the product is behind the camera, however close it seems. Not further: a ray that comes from
+      // far away meets thin parts less exactly
+      const out = c.position.map((v, i) => (v - c.target[i]!) / far) as Vec3
+      const { min, max } = this.bounds
+      const front = isEmpty(this.bounds) ? 0 : out.reduce((sum, d, i) => sum + Math.max(d * (min[i]! - c.target[i]!), d * (max[i]! - c.target[i]!)), 0)
+      const back = front + (isEmpty(this.bounds) ? far : 1.5 * diagonal(this.bounds))
+      t.position = c.target.map((v, i) => v + out[i]! * back) as Vec3
+      t.top = half * far
+      t.right = (t.top * aspect * x) / y
+      t.bottom = -t.top
+      t.left = -t.right
+      t.near = 0.001 * back
+      t.far = 1000 * (far + Math.abs(back))
+    } else {
+      t.position = [...c.position]
+      t.fov = degrees(2 * Math.atan(half))
+      t.aspect = (aspect * x) / y
+      t.sensorHeight = sensorHeight(aspect) * y
+      t.near = far / 1000
+      t.far = far * 1000
+    }
     t.lookAt([...c.target])
-    t.fov = fieldOfView(c.lens, aspect)
-    t.aspect = aspect
-    t.sensorHeight = sensorHeight(aspect)
     t.fStop = c.fstop
     t.focusDistance = focusDistance(c)
-    const far = Math.hypot(...c.position.map((x, i) => x - c.target[i]!))
-    t.near = far / 1000
-    t.far = far * 1000
   }
 
   /** Makes a finished picture of its own size, beside the one on the screen. */
@@ -363,6 +414,7 @@ export class Stage {
     const samples = job.samples * (this.withoutFilter ? MORE : 1)
     const render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0 })
     this.pictureWidth = 2048
+    this.around = job.around ?? 1
     try {
       await this.denoise(render, 'converged')
       for (let i = 0; i < count; i++) {
@@ -375,7 +427,7 @@ export class Stage {
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })
-        await use(await finish(await this.engine.display.toBlob(render), job, lightOf(project)), i)
+        await use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade), i)
       }
     } finally {
       render.dispose()
@@ -398,11 +450,13 @@ export class Stage {
 
 /**
  * The last touch. The noise filter can shift an even backdrop by one step in 255, and "pure white" has to be pure white in
- * print, so those points get the exact colour back. JPEG has no see-through parts and gets white behind them.
+ * print, so those points get the exact colour back. Then come contrast, warmth and the rest of the grade. JPEG has no
+ * see-through parts and gets white behind them.
  */
-async function finish(blob: Blob, job: PictureJob, light: Light): Promise<Blob> {
-  const flat = light.backdrop === 'color' && !job.transparent
-  if (!flat && job.type === 'image/png') return blob
+async function finish(blob: Blob, job: PictureJob, light: Light, grade: Grade): Promise<Blob> {
+  const flat = light.backdrop === 'color' && light.fade === 0 && !job.transparent
+  const plain = isNeutral(grade) && grade.vignette === 0
+  if (!flat && plain && job.type === 'image/png') return blob
   const image = await createImageBitmap(blob)
   const canvas = new OffscreenCanvas(image.width, image.height)
   const g = canvas.getContext('2d', { willReadFrequently: true })!
@@ -412,12 +466,13 @@ async function finish(blob: Blob, job: PictureJob, light: Light): Promise<Blob> 
   }
   g.drawImage(image, 0, 0)
   image.close()
-  if (flat) {
+  if (flat || !plain) {
     const n = parseInt(light.backdropColor.slice(1), 16)
     const rows = 512
     for (let y = 0; y < canvas.height; y += rows) {
       const px = g.getImageData(0, y, canvas.width, Math.min(rows, canvas.height - y))
-      snap(px.data, canvas.width, [(n >> 16) & 255, (n >> 8) & 255, n & 255], (row) => y + row === 0 || y + row === canvas.height - 1)
+      if (flat) snap(px.data, canvas.width, [(n >> 16) & 255, (n >> 8) & 255, n & 255], (row) => y + row === 0 || y + row === canvas.height - 1)
+      applyGrade(px.data, canvas.width, canvas.height, grade, y)
       g.putImageData(px, 0, y)
     }
   }

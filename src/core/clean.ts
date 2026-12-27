@@ -1,11 +1,11 @@
 // A project file may be old, edited by hand, cut short, or made to do harm. Every value is read on its own here: what is
 // missing or impossible gets its normal value, and what points nowhere goes.
 import { newId } from './id.ts'
-import { STUDIOS } from './light.ts'
+import { studio } from './light.ts'
 import { cleanMaterial } from './materials.ts'
 import { clamp, distance, identity, length } from './math.ts'
 import { newProject } from './project.ts'
-import type { Camera, Film, Label, Lamp, Light, Look, Material, Move, Node, Part, Picture, Project, Shot, Vec3 } from './types.ts'
+import type { Camera, Film, Grade, Label, Lamp, Light, Look, Material, Move, Node, Part, Picture, Project, Shot, Vec3 } from './types.ts'
 
 type Raw = Record<string, unknown>
 const has = (o: object, key: unknown): key is string => typeof key === 'string' && Object.hasOwn(o, key)
@@ -39,6 +39,7 @@ function camera(v: unknown, plain: Camera): Camera {
     lens: num(r.lens, plain.lens, 5, 2000),
     fstop: num(r.fstop, plain.fstop, 0, 128),
     focus: vec(r.focus, null),
+    ...(r.parallel === true ? { parallel: true } : {}),
   }
 }
 
@@ -61,7 +62,7 @@ function lamp(r: Raw): Lamp {
 }
 
 function light(r: Raw, hasImage: (id: string) => boolean): Light {
-  const plain = STUDIOS[0]!.make()
+  const plain = studio('daylight').make()
   const image = typeof r.image === 'string' && hasImage(r.image) ? r.image : null
   return {
     id: id(r.id, 'light'),
@@ -76,6 +77,8 @@ function light(r: Raw, hasImage: (id: string) => boolean): Light {
     turn: num(r.turn, 0, -3600, 3600),
     backdrop: one(r.backdrop, ['color', 'light', 'none'], plain.backdrop),
     backdropColor: color(r.backdropColor, plain.backdropColor),
+    // Projects from before there was one had an even backdrop
+    fade: num(r.fade, 0, 0, 1),
     shadow: num(r.shadow, plain.shadow, 0, 1),
     exposure: num(r.exposure, 0, -20, 20),
     tone: one(r.tone, ['film', 'true', 'soft'], plain.tone),
@@ -133,6 +136,12 @@ function film(v: unknown, plain: Film, parts: Record<string, Part>): Film {
     }
   })
   return { seconds, fps: Math.round(num(r.fps, plain.fps, 1, 240)), turns: num(r.turns, plain.turns, -100, 100), apart: num(r.apart, plain.apart, 0, 10), moves: apart(moves.filter((m) => m.parts.length > 0), 'move') }
+}
+
+function grade(v: unknown): Grade {
+  const r = raw(v)
+  const from = (x: unknown, least: number): number => num(x, 0, least, 1)
+  return { contrast: from(r.contrast, -1), highlights: from(r.highlights, -1), shadows: from(r.shadows, -1), warmth: from(r.warmth, -1), saturation: from(r.saturation, -1), vignette: from(r.vignette, 0), bloom: from(r.bloom, 0) }
 }
 
 export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasImage: (id: string) => boolean): Project {
@@ -219,5 +228,6 @@ export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasI
     shot: shots.find((x) => x.id === r.shot)?.id ?? null,
     picture: picture(r.picture, plain.picture),
     film: film(r.film, plain.film, parts),
+    grade: grade(r.grade),
   }
 }
