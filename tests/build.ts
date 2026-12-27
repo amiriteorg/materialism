@@ -32,16 +32,26 @@ try {
   console.log(`60 samples after ${((Date.now() - t) / 1000).toFixed(1)} s`)
   await page.screenshot({ path: join(folder, `smoke${kind ?? ''}.png`) })
 
+  // A style is a filter of the browser, which the policy must let through
+  await page.locator('.modes').getByRole('button', { name: 'Film' }).click()
+  await page.getByRole('button', { name: 'Black and white' }).click()
+  assert.match(await page.locator('.picture').evaluate((x) => getComputedStyle(x).filter), /grade-now/)
+  await page.screenshot({ path: join(folder, `smoke${kind ?? ''}-style.png`) })
+  await page.locator('.modes').getByRole('button', { name: 'Materials' }).click()
+
   t = Date.now()
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open', exact: true }).first().click()])
+  await page.locator('.file').click()
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Open a file' }).click()])
   await chooser.setFiles({ name: 'mine.step', mimeType: 'model/step', buffer: readFileSync(join(root, 'samples/radio.step')) })
-  await page.waitForFunction(() => !document.querySelector('.sample') && /mine\.step: 26 parts/.test(document.querySelector('.note')?.textContent ?? ''), undefined, { timeout: 90000 })
+  // The sample has another style now, so the program asks about it
+  await page.getByRole('button', { name: "Don't save" }).click()
+  await page.waitForFunction(() => /mine\.step: 26 parts/.test(document.querySelector('.note')?.textContent ?? ''), undefined, { timeout: 90000 })
   await page.waitForTimeout(300)
   await samples(20)
   console.log(`a STEP file after ${((Date.now() - t) / 1000).toFixed(1)} s`)
   await page.screenshot({ path: join(folder, `smoke${kind ?? ''}-step.png`) })
 
-  await page.getByRole('button', { name: 'Save picture' }).click()
+  await page.getByRole('button', { name: 'Render', exact: true }).click()
   await page.getByText('Draft', { exact: true }).click()
   t = Date.now()
   const [file] = await Promise.all([page.waitForEvent('download', { timeout: 400000 }), page.getByRole('button', { name: 'Save the picture' }).click()])
@@ -49,6 +59,11 @@ try {
   console.log(`a draft of 2400 by 1600 after ${((Date.now() - t) / 1000).toFixed(1)} s`)
 
   await page.goto(`http://127.0.0.1:${port}/about.html`)
+  await page.locator('iframe').scrollIntoViewIfNeeded()
+  const turned = page.frameLocator('iframe').getByRole('slider', { name: 'Table radio' })
+  await turned.press('ArrowRight')
+  assert.equal(await turned.getAttribute('aria-valuetext'), '15°')
+  await page.waitForTimeout(500)
   await page.screenshot({ path: join(folder, `smoke${kind ?? ''}-about.png`), fullPage: true })
   assert.ok((await (await fetch(`http://127.0.0.1:${port}/licences.txt`)).text()).includes('Open CASCADE'))
   assert.deepEqual([...asked], [`127.0.0.1:${port}`], 'it asked another address for something')

@@ -1,15 +1,48 @@
 @import '@fontsource-variable/instrument-sans/wdth.css';
-:root { color-scheme: dark; background: #0e0e0f; color: #dcdcde; font: 17px/1.55 'Instrument Sans Variable', system-ui, sans-serif }
+:root { color-scheme: dark; background: #161615; color: #d3d1ce; font: 17px/1.55 'Instrument Sans Variable', system-ui, sans-serif }
+* { box-sizing: border-box }
 body { margin: 0 }
-main { max-width: 640px; margin: 0 auto; padding: 28px 24px 96px }
-.mark { font-size: 20px; font-weight: 650; font-stretch: 84%; color: #ececec; text-decoration: none }
-h1 { font-size: clamp(34px, 7vw, 54px); line-height: 1.04; font-weight: 600; font-stretch: 82%; letter-spacing: -.02em; margin: 72px 0 20px; color: #f4f4f4; text-wrap: balance }
-h2 { font-size: 20px; font-weight: 600; margin: 48px 0 8px; color: #f4f4f4 }
-p, ul { margin: 0 0 14px }
+img { display: block; max-width: 100%; height: auto }
+.top, main, footer { width: min(1120px, 100% - 48px); margin-inline: auto }
+.top { display: flex; align-items: center; justify-content: space-between; padding: 20px 0 }
+.mark { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 650; color: #f4f2ef; text-decoration: none }
+h1, h2 { color: #f4f2ef; font-weight: 640; text-wrap: balance; margin: 0 }
+h1 { font-size: clamp(38px, 5.6vw, 66px); line-height: 1.03; letter-spacing: -.025em; font-stretch: 88% }
+h2 { font-size: 27px; line-height: 1.18; letter-spacing: -.01em; font-stretch: 94% }
+p, ul { margin: 0 0 12px; text-wrap: pretty }
 ul { padding-left: 1.1em }
 li { margin-bottom: 6px }
-a { color: inherit; text-underline-offset: 3px; text-decoration-color: #6d6d72 }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: #6b6864 }
 a:hover { text-decoration-color: currentColor }
-.button { display: inline-block; margin-top: 10px; padding: 11px 20px; border-radius: 9px; background: #f2c230; color: #171300; font-weight: 600; text-decoration: none }
-.button:hover { background: #ffd14a }
-:focus-visible { outline: 2px solid #f2c230; outline-offset: 3px; border-radius: 4px }
+:focus-visible { outline: 2px solid #ff6a00; outline-offset: 3px; border-radius: 4px }
+
+.opening { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); align-items: center; gap: 40px; padding: 44px 0 52px }
+.opening p { max-width: 34em; font-size: 19px; margin: 20px 0 26px }
+.button { display: inline-block; padding: 13px 24px; border-radius: 9px; background: #ff6a00; color: #1b0c00; font-weight: 640; text-decoration: none }
+.button:hover { background: #ff7d1f }
+.studio { width: 100%; border-radius: 12px; border: 1px solid #353433 }
+
+.step { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 10px 40px; align-items: baseline; padding-top: 72px }
+.step p { margin: 0 }
+.step img { grid-column: 1 / -1; width: 100%; margin-top: 16px; border-radius: 12px; border: 1px solid #353433; background: #202020 }
+
+.turning { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 40px; align-items: center; padding-top: 96px }
+.turning p { margin: 14px 0 0 }
+.turning iframe { display: block; width: 100%; aspect-ratio: 3 / 2.25; border: 0; border-radius: 12px; background: #202020 }
+
+.facts { display: grid; grid-template-columns: 1fr 1fr; gap: 52px 64px; padding: 100px 0 80px }
+.facts h2 { font-size: 21px; margin-bottom: 10px }
+footer { border-top: 1px solid #353433; padding: 28px 0 56px; font-size: 15px; color: #a9a6a2 }
+footer p { max-width: 76ch }
+
+@media (max-width: 760px) {
+  .top, main, footer { width: calc(100% - 36px) }
+  .opening { grid-template-columns: 1fr; padding: 22px 0 36px; gap: 0 }
+  .cube { grid-row: 1; width: 132px; margin: 0 0 18px -12px }
+  .opening p { font-size: 18px }
+  .studio { height: 330px; object-fit: cover; object-position: 44% 0 }
+  .step { grid-template-columns: 1fr; padding-top: 52px }
+  .step img { height: 150px; object-fit: cover; object-position: left; margin-top: 8px }
+  .turning { grid-template-columns: 1fr; gap: 20px; padding-top: 64px }
+  .facts { grid-template-columns: 1fr; gap: 36px; padding: 64px 0 48px }
+}
