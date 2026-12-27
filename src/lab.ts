@@ -4,11 +4,11 @@ import * as project from './core/project.ts'
 import * as materials from './core/materials.ts'
 import * as light from './core/light.ts'
 import type { Project } from './core/types.ts'
-import { saveProject, writeShape } from './io/file.ts'
+import { saveProject } from './io/file.ts'
 import type { Image } from './io/file.ts'
 import { openModel } from './io/open.ts'
 import type { Shape } from './io/shape.ts'
-import { CHIP_SIZE, chipScene } from './view/chip.ts'
+import { chipPicture, chipShapes } from './view/chip.ts'
 import { Stage } from './view/stage.ts'
 
 const shapes = new Map<string, Shape>()
@@ -48,18 +48,10 @@ const lab = {
   async file(p: Project): Promise<string> {
     return asAddress(new Blob([(await saveProject(p, { shapes, images })) as Uint8Array<ArrayBuffer>]))
   },
-  /** Everything the chip photographs need: the scene, and a way to take one. */
-  async chips(url: string) {
-    const p = await lab.open(url, 'chip.step')
-    const shape = shapes.get(Object.values(p.parts)[0]!.shape)!
-    const scene = chipScene(shape)
-    for (const [id, s] of scene.shapes) shapes.set(id, s)
-    return {
-      shape: () => asAddress(new Blob([writeShape(shape) as Uint8Array<ArrayBuffer>])),
-      async take(id: string, samples: number): Promise<string> {
-        return asAddress(await stage.take(scene.project(materials.preset(id)), { width: CHIP_SIZE, height: CHIP_SIZE, samples, transparent: true, type: 'image/png' }))
-      },
-    }
+  /** The photograph of a material of the library. */
+  async chip(id: string, samples: number): Promise<string> {
+    for (const [name, s] of chipShapes) shapes.set(name, s)
+    return asAddress(await chipPicture(materials.preset(id), (p, job) => stage.take(p, { ...job, samples, type: 'image/png' })))
   },
 }
 export type Lab = typeof lab

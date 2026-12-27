@@ -1,5 +1,5 @@
-// The small pictures of materials. The library's own were made beforehand; a changed material is photographed on the
-// same chip, by the same renderer, in a quiet moment.
+// The small pictures of materials. The library's own were made beforehand; a changed material is photographed in
+// the same scene, by the same renderer, in a quiet moment.
 import { signal } from '@preact/signals'
 import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
@@ -30,9 +30,9 @@ export function chipFor(m: Material | Preset, _inProject = false): string {
   return stand(m.color ?? '#c8c8c8')
 }
 
-/** Until the photograph is there: a plain chip in the right colour. */
+/** Until the photograph is there: a plain ball in the right colour. */
 function stand(color: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72"><rect x="4" y="4" width="64" height="64" rx="14" fill="${color}"/><circle cx="16" cy="16" r="4" fill="#151516"/><circle cx="40" cy="40" r="21" fill="#fff" fill-opacity=".08"/></svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72"><radialGradient id="g" cx=".36" cy=".3" r=".75"><stop stop-color="#fff" stop-opacity=".35"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-opacity=".5"/></radialGradient><circle cx="36" cy="36" r="33.5" fill="${color}"/><circle cx="36" cy="36" r="33.5" fill="url(#g)"/></svg>`
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 
