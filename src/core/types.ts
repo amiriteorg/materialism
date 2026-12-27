@@ -56,7 +56,7 @@ export interface Node {
   children: Node[]
 }
 
-export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'leather' | 'weave' | 'knit' | 'carbon' | 'hammered' | 'wood' | 'image' | 'skin'
+export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'leather' | 'weave' | 'knit' | 'carbon' | 'hammered' | 'pores' | 'wood' | 'image' | 'skin'
 
 /** The pictures that came with a 3D file, laid on with the model's own map. The material's values are multiplied with them. */
 export interface Skin {

@@ -24,7 +24,7 @@ function canvasOf(pixels: Uint8ClampedArray, size: number): Drawn {
 
 const tiles = new Map<string, { normal: Drawn; rough: Drawn; color?: Drawn }>()
 
-function tileFor(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): { normal: Drawn; rough: Drawn; color?: Drawn } {
+export function tileFor(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): { normal: Drawn; rough: Drawn; color?: Drawn } {
   const key = `${finish} ${across}`
   let found = tiles.get(key)
   if (!found) {

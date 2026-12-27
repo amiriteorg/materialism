@@ -16,6 +16,7 @@ import { LightMap } from './map.tsx'
 import * as icon from './icons.tsx'
 import { Bin, Close, Heart, Plus } from './icons.tsx'
 import { PICTURES } from './size.tsx'
+import { Strip } from './strip.tsx'
 
 function Head({ Icon, children, aside }: { Icon: () => JSX.Element; children: ComponentChildren; aside?: ComponentChildren }) {
   return (
@@ -37,6 +38,7 @@ const FINISHES: [Finish, string][] = [
   ['knit', 'Knitted'],
   ['carbon', 'Carbon fibre'],
   ['hammered', 'Hammered'],
+  ['pores', 'Pores'],
   ['wood', 'Wood'],
   ['image', 'A picture of my own'],
 ]
@@ -97,6 +99,7 @@ function MaterialSettings({ m }: { m: Material }) {
         <Slider label="Metal" value={m.metal} min={0} max={1} onInput={(metal) => set({ metal })} />
       </Section>
       <Section title="Texture" shut={m.finish === 'none'}>
+        <Strip m={m} />
         <Select
           label="Pattern"
           value={m.finish}

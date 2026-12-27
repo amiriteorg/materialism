@@ -5,7 +5,7 @@ import { sameCamera } from '../core/camera.ts'
 import { STYLES, sameGrade } from '../core/grade.ts'
 import { STUDIOS } from '../core/light.ts'
 import type { Place } from '../core/light.ts'
-import { FAMILIES } from '../core/materials.ts'
+import { FAMILIES, oftenFirst } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { clamp } from '../core/math.ts'
 import * as edit from '../core/project.ts'
@@ -109,13 +109,24 @@ function Materials() {
   const all = s.allPresets.value
   const text = find.value.trim().toLowerCase()
   const names = ['All', 'In use', ...(s.library.value.length > 0 ? ['Mine'] : []), ...FAMILIES]
-  const presets = all.filter((m) => (text ? `${m.name} ${m.family}`.toLowerCase().includes(text) : shown.value === 'All' || m.family === shown.value))
+  const presets = !text && shown.value === 'All' ? oftenFirst(all) : all.filter((m) => (text ? `${m.name} ${m.family}`.toLowerCase().includes(text) : m.family === shown.value))
+  // The material of a chosen part comes into view, unless somebody has moved the tray to look for another one
+  const left = useRef(0)
+  const chosen = s.chosenMaterial.value?.name
+  useEffect(() => {
+    const ul = list.current
+    const chip = ul?.querySelector<HTMLElement>('.chip[data-on]')
+    if (!ul || !chip || Math.abs(ul.scrollLeft - left.current) > 2) return
+    if (chip.offsetLeft >= ul.scrollLeft && chip.offsetLeft + chip.offsetWidth <= ul.scrollLeft + ul.clientWidth) return
+    left.current = Math.min(ul.scrollWidth - ul.clientWidth, Math.max(0, chip.offsetLeft - ul.clientWidth / 2))
+    ul.scrollTo({ left: left.current, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }, [chosen, s.chosenParts.value.join()])
   return (
     <div class="tray materials">
       <nav class="tabs" aria-label="Kinds of material">
         <h2>Materials</h2>
         {names.map((n) => (
-          <button type="button" key={n} aria-pressed={!text && shown.value === n} onClick={() => { shown.value = family.value = n; find.value = ''; list.current?.scrollTo({ left: 0 }) }}>
+          <button type="button" key={n} aria-pressed={!text && shown.value === n} onClick={() => { shown.value = family.value = n; find.value = ''; left.current = 0; list.current?.scrollTo({ left: 0 }) }}>
             {n}
           </button>
         ))}

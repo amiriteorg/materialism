@@ -33,6 +33,13 @@ export interface Preset extends Values {
   family: string
 }
 
+/** What people reach for most, as different as can be. They come right after one's own when all materials are shown. */
+const OFTEN = ['oak-natural', 'walnut', 'ash', 'aluminium-brushed', 'steel-satin', 'chrome', 'anodised-graphite', 'rubber-black', 'anodised-orange', 'copper', 'glass-clear', 'ceramic-matt', 'leather-tan', 'plastic-white', 'plastic-black']
+export const oftenFirst = (list: Preset[]): Preset[] => {
+  const place = (m: Preset): number => (m.family === 'Mine' ? -1 : OFTEN.includes(m.id) ? OFTEN.indexOf(m.id) : OFTEN.length)
+  return [...list].sort((a, b) => place(a) - place(b))
+}
+
 export const FAMILIES = ['Metal', 'Plastic', 'Paint', 'Rubber', 'Glass', 'Leather and cloth', 'Wood and paper', 'Stone and ceramic', 'Light'] as const
 
 // The reflections of bare metals, the colours of clear plastics and the refraction of glass, amber and plastics are
@@ -135,9 +142,9 @@ export const PRESETS: Preset[] = [
   wood('card-kraft', 'Brown card', hex([0.351, 0.208, 0.11]), { finish: 'grain', finishSize: 12, finishDepth: 0.25, rough: 0.85, edge: 0 }),
 
   stone('porcelain', 'Porcelain', hex([0.745, 0.745, 0.723]), 0.06, { soft: 0.3, softDepth: 1.5 }),
-  stone('ceramic-matt', 'Matt glaze', '#d8cfc0', 0.55, { finish: 'hammered', finishSize: 34, finishDepth: 0.15 }),
-  stone('terracotta', 'Terracotta', hex([0.555, 0.212, 0.11]), 0.95, { finish: 'grain', finishSize: 16, finishDepth: 0.35 }),
-  stone('concrete', 'Concrete', '#a3a29e', 0.85, { finish: 'grain', finishSize: 40, finishDepth: 0.6 }),
+  stone('ceramic-matt', 'Matt glaze', '#d8cfc0', 0.42, { coat: 0.25, coatRough: 0.3, finish: 'grain', finishSize: 60, finishDepth: 0.06 }),
+  stone('terracotta', 'Terracotta', hex([0.555, 0.212, 0.11]), 0.95, { finish: 'pores', finishSize: 60, finishDepth: 0.3 }),
+  stone('concrete', 'Concrete', '#a3a29e', 0.85, { finish: 'pores', finishSize: 110, finishDepth: 0.5 }),
   stone('black-stone', 'Black stone, polished', '#141416', 0.08),
 
   { id: 'glow-white', name: 'White light', family: 'Light', color: '#ffffff', rough: 0.5, glow: 6 },
@@ -207,7 +214,7 @@ export function cleanMaterial(raw: unknown): Material {
   return out as unknown as Material
 }
 
-export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'leather', 'weave', 'knit', 'carbon', 'hammered', 'wood', 'image', 'skin'] as const
+export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'leather', 'weave', 'knit', 'carbon', 'hammered', 'pores', 'wood', 'image', 'skin'] as const
 
 export const SKIN_PICTURES = ['color', 'rough', 'metal', 'relief', 'glow'] as const
 

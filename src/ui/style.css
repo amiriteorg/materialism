@@ -250,6 +250,7 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .foot .text { min-height: 34px; gap: 12px; text-decoration: none }
 .foot .text:hover { text-decoration: underline; text-decoration-color: var(--dim) }
 .under { padding: 12px 2px; border-bottom: 1px solid var(--line) }
+.strip { display: block; width: 100%; height: 46px; border-radius: 7px; margin: 2px 0 6px }
 .warmth { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-top: 4px }
 .warmth button { text-align: center; font-size: 12px; color: var(--dim); border-radius: 7px; padding: 4px 0 }
 .warmth button::before { content: ''; display: block; height: 22px; border-radius: 6px; margin: 0 0 4px; background: var(--white) }
@@ -290,7 +291,7 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .tabs [aria-pressed='true'] { background: #474645 }
 .tabs .find { margin-left: auto; width: 224px; flex: none; position: sticky; right: 0; background: var(--wall); box-shadow: 0 0 0 10px var(--wall) }
 .chips, .tiles { flex: 1; min-height: 0; display: flex; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--track) transparent }
-.chips { gap: 8px; padding: 10px 18px 0 }
+.chips { gap: 8px; padding: 10px 18px 0; position: relative }
 .chip { position: relative; flex: none; width: 96px }
 .chip button:first-child { display: grid; justify-items: center; gap: 5px; width: 100%; cursor: grab; touch-action: pan-x; border-radius: 9px }
 .chip img { width: 90px; height: 90px; border-radius: 9px; padding: 3px; transition: transform .18s cubic-bezier(.2, .8, .3, 1) }
@@ -410,7 +411,7 @@ progress::-moz-progress-bar { background: var(--orange) }
   .tray.film { grid-template-columns: 1fr; padding: 14px }
   .file { padding: 0 4px }
   .mark { border: 0; padding-right: 0; margin-right: 4px }
-  .tabs .find { position: static; box-shadow: none }
+  .tabs .find { position: relative; right: auto; box-shadow: none }
   .corner { top: 10px }
   .corner.left { left: 10px }
   .corner.right { right: 10px }

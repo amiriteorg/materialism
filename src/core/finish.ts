@@ -188,6 +188,20 @@ const PATTERNS: Record<Exclude<Finish, 'none' | 'image' | 'skin'>, Pattern> = {
       return { h: clamp(a * a * 0.9, 0, 1), r: 1 }
     },
   },
+  pores: {
+    size: 1024,
+    relief: 0.006,
+    at: (u, v) => {
+      // Cement or clay: cloudy, a little rough, and here and there a small hole where a bubble was
+      const cloud = noise(u * 3, v * 3, 3, 3, 60) * 0.5 + noise(u * 8, v * 8, 8, 8, 61) * 0.3 + noise(u * 24, v * 24, 24, 24, 62) * 0.2
+      const [far, , id] = cells(u * 22, v * 22, 22, 63)
+      const wide = id > 0.72 ? 0.05 + (id - 0.72) * 0.75 : 0
+      const hole = wide > 0 ? 1 - smooth(clamp(far / wide, 0, 1)) : 0
+      const sand = noise(u * 180, v * 180, 180, 180, 64)
+      const c = (0.8 + 0.34 * cloud) * (1 - 0.45 * hole) * (0.97 + 0.06 * sand)
+      return { h: clamp(0.9 - hole * 0.9 + sand * 0.1, 0, 1), c: [c, c, c] }
+    },
+  },
   wood: {
     size: 1024,
     relief: 0.003,
