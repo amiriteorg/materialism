@@ -39,6 +39,16 @@ test('a new file names the project, and its parts begin with a material that fit
   assert.equal(hintFor({ name: 'Ledge' }), null)
 })
 
+test('all screws of one kind can be chosen at once', () => {
+  const { p, id } = start(['Foot 1', 'Foot 2', 'M3 x 5', 'M3 x 10', 'Nut', 'nut.002', 'Plate'])
+  p.parts[id('M3 x 10')]!.shape = 'long'
+  const all = (name: string): string[] => edit.alike(p, id(name), (shape) => (shape === 'long' ? 90 : 40)).map((x) => p.parts[x]!.name)
+  assert.deepEqual(all('Foot 2'), ['Foot 1', 'Foot 2'])
+  assert.deepEqual(all('M3 x 5'), ['M3 x 5'])
+  assert.deepEqual(all('Nut'), ['Nut', 'nut.002'])
+  assert.deepEqual(all('Plate'), ['Plate'])
+})
+
 test('parts with the same material change together, until one is taken out', () => {
   let { p, id } = start()
   const both = [id('Panel A'), id('Panel B')]
@@ -251,7 +261,7 @@ test('the sample STEP file has its 26 parts, upright and in millimetres', { time
   assert.equal(tree.reduce((s, n) => s + count(n), 0), 26)
 })
 
-test('solids without a name of their own are one part, and a coloured face is a part of its own', () => {
+test('solids without a name of their own are one part, ones with a name are parts, and a coloured face is a part of its own', () => {
   const mesh = (name: string, x: number, faces: { first: number; last: number; color: number[] | null }[]) => ({
     name,
     color: [0.5, 0.5, 0.5],
@@ -265,6 +275,12 @@ test('solids without a name of their own are one part, and a coloured face is a 
   assert.deepEqual(a.parts.map((p) => p.name), ['Lid', 'Body', 'Body, colour 2'])
   assert.equal(a.parts[0]!.shape.indices.length, 12)
   assert.equal(a.parts[2]!.color, '#ff0000')
+  // Screws have a name of their own: each is a part. "SOLID" is what the format calls a thing without a name
+  const b = arrange(
+    { success: true, root: { name: '', meshes: [3], children: [{ name: 'Lid\r_2', meshes: [0, 1, 2], children: [] }] }, meshes: [mesh('Scr\rew', 0, plain), mesh('Scr\rew', 5, plain), mesh('SOLID', 9, plain), mesh('', 20, plain)] },
+    'pump',
+  )
+  assert.deepEqual(b.parts.map((p) => p.path.join('/')), ['Lid_2/Screw', 'Lid_2/Screw', 'Lid_2/Lid_2', 'pump'])
   // Z is up in CAD files, Y is up here
   assert.deepEqual([...a.parts[0]!.shape.positions.subarray(9, 12)].map((x) => x + 0), [0, 1, 0])
 })

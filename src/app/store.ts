@@ -226,7 +226,8 @@ async function readImages(list: Iterable<Image>): Promise<void> {
 
 async function readPicture(i: Image): Promise<ImageBitmap> {
   const blob = new Blob([i.bytes.slice()], { type: i.type })
-  if (!/svg/.test(i.type)) return createImageBitmap(blob)
+  // The numbers of a picture that belongs to a model are used as they are, without a colour profile
+  if (!/svg/.test(i.type)) return createImageBitmap(blob, i.id.startsWith('skin') ? { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } : {})
   // A vector logo is drawn large, so that it stays sharp in print
   const url = URL.createObjectURL(blob)
   try {
@@ -283,6 +284,8 @@ export async function addImage(file: File): Promise<string> {
 
 function take(opened: Opened): void {
   for (const s of opened.shapes) assets.shapes.set(s.id, s)
+  for (const i of opened.images ?? []) assets.images.set(i.id, i)
+  if (opened.images?.length) void readImages(opened.images)
 }
 
 const PICTURES = ['png', 'jpg', 'jpeg', 'webp', 'svg', 'avif', 'gif']
@@ -315,7 +318,7 @@ async function addModel(file: File, beside: Map<string, File>): Promise<void> {
     const first = Object.keys(project.value.parts).length === 0 || sample.value
     if (sample.value) reset(edit.newProject(), assets)
     take(opened)
-    change(edit.addFile(project.value, opened.file, opened.parts, opened.tree))
+    change(edit.addFile(project.value, opened.file, opened.parts, opened.tree, opened.materials))
     sample.value = false
     if (first) {
       frameAll()
@@ -343,7 +346,7 @@ export async function updateModel(id: string, file: File): Promise<void> {
     })
     const match = matchParts(known, incoming)
     take(opened)
-    change(edit.updateFile(p, id, opened.parts, opened.tree, match))
+    change(edit.updateFile(p, id, opened.parts, opened.tree, match, opened.materials))
     const fresh = match.ids.filter((x) => x === null).length
     const kept = match.ids.length - fresh
     const news = [`${kept} ${kept === 1 ? 'part keeps its' : 'parts keep their'} material`, ...(fresh ? [`${fresh} new`] : []), ...(match.gone.length ? [`${match.gone.length} gone`] : []), ...(match.renamed.length ? [`${match.renamed.length} renamed`] : [])]
@@ -404,6 +407,7 @@ export async function openSample(): Promise<void> {
     if (!answer.ok) throw new Error('The sample could not be loaded.')
     const { project: p, assets: a } = await openProject(new Uint8Array(await answer.arrayBuffer()))
     reset(p, a)
+    filed = edits
     sample.value = true
   })
 }
@@ -426,6 +430,12 @@ export function give(blob: Blob, name: string): void {
 
 // The browser keeps the project, so that closing the tab loses nothing
 
+interface About {
+  /** Whether it is saved in a file as it is. */
+  filed: boolean
+  sample: boolean
+}
+
 let timer: ReturnType<typeof setTimeout> | undefined
 let written = 0
 function soon(): void {
@@ -434,11 +444,12 @@ function soon(): void {
 }
 async function keepNow(): Promise<void> {
   const mark = changed
-  if (mark === written || sample.value) return
+  // The sample as it comes doesn't take the place of a project. One that somebody has worked on does
+  if (mark === written || (sample.value && edits === filed)) return
   try {
-    const same = edits === filed
+    const about: About = { filed: edits === filed, sample: sample.value }
     await keep('project', await saveProject(project.value, assets))
-    await keep('filed', same)
+    await keep('about', about)
     written = mark
   } catch {
     // A full disk or a private window. Saving to a file still works
@@ -461,7 +472,9 @@ async function begin(): Promise<void> {
       const { project: p, assets: a } = await openProject(last)
       if (Object.keys(p.parts).length > 0) {
         reset(p, a)
-        filed = (await kept<boolean>('filed').catch(() => false)) ? edits : -1
+        const about = await kept<About>('about').catch(() => undefined)
+        filed = about?.filed ? edits : -1
+        sample.value = about?.sample ?? false
         return
       }
     } catch {

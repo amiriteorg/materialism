@@ -67,7 +67,7 @@ interface Pattern {
   at: (u: number, v: number) => Point
 }
 
-const PATTERNS: Record<Exclude<Finish, 'none' | 'image'>, Pattern> = {
+const PATTERNS: Record<Exclude<Finish, 'none' | 'image' | 'skin'>, Pattern> = {
   brushed: {
     size: 512,
     relief: 0.0045,
@@ -193,7 +193,7 @@ const PATTERNS: Record<Exclude<Finish, 'none' | 'image'>, Pattern> = {
 }
 
 /** Calculates a tile. `across` turns the pattern by a quarter. */
-export function makeTile(finish: Exclude<Finish, 'none' | 'image'>, across = false): Tile {
+export function makeTile(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across = false): Tile {
   const { size, relief, at } = PATTERNS[finish]
   const heights = new Float32Array(size * size)
   const rough = new Uint8ClampedArray(size * size * 4)

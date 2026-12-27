@@ -151,7 +151,7 @@ export class Stage {
       s = new Surface()
       this.surfaces.set(m.id, s)
     }
-    s.set(m, m.image ? this.library.image(m.image) : undefined)
+    s.set(m, this.library.image)
     return s
   }
 
@@ -159,7 +159,7 @@ export class Stage {
     const look = lookOf(p)
     const hidden = new Set(look.hidden)
     const tried = new Set(passing.trying?.parts)
-    if (passing.trying) this.trying.set(passing.trying.material, passing.trying.material.image ? this.library.image(passing.trying.material.image) : undefined)
+    if (passing.trying) this.trying.set(passing.trying.material, this.library.image)
     const meshes: Mesh[] = []
     this.bounds = emptyBox()
     for (const part of Object.values(p.parts)) {

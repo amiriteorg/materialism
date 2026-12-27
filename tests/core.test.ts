@@ -276,7 +276,7 @@ test('a broken material from a file becomes a sound one', () => {
 
 test('each pattern repeats without a seam, sideways and upwards', () => {
   for (const finish of FINISHES) {
-    if (finish === 'none' || finish === 'image') continue
+    if (finish === 'none' || finish === 'image' || finish === 'skin') continue
     const t = makeTile(finish)
     // The step across the edge of the tile is no larger than the steps inside it
     const at = (x: number, y: number, k: number): number => t.normal[(y * t.size + x) * 4 + k]!

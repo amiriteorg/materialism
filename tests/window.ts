@@ -1,8 +1,9 @@
-// Does the ten jobs of PLAN.md in the real program, with mouse and keyboard, in the Chrome on this computer:
+// Does the jobs of README.md in the real program, with mouse and keyboard, in the Chrome on this computer:
 // npm run test:window [-- folder [job ...]]. It needs a graphics card, so it isn't part of `npm test`.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { crc32, deflateSync } from 'node:zlib'
 import { join } from 'node:path'
 import type { Download, Page } from 'playwright-core'
 import { openPage } from '../scripts/browser.ts'
@@ -101,6 +102,50 @@ const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: numbe
     { data: bytes.toString('base64'), places },
   )
 
+/** A PNG of 256 by 256 points, from a function of the place. */
+function png(at: (x: number, y: number) => [number, number, number]): Buffer {
+  const n = 256
+  const rows = Buffer.alloc(n * (n * 3 + 1))
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) rows.set(at((x + 0.5) / n, (y + 0.5) / n).map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255)), y * (n * 3 + 1) + 1 + x * 3)
+  const chunk = (name: string, data: Buffer): Buffer => {
+    const out = Buffer.alloc(12 + data.length)
+    out.writeUInt32BE(data.length, 0)
+    out.write(name, 4, 'latin1')
+    data.copy(out, 8)
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length)
+    return out
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(n, 0)
+  head.writeUInt32BE(n, 4)
+  head.set([8, 2, 0, 0, 0], 8)
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+
+/** A plate of 100 mm that stands upright and looks towards the viewer, as a GLB with pictures. */
+function plate(pictures: Buffer[], material: object): Buffer {
+  const numbers = [Float32Array.of(-0.05, 0, 0, 0.05, 0, 0, 0.05, 0.1, 0, -0.05, 0.1, 0), Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1), Float32Array.of(0, 1, 1, 1, 1, 0, 0, 0), Uint32Array.of(0, 1, 2, 0, 2, 3)]
+  const pieces = [...numbers.map((a) => Buffer.from(a.buffer)), ...pictures].map((b) => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)]))
+  let at = 0
+  const views = pieces.map((b) => ({ buffer: 0, byteOffset: (at += b.length) - b.length, byteLength: b.length }))
+  const json = {
+    asset: { version: '2.0' },
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'Plate' }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [-0.05, 0, 0], max: [0.05, 0.1, 0] }, { bufferView: 1, componentType: 5126, count: 4, type: 'VEC3' }, { bufferView: 2, componentType: 5126, count: 4, type: 'VEC2' }, { bufferView: 3, componentType: 5125, count: 6, type: 'SCALAR' }],
+    materials: [material],
+    textures: pictures.map((_, source) => ({ source })),
+    images: pictures.map((_, i) => ({ bufferView: numbers.length + i, mimeType: 'image/png' })),
+    buffers: [{ byteLength: at }],
+    bufferViews: views,
+  }
+  const text = Buffer.from(JSON.stringify(json))
+  const words = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 32)])
+  const head = (...n: number[]): Buffer => Buffer.from(Uint32Array.from(n).buffer)
+  return Buffer.concat([head(0x46546c67, 2, 28 + words.length + at, words.length, 0x4e4f534a), words, head(at, 0x004e4942), ...pieces])
+}
+
 const jobs: [string, () => Promise<void>][] = [
   [
     'open: a STEP file with its parts, and a newer version of it that keeps the materials',
@@ -135,6 +180,62 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok(size[0]! > 5, `The boxes are ${size} mm`)
       await settle()
       await shot('1-mesh')
+      await sampleAgain()
+    },
+  ],
+  [
+    'skin: the pictures of a GLB file lie the right way round, and its relief is lit from the right side',
+    async () => {
+      // Red, green, blue and grey corners, and four buttons that stand out
+      const color = png((x, y) => (y < 0.5 ? (x < 0.5 ? [0.8, 0.1, 0.1] : [0.1, 0.6, 0.1]) : x < 0.5 ? [0.1, 0.1, 0.8] : [0.5, 0.5, 0.5]))
+      const relief = png((x, y) => {
+        const [dx, dy] = [((x * 2) % 1) - 0.5, 0.5 - ((y * 2) % 1)]
+        const r = Math.hypot(dx, dy) / 0.35
+        const lean = r < 1 ? 0.75 * r : 0
+        const l = Math.hypot(dx, dy) || 1
+        return [0.5 + (dx / l) * lean * 0.5, 0.5 + (dy / l) * lean * 0.5, 0.5 + Math.sqrt(1 - lean * lean) * 0.5]
+      })
+      const matt = png(() => [1, 0.9, 0])
+      const glb = plate([color, relief, matt], { name: 'Enamel', pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicRoughnessTexture: { index: 2 } }, normalTexture: { index: 1 } })
+      // The same plate as an OBJ file, which has its picture beside it and counts from the bottom
+      const obj = 'mtllib plate.mtl\no Plate\nv -50 0 0\nv 50 0 0\nv 50 100 0\nv -50 100 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nusemtl Enamel\nf 1/1/1 2/2/1 3/3/1 4/4/1\n'
+      const text = (name: string, content: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) })
+      for (const [kind, files] of [
+        ['obj', [text('plate.obj', obj), text('plate.mtl', 'newmtl Enamel\nKd 1 1 1\nmap_Kd plate.png\n'), { name: 'plate.png', mimeType: 'image/png', buffer: color }]],
+        ['glb', [{ name: 'plate.glb', mimeType: 'model/gltf-binary', buffer: glb }]],
+      ] as const) {
+        await menu('New project')
+        await give(() => button('Open').click(), [...files])
+        await page.waitForFunction(() => document.querySelectorAll('.part').length === 1, undefined, { timeout: 30000 })
+        assert.equal(await materialOf('Plate'), 'Enamel')
+        // Straight from the front, with one lamp above
+        await store(`return Promise.all([import('/src/core/project.ts'), import('/src/core/light.ts')]).then(([e, l]) => {
+          let p = s.project.value
+          p = e.changeLight(p, { lamps: [{ ...l.newLamp({ turn: 0, height: 80 }), width: 60, tall: 30, power: 6 }], ambient: 0.1, tone: 'true' })
+          p = e.setPicture({ ...p, camera: { ...p.camera, position: [0, 50, 600], target: [0, 50, 0], lens: 85 } }, { width: 600, height: 400, format: 'png' })
+          s.change(p)
+        })`)
+        await settle()
+        await shot(`1-skin-${kind}`)
+        await button('Save picture').click()
+        await page.getByText('Good', { exact: true }).click()
+        const picture = await saved(() => button('Save the picture').click())
+        // Above and below the middle of each button. 100 mm are this much of the picture's height
+        const mm = (24 / 85) * 600
+        const places = [[-1, 1], [1, 1], [-1, -1], [1, -1]].flatMap(([x, y]) => [0.6, -0.6].map((up): [number, number] => [0.5 + (x! * 25) / (mm * 1.5), 0.5 - (y! * 25 + up * 17.5) / mm]))
+        const colors = (await look(picture.bytes, places)).colors.map((c) => c.slice(0, 3))
+        const most = (c: number[]): number => c.indexOf(Math.max(...c))
+        const said = `${kind}: ${colors.map((c) => c.join(' ')).join(' | ')}`
+        assert.deepEqual([0, 2, 4].map((i) => most(colors[i]!)), [0, 1, 2], `The colours lie in the wrong corners, ${said}`)
+        if (kind === 'glb') for (let i = 0; i < 8; i += 2) assert.ok(Math.max(...colors[i]!) > Math.max(...colors[i + 1]!) * 1.15, `The upper side of a button has to be brighter, ${said}`)
+      }
+      // They are in the project's file too
+      const kept = await saved(() => button('Save project').click())
+      await menu('New project')
+      await give(() => button('Open').click(), [{ name: kept.name, mimeType: 'application/zip', buffer: kept.bytes }])
+      await page.waitForFunction(() => document.querySelectorAll('.part').length === 1, undefined, { timeout: 30000 })
+      const pictures = await store<string>("return new Promise((ok) => setTimeout(() => { const k = Object.values(s.project.value.materials)[0].skin; ok(['color', 'rough', 'metal', 'relief'].map((x) => s.shelf.image(k[x])?.width).join()) }, 500))")
+      assert.equal(pictures, '256,256,256,256')
       await sampleAgain()
     },
   ],

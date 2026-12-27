@@ -1,0 +1,38 @@
+# Materialism
+
+A studio for product pictures in the browser, made to be an open alternative to KeyShot. Read `README.md` first: it says what
+the program does and what it can't do.
+
+## Rules a change must not break
+
+- **Clean room.** Never read, unpack or copy KeyShot's program, files, pictures or wording. Its public manual may tell you what
+  a job is, not how a screen looks. Its name only appears in `README.md`.
+- **Files stay on the computer.** The program asks no other address for anything. `vite.config.ts` writes that into every
+  page as a security policy, and `npm run test:build` fails when something breaks it.
+- **The project file stays readable.** `src/core/types.ts` is its format, `src/io/file.ts` reads it. An older file has to open. A
+  value that is new gets a normal value in `newProject` or `cleanMaterial`.
+- **Every step can be undone,** and nothing that a person made goes away without a question or an Undo.
+- No new library without a measured need. We have six, with the typeface.
+- Changes in MuTracer go through `build-patches.ts`: small, exact, with the reason. Offer them to MuTracer as well.
+- `README.md` says what is measured, when and on what. Measure again before you change a number.
+
+## Where things are
+
+- `src/core/`: plain data and functions, without a browser: the project, materials, light, camera, film, matching of parts.
+  Lengths are mm, angles degrees, colours sRGB as `#rrggbb`, and Y points up.
+- `src/io/`: reading and writing files. CAD files are read in a worker.
+- `src/view/`: from the project to MuTracer's scene.
+- `src/app/`: the state of the window (`store.ts`) and everything that takes time.
+- `src/ui/`: what one sees, in Preact.
+- `samples/`: the radio and the chip as CAD files, with the programs that make them (CadQuery).
+- `public/`: finished files that go out as they are. `scripts/chips.ts` and `scripts/sample.ts` make the ones in `chips/` and `samples/`.
+- `lab.html` and `src/lab.ts`: a page for scripts. It isn't in the build.
+
+## Checks
+
+- `npm run check` for types and logic, a few seconds.
+- `npm run test:window -- folder [job ...]` does the jobs in the Chrome on this computer and puts pictures into the folder. Look at them.
+- `npm run test:build` tries the finished files. `node tests/build.ts folder webgl` does the same without WebGPU.
+- `node scripts/look.ts folder steps.js 1280 720` opens the program, runs your steps and takes pictures.
+
+A change to the look needs a picture at 1440, 1024 and 390 points wide.

@@ -13,7 +13,7 @@ async function load(base: string): Promise<Occt> {
 }
 
 self.onmessage = async (event: MessageEvent<CadRequest>) => {
-  const { bytes, kind, angle, base } = event.data
+  const { bytes, kind, name, angle, base } = event.data
   try {
     library ??= load(base)
     const occt = await library
@@ -21,7 +21,7 @@ self.onmessage = async (event: MessageEvent<CadRequest>) => {
     const read = { step: occt.ReadStepFile, iges: occt.ReadIgesFile, brep: occt.ReadBrepFile }[kind]
     const result = read.call(occt, bytes, options)
     if (!result.success) throw new Error('OpenCascade could not read this file.')
-    const answer = arrange(result)
+    const answer = arrange(result, name)
     if (answer.parts.length === 0) throw new Error('There are no solid parts or surfaces in this file.')
     const buffers = answer.parts.flatMap((p) => [p.shape.positions.buffer, p.shape.normals.buffer, p.shape.indices.buffer, ...(p.shape.faces ? [p.shape.faces.buffer] : [])])
     self.postMessage({ ok: true, ...answer } satisfies CadAnswer, buffers)

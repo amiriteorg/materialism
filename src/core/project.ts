@@ -4,7 +4,7 @@ import { STUDIOS } from './light.ts'
 import { cleanMaterial, fromColor, fromPreset, preset } from './materials.ts'
 import type { Preset } from './materials.ts'
 import type { Match } from './parts.ts'
-import { hintFor } from './parts.ts'
+import { hintFor, withoutNumber } from './parts.ts'
 import type { Camera, Film, Label, Lamp, Light, Look, Material, ModelFile, Node, Part, Picture, Project, Shot } from './types.ts'
 
 export function newProject(name = 'Untitled'): Project {
@@ -75,6 +75,20 @@ export function changeMaterial(p: Project, id: string, change: Partial<Material>
 }
 
 /** Gives some parts a copy of their material, so that they can change without the others. */
+/**
+ * The parts of the same file that are the same thing, such as all M3 screws: the same name, or names that only end in
+ * another number and shapes with as many triangles ("Foot 1" and "Foot 2", but not "M3 x 5" and "M3 x 10").
+ */
+export function alike(p: Project, id: string, triangles: (shape: string) => number): string[] {
+  const one = p.parts[id]
+  if (!one) return []
+  const stem = (name: string): string => withoutNumber(name).replace(/\s*\d+$/, '')
+  const size = triangles(one.shape)
+  return Object.values(p.parts)
+    .filter((x) => x.file === one.file && (withoutNumber(x.name) === withoutNumber(one.name) || (stem(x.name) === stem(one.name) && triangles(x.shape) === size)))
+    .map((x) => x.id)
+}
+
 export function separate(p: Project, parts: string[]): Project {
   const from = materialOf(p, parts[0] ?? '')
   if (!from) return p
@@ -94,21 +108,24 @@ export function hideParts(p: Project, parts: string[], hidden: boolean): Project
 
 export interface NewPart extends Omit<Part, 'id' | 'file'> {
   id?: string
+  /** The material that the file has for it: a key of `materials`. */
+  material?: string
 }
 
 /** Adds a file. `tree` names its parts by their place in `parts`. */
-export function addFile(p: Project, file: ModelFile, parts: NewPart[], tree: Node[]): Project {
-  const made = parts.map((part) => ({ ...part, id: part.id ?? newId('p'), file: file.id }))
+export function addFile(p: Project, file: ModelFile, parts: NewPart[], tree: Node[], own: Record<string, Material> = {}): Project {
+  const made = parts.map(({ material: _, ...part }) => ({ ...part, id: part.id ?? newId('p'), file: file.id }))
   const materials = { ...p.materials }
   const first: Record<string, string> = {}
   // Parts with the same colour or the same kind of name share a material, as a person would do it
   const shared = new Map<string, string>()
-  for (const part of made) {
-    const hint = hintFor(part)
-    const key = hint ?? `color ${part.color ?? '#b9babb'}`
+  for (const [i, part] of made.entries()) {
+    const brought = own[parts[i]!.material ?? '']
+    const hint = brought ? null : hintFor(part)
+    const key = brought ? `own ${parts[i]!.material}` : (hint ?? `color ${part.color ?? '#b9babb'}`)
     let id = shared.get(key)
     if (!id) {
-      const m = hint ? fromPreset(preset(hint)) : fromColor(part.color ?? '#b9babb')
+      const m = brought ?? (hint ? fromPreset(preset(hint)) : fromColor(part.color ?? '#b9babb'))
       const known = Object.values(materials).find((x) => sameMaterial(x, m))
       id = known?.id ?? m.id
       if (!known) materials[m.id] = m
@@ -129,7 +146,7 @@ export function addFile(p: Project, file: ModelFile, parts: NewPart[], tree: Nod
 }
 
 /** Swaps a file for a newer version of it. Known parts keep their material, labels, moves and visibility in every look. */
-export function updateFile(p: Project, file: string, parts: NewPart[], tree: Node[], match: Match): Project {
+export function updateFile(p: Project, file: string, parts: NewPart[], tree: Node[], match: Match, own: Record<string, Material> = {}): Project {
   const old = p.files.find((f) => f.id === file)
   if (!old) return p
   const kept = parts.map((part, i) => ({ ...part, id: match.ids[i] ?? newId('p') }))
@@ -141,7 +158,16 @@ export function updateFile(p: Project, file: string, parts: NewPart[], tree: Nod
     parts: rest,
     tree: p.tree.filter((n) => !holds(n, (id) => p.parts[id]?.file === file)),
   }
-  const added = addFile({ ...without, materials: p.materials }, old, kept, tree)
+  const added = addFile({ ...without, materials: p.materials }, old, kept, tree, own)
+  // A material with the pictures of the old file gets the ones of the new file. Its other values stay
+  for (const part of kept) {
+    const fresh = own[part.material ?? '']?.skin
+    if (!fresh) continue
+    for (const l of p.looks) {
+      const m = added.materials[l.assign[part.id] ?? '']
+      if (m?.skin) added.materials[m.id] = { ...m, skin: fresh }
+    }
+  }
   const known = new Set(kept.flatMap((k, i) => (match.ids[i] ? [k.id] : [])))
   const looks = added.looks.map((l, n) => ({
     ...l,

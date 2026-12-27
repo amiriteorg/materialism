@@ -7,7 +7,7 @@ import { ENDING } from '../io/file.ts'
 import { MODELS } from '../io/open.ts'
 
 /** Everything that can be opened: models, projects, pictures for labels and pictures of light. */
-export const ACCEPT = [...MODELS.map((m) => `.${m}`), ENDING, '.bin', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.hdr', '.exr'].join(',')
+export const ACCEPT = [...MODELS.map((m) => `.${m}`), ENDING, '.bin', '.mtl', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.hdr', '.exr'].join(',')
 
 export function Section({ title, children, aside }: { title: string; children: ComponentChildren; aside?: ComponentChildren }) {
   return (

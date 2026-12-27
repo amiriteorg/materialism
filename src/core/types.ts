@@ -55,7 +55,24 @@ export interface Node {
   children: Node[]
 }
 
-export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'leather' | 'weave' | 'knit' | 'carbon' | 'hammered' | 'wood' | 'image'
+export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'leather' | 'weave' | 'knit' | 'carbon' | 'hammered' | 'wood' | 'image' | 'skin'
+
+/** The pictures that came with a 3D file, laid on with the model's own map. The material's values are multiplied with them. */
+export interface Skin {
+  color?: string
+  /** Green is the roughness, as glTF has it. */
+  rough?: string
+  /** Blue is the metal. It can be the same picture. */
+  metal?: string
+  relief?: string
+  glow?: string
+  /** The colour picture has holes in it. */
+  holes?: boolean
+  /** Whether the pictures begin at the bottom. In glTF they begin at the top. */
+  bottomUp: boolean
+  scale?: [number, number]
+  offset?: [number, number]
+}
 
 export interface Material {
   id: string
@@ -93,6 +110,8 @@ export interface Material {
   finishAngle: number
   /** A picture for the finish 'image'. */
   image?: string
+  /** The pictures for the finish 'skin'. */
+  skin?: Skin
   /** 'box' lays the pattern on from six sides at its real size. 'uv' uses the model's own map. */
   mapping: 'box' | 'uv'
 }

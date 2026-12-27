@@ -34,6 +34,7 @@ function MaterialSettings({ m }: { m: Material }) {
   const others = edit.partsWith(p, m.id)
   const chosen = s.chosenParts.value
   const shares = others.length > chosen.length
+  const alike = chosen.length === 1 ? edit.alike(p, chosen[0]!, (shape) => s.shapeOf(shape)?.indices.length ?? 0) : []
   return (
     <>
       <div class="subject">
@@ -45,6 +46,11 @@ function MaterialSettings({ m }: { m: Material }) {
             {shares && (
               <button type="button" class="text" title="Changes stay on the chosen parts from now on" onClick={() => s.change(edit.separate(p, chosen))}>
                 Change only {chosen.length === 1 ? 'this part' : `these ${chosen.length}`}
+              </button>
+            )}
+            {alike.length > 1 && (
+              <button type="button" class="text" title={`All parts called ${p.parts[chosen[0]!]!.name}`} onClick={() => s.choose(alike)}>
+                Choose all {alike.length} like it
               </button>
             )}
             <button type="button" class="text" onClick={() => s.keepMaterial(m)}>
@@ -68,7 +74,7 @@ function MaterialSettings({ m }: { m: Material }) {
         <Select
           label="Pattern"
           value={m.finish}
-          options={FINISHES}
+          options={m.skin ? [...FINISHES, ['skin', 'Pictures from the file']] : FINISHES}
           onChange={(finish) => {
             if (finish !== 'image') return set({ finish })
             pickFile(PICTURES, ([file]) => void s.addImage(file!).then((image) => set({ finish, image, finishSize: Math.max(10, Math.round(diagonal(s.bounds.value) / 6)) }), (e: Error) => s.say(e.message, true)))
@@ -76,8 +82,8 @@ function MaterialSettings({ m }: { m: Material }) {
         />
         {m.finish !== 'none' && (
           <>
-            <Slider label="Size" value={m.finishSize} min={1} max={500} curve={3} unit="mm" hint="The width of one tile of the pattern, on the real product" onInput={(finishSize) => set({ finishSize })} />
-            {m.finish !== 'image' && <Slider label="Depth" value={m.finishDepth} min={0} max={1} times={100} onInput={(finishDepth) => set({ finishDepth })} />}
+            {m.finish !== 'skin' && <Slider label="Size" value={m.finishSize} min={1} max={500} curve={3} unit="mm" hint="The width of one tile of the pattern, on the real product" onInput={(finishSize) => set({ finishSize })} />}
+            {m.finish !== 'image' && (m.finish !== 'skin' || m.skin?.relief) && <Slider label="Depth" value={m.finishDepth} min={0} max={1} times={100} onInput={(finishDepth) => set({ finishDepth })} />}
             {(m.finish === 'brushed' || m.finish === 'wood' || m.finish === 'carbon') && (
               <Choice label="Direction" value={Math.abs(m.finishAngle % 180) === 90 ? '90' : '0'} options={[['0', 'Along'], ['90', 'Across']]} onChange={(a) => set({ finishAngle: Number(a) })} />
             )}

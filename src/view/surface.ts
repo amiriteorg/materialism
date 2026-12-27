@@ -2,14 +2,17 @@
 import { OpenPBRMaterial, Texture } from '@meimu/mutracer'
 import { linear } from '../core/color.ts'
 import { makeTile } from '../core/finish.ts'
-import type { Finish, Label, Material } from '../core/types.ts'
+import { SKIN_PICTURES } from '../core/materials.ts'
+import type { Finish, Label, Material, Skin } from '../core/types.ts'
 
 type Drawn = HTMLCanvasElement
 
 interface Maps {
-  normal: Texture
-  rough: Texture
-  color?: Texture
+  color?: Texture | undefined
+  normal?: Texture | undefined
+  rough?: Texture | undefined
+  metal?: Texture | undefined
+  glow?: Texture | undefined
 }
 
 function canvasOf(pixels: Uint8ClampedArray, size: number): Drawn {
@@ -21,7 +24,7 @@ function canvasOf(pixels: Uint8ClampedArray, size: number): Drawn {
 
 const tiles = new Map<string, { normal: Drawn; rough: Drawn; color?: Drawn }>()
 
-function tileFor(finish: Exclude<Finish, 'none' | 'image'>, across: boolean): { normal: Drawn; rough: Drawn; color?: Drawn } {
+function tileFor(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): { normal: Drawn; rough: Drawn; color?: Drawn } {
   const key = `${finish} ${across}`
   let found = tiles.get(key)
   if (!found) {
@@ -33,23 +36,37 @@ function tileFor(finish: Exclude<Finish, 'none' | 'image'>, across: boolean): { 
 }
 
 /** A texture of its own for every material, over one shared picture: the renderer keeps shared pictures only once. */
-function texture(image: Drawn | ImageBitmap, kind: 'color' | 'data', m: Material): Texture {
+function texture(image: Drawn | ImageBitmap, kind: 'color' | 'data', skin?: Skin): Texture {
   const t = new Texture(image)
   t.colorSpace = kind === 'color' ? 'srgb' : 'linear'
-  t.flipY = false
-  if (m.mapping === 'uv') t.uvScale = [1, 1]
+  t.flipY = skin?.bottomUp ?? false
+  if (skin?.scale) t.uvScale = skin.scale
+  if (skin?.offset) t.uvOffset = skin.offset
   return t
+}
+
+function finishMaps(m: Material, image: ImageBitmap | undefined): Maps {
+  if (m.finish === 'image') return image ? { color: texture(image, 'color') } : {}
+  if (m.finish === 'none' || m.finish === 'skin') return {}
+  const t = tileFor(m.finish, Math.abs(m.finishAngle % 180) === 90)
+  return { normal: texture(t.normal, 'data'), rough: texture(t.rough, 'data'), ...(t.color ? { color: texture(t.color, 'color') } : {}) }
+}
+
+function skinMaps(skin: Skin, imageOf: (id: string) => ImageBitmap | undefined): Maps {
+  const get = (id: string | undefined, kind: 'color' | 'data'): Texture | undefined => {
+    const image = id ? imageOf(id) : undefined
+    return image && texture(image, kind, skin)
+  }
+  return { color: get(skin.color, 'color'), rough: get(skin.rough, 'data'), metal: get(skin.metal, 'data'), normal: get(skin.relief, 'data'), glow: get(skin.glow, 'color') }
 }
 
 export class Surface {
   readonly material = new OpenPBRMaterial()
-  private maps: Maps | null = null
-  private picture: Texture | null = null
-  private from: Material | null = null
+  private key = ''
 
-  set(m: Material, image: ImageBitmap | undefined): void {
-    const old = this.from
-    this.from = m
+  set(m: Material, imageOf: (id: string) => ImageBitmap | undefined): void {
+    const image = m.finish === 'image' && m.image ? imageOf(m.image) : undefined
+    const skin = m.finish === 'skin' ? m.skin : undefined
     const o = this.material
     const color = linear(m.color)
     o.baseColor = m.glow > 0 ? [0, 0, 0] : color
@@ -77,25 +94,32 @@ export class Surface {
     o.bevelSize = m.edge
     o.doubleSided = true
 
-    if (old?.finish !== m.finish || old.finishAngle !== m.finishAngle || old.mapping !== m.mapping || old.image !== m.image || (m.finish === 'image' && !this.picture && image)) {
-      this.maps = null
-      this.picture = null
-      if (m.finish === 'image') {
-        if (image) this.picture = texture(image, 'color', m)
-      } else if (m.finish !== 'none') {
-        const t = tileFor(m.finish, Math.abs(m.finishAngle % 180) === 90)
-        this.maps = { normal: texture(t.normal, 'data', m), rough: texture(t.rough, 'data', m), ...(t.color ? { color: texture(t.color, 'color', m) } : {}) }
-      }
-      o.normalMap = this.maps?.normal
-      o.roughnessMap = this.maps?.rough
-      o.map = this.picture ?? this.maps?.color
+    // Pictures are read after the project is there, so whether one has come is part of what the surface is made from
+    const has = (id: string | undefined): string => (id && imageOf(id) ? id : '')
+    const key = [m.finish, Math.abs(m.finishAngle % 180), has(m.finish === 'image' ? m.image : undefined), JSON.stringify(skin), ...SKIN_PICTURES.map((k) => has(skin?.[k]))].join()
+    if (key !== this.key) {
+      this.key = key
+      const maps = skin ? skinMaps(skin, imageOf) : finishMaps(m, image)
+      o.map = maps.color
+      o.normalMap = maps.normal
+      o.roughnessMap = maps.rough
+      o.metalnessMap = maps.metal
+      o.emissiveMap = maps.glow
+      o.mapAlphaUsage = skin?.holes ? 'alpha' : 'opaque'
+      o.alphaMode = skin?.holes ? 'mask' : 'opaque'
+    }
+    if (skin?.glow) {
+      o.baseColor = color
+      o.emissionColor = [1, 1, 1]
     }
     const k = m.finishDepth * 2
-    o.normalScale = [k, k]
-    o.uvProjection = m.mapping === 'uv' ? 'none' : 'triplanar'
+    // A picture that begins at the top has its map upside down, and the relief leans the other way
+    o.normalScale = [k, skin && !skin.bottomUp ? -k : k]
+    const ownMap = Boolean(skin || (image && m.mapping === 'uv'))
+    o.uvProjection = ownMap ? 'none' : 'triplanar'
     const s = 1 / m.finishSize
-    // The renderer counts the height of a picture upwards
-    o.uvProjectionScale = [s, m.finish === 'image' && image ? (-s * image.width) / image.height : s]
+    // The renderer counts the height of a picture upwards. The model's own map is multiplied with these numbers too
+    o.uvProjectionScale = ownMap ? [1, 1] : [s, image ? (-s * image.width) / image.height : s]
   }
 }
 

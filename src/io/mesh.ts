@@ -1,12 +1,20 @@
 // The readers for 3D files. They are only downloaded when somebody opens such a file.
 import { Group, LoadingManager, Mesh, MeshStandardMaterial } from 'three'
-import type { Object3D } from 'three'
+import type { Material as Theirs, MeshPhysicalMaterial, Object3D, Texture } from 'three'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { newId } from '../core/id.ts'
+import { cleanMaterial } from '../core/materials.ts'
+import type { Material, Skin } from '../core/types.ts'
+import type { Image } from './file.ts'
 
 export interface Read {
   root: Object3D
   /** How many mm one unit of the file is. */
   unit: number
   up: 'y' | 'z'
+  /** What the file says about its materials, by the uuid of three's material. Ones that only have a colour aren't here. */
+  materials: Record<string, Material>
+  images: Image[]
 }
 
 const one = (geometry: import('three').BufferGeometry, name: string): Object3D => {
@@ -16,10 +24,24 @@ const one = (geometry: import('three').BufferGeometry, name: string): Object3D =
 }
 
 export async function readScene(file: File, ending: string, beside: Map<string, File>): Promise<Read> {
+  const urls = new Map<string, string>()
+  try {
+    const manager = new LoadingManager()
+    let loading = false
+    manager.onStart = () => void (loading = true)
+    manager.onLoad = () => void (loading = false)
+    const { gltf, ...read } = await readFile(file, ending, beside, urls, manager)
+    // Most readers begin to load their pictures and don't wait for them
+    for (let i = 0; i < 600 && loading; i++) await new Promise((done) => setTimeout(done, 50))
+    return { ...read, ...(await materialsOf(read.root, gltf, beside)) }
+  } finally {
+    for (const url of urls.values()) URL.revokeObjectURL(url)
+  }
+}
+
+async function readFile(file: File, ending: string, beside: Map<string, File>, urls: Map<string, string>, manager: LoadingManager): Promise<Omit<Read, 'materials' | 'images'> & { gltf?: GLTF }> {
   const buffer = await file.arrayBuffer()
   // Files that a model names are taken from the ones that were dropped with it, never from the network
-  const urls = new Map<string, string>()
-  const manager = new LoadingManager()
   manager.setURLModifier((url) => {
     if (/^(data|blob):/.test(url)) return url
     const name = decodeURIComponent(url).split(/[\\/]/).pop()!.toLowerCase()
@@ -32,52 +54,144 @@ export async function readScene(file: File, ending: string, beside: Map<string, 
     }
     return made
   })
-  try {
-    switch (ending) {
-      case 'glb':
-      case 'gltf': {
-        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
-        const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js')
-        const loader = new GLTFLoader(manager)
-        loader.setMeshoptDecoder(MeshoptDecoder)
-        const gltf = await loader.parseAsync(buffer, '')
-        return { root: gltf.scene, unit: 1000, up: 'y' }
-      }
-      case 'obj': {
-        const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
-        return { root: new OBJLoader(manager).parse(new TextDecoder().decode(buffer)), unit: 1, up: 'y' }
-      }
-      case 'stl': {
-        const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js')
-        const g = new STLLoader(manager).parse(buffer)
-        g.deleteAttribute('normal') // One normal per triangle: ours are smooth where the surface is
-        return { root: one(g, file.name), unit: 1, up: 'z' }
-      }
-      case 'ply': {
-        const { PLYLoader } = await import('three/examples/jsm/loaders/PLYLoader.js')
-        return { root: one(new PLYLoader(manager).parse(buffer), file.name), unit: 1, up: 'z' }
-      }
-      case '3mf': {
-        const { ThreeMFLoader } = await import('three/examples/jsm/loaders/3MFLoader.js')
-        return { root: new ThreeMFLoader(manager).parse(buffer), unit: 1, up: 'z' }
-      }
-      case 'fbx': {
-        const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
-        return { root: new FBXLoader(manager).parse(buffer, ''), unit: 10, up: 'y' }
-      }
-      case 'usdz': {
-        const { USDLoader } = await import('three/examples/jsm/loaders/USDLoader.js')
-        return { root: new USDLoader(manager).parse(buffer) as Object3D, unit: 1000, up: 'y' }
-      }
-      case 'dae': {
-        const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js')
-        const read = new ColladaLoader(manager).parse(new TextDecoder().decode(buffer), '')
-        return { root: read?.scene ?? new Group(), unit: 1000, up: 'y' }
-      }
-      default:
-        throw new Error(`There is no reader for .${ending}`)
+  switch (ending) {
+    case 'glb':
+    case 'gltf': {
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+      const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js')
+      const loader = new GLTFLoader(manager)
+      loader.setMeshoptDecoder(MeshoptDecoder)
+      const gltf = await loader.parseAsync(buffer, '')
+      return { root: gltf.scene, unit: 1000, up: 'y', gltf }
     }
-  } finally {
-    for (const url of urls.values()) URL.revokeObjectURL(url)
+    case 'obj': {
+      const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
+      const loader = new OBJLoader(manager)
+      const text = new TextDecoder().decode(buffer)
+      // Its materials are in another file, which counts when it was dropped together with this one
+      const name = /^\s*mtllib\s+(.+?)\s*$/m.exec(text)?.[1]?.split(/[\\/]/).pop()!.toLowerCase()
+      const library = name ? beside.get(name) : undefined
+      if (library) {
+        const { MTLLoader } = await import('three/examples/jsm/loaders/MTLLoader.js')
+        loader.setMaterials(new MTLLoader(manager).parse(await library.text(), ''))
+      }
+      return { root: loader.parse(text), unit: 1, up: 'y' }
+    }
+    case 'stl': {
+      const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js')
+      const g = new STLLoader(manager).parse(buffer)
+      g.deleteAttribute('normal') // One normal per triangle: ours are smooth where the surface is
+      return { root: one(g, file.name), unit: 1, up: 'z' }
+    }
+    case 'ply': {
+      const { PLYLoader } = await import('three/examples/jsm/loaders/PLYLoader.js')
+      return { root: one(new PLYLoader(manager).parse(buffer), file.name), unit: 1, up: 'z' }
+    }
+    case '3mf': {
+      const { ThreeMFLoader } = await import('three/examples/jsm/loaders/3MFLoader.js')
+      return { root: new ThreeMFLoader(manager).parse(buffer), unit: 1, up: 'z' }
+    }
+    case 'fbx': {
+      const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
+      return { root: new FBXLoader(manager).parse(buffer, ''), unit: 10, up: 'y' }
+    }
+    case 'usdz': {
+      const { USDLoader } = await import('three/examples/jsm/loaders/USDLoader.js')
+      return { root: new USDLoader(manager).parse(buffer) as Object3D, unit: 1000, up: 'y' }
+    }
+    case 'dae': {
+      const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js')
+      const read = new ColladaLoader(manager).parse(new TextDecoder().decode(buffer), '')
+      return { root: read?.scene ?? new Group(), unit: 1000, up: 'y' }
+    }
+    default:
+      throw new Error(`There is no reader for .${ending}`)
   }
+}
+
+/** What a file knows about its materials: their values, and the pictures that are laid on. */
+async function materialsOf(root: Object3D, gltf: GLTF | undefined, beside: Map<string, File>): Promise<{ materials: Record<string, Material>; images: Image[] }> {
+  const all = new Set<Theirs>()
+  root.traverse((o) => {
+    const m = (o as Mesh).isMesh ? (o as Mesh).material : []
+    for (const one of Array.isArray(m) ? m : [m]) if (one) all.add(one)
+  })
+  const materials: Record<string, Material> = {}
+  const images: Image[] = []
+  const known = new Map<unknown, Promise<string | undefined>>()
+  const idOf = (texture: Texture | null | undefined): Promise<string | undefined> => {
+    if (!texture) return Promise.resolve(undefined)
+    let id = known.get(texture.source)
+    if (!id) {
+      id = pictureOf(texture, gltf, beside).then((found) => {
+        if (!found) return undefined
+        const image = { ...found, id: newId('skin') }
+        images.push(image)
+        return image.id
+      })
+      known.set(texture.source, id)
+    }
+    return id
+  }
+  for (const m of all) {
+    const t = m as MeshPhysicalMaterial
+    const skin: Skin = { bottomUp: t.map?.flipY ?? t.normalMap?.flipY ?? t.roughnessMap?.flipY ?? false }
+    const [color, rough, metal, relief, glow] = await Promise.all([t.map, t.roughnessMap, t.metalnessMap, t.normalMap, t.emissiveMap].map(idOf))
+    Object.assign(skin, Object.fromEntries(Object.entries({ color, rough, metal, relief, glow }).filter(([, id]) => id)))
+    const first = t.map ?? t.normalMap ?? t.roughnessMap ?? t.metalnessMap ?? t.emissiveMap
+    if (first && (first.repeat.x !== 1 || first.repeat.y !== 1)) skin.scale = [first.repeat.x, first.repeat.y]
+    if (first && (first.offset.x !== 0 || first.offset.y !== 0)) skin.offset = [first.offset.x, first.offset.y]
+    if (color && (t.alphaTest > 0 || t.transparent)) skin.holes = true
+    const dressed = Boolean(color || rough || metal || relief || glow)
+    // Older formats say little more than a colour. That is better guessed from the part's name
+    if (!dressed && !(gltf && t.isMeshStandardMaterial)) continue
+    const shines = t.emissive && t.emissive.getHex() !== 0 && t.emissiveIntensity > 0
+    materials[m.uuid] = cleanMaterial({
+      id: newId('m'),
+      name: m.name && m.name.length < 40 ? m.name : 'From the file',
+      family: t.metalness > 0.5 && !metal ? 'Metal' : 'Plastic',
+      color: `#${(shines && !glow ? t.emissive : t.color).getHexString()}`,
+      metal: t.metalness ?? 0,
+      rough: t.roughness ?? 0.5,
+      ior: t.ior ?? 1.5,
+      coat: t.clearcoat ?? 0,
+      coatRough: t.clearcoatRoughness ?? 0,
+      clear: t.transmission ?? 0,
+      depth: t.transmission && Number.isFinite(t.attenuationDistance) ? t.attenuationDistance * 1000 : 0,
+      fuzz: t.sheen ?? 0,
+      ...(t.sheen ? { fuzzColor: `#${t.sheenColor.getHexString()}` } : {}),
+      glow: shines ? t.emissiveIntensity : 0,
+      ...(dressed ? { finish: 'skin', skin, mapping: 'uv' } : { edge: 0.15 }),
+    })
+  }
+  return { materials, images }
+}
+
+type Found = Omit<Image, 'id'>
+
+/** The bytes of a picture: as they are in the file when that is possible, and drawn again as a PNG when it isn't. */
+async function pictureOf(texture: Texture, gltf: GLTF | undefined, beside: Map<string, File>): Promise<Found | undefined> {
+  const at = gltf?.parser.associations.get(texture) as { textures?: number } | undefined
+  if (gltf && at?.textures !== undefined) {
+    const json = gltf.parser.json as { textures: { source?: number; extensions?: Record<string, { source?: number }> }[]; images: { uri?: string; bufferView?: number; mimeType?: string; name?: string }[] }
+    const from = json.textures[at.textures]!
+    const source = from.extensions?.EXT_texture_avif?.source ?? from.extensions?.EXT_texture_webp?.source ?? from.source
+    const image = source === undefined ? undefined : json.images[source]
+    const name = image?.name || `Picture ${(source ?? 0) + 1}`
+    if (image?.bufferView !== undefined) return { name, type: image.mimeType ?? 'image/png', bytes: new Uint8Array((await gltf.parser.getDependency('bufferView', image.bufferView)) as ArrayBuffer).slice() }
+    if (image?.uri?.startsWith('data:')) return { name, type: /^data:([^;,]+)/.exec(image.uri)?.[1] ?? 'image/png', bytes: new Uint8Array(await (await fetch(image.uri)).arrayBuffer()) }
+    const file = image?.uri ? beside.get(decodeURIComponent(image.uri).split(/[\\/]/).pop()!.toLowerCase()) : undefined
+    if (file) return { name: file.name, type: file.type || 'image/png', bytes: new Uint8Array(await file.arrayBuffer()) }
+  }
+  const image = texture.image as (CanvasImageSource & { width: number; height: number }) | undefined
+  if (!image || !ready(image)) return undefined
+  const canvas = new OffscreenCanvas(image.width, image.height)
+  canvas.getContext('2d')!.drawImage(image, 0, 0)
+  return { name: texture.name || 'Picture', type: 'image/png', bytes: new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer()) }
+}
+
+const ready = (image: unknown): boolean => {
+  if (!image) return false
+  if (image instanceof HTMLImageElement) return image.complete && image.naturalWidth > 0
+  return (image as { width?: number }).width! > 0
 }

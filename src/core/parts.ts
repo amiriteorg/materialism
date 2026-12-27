@@ -25,7 +25,7 @@ export interface Match {
 
 const tidy = (name: string): string => name.trim().toLowerCase().replace(/\s+/g, ' ')
 /** CAD programs number copies and versions: "Screw.001", "Screw:2", "Screw (3)". */
-const withoutNumber = (name: string): string => tidy(name).replace(/(?:[.:_-]\d+|\s*\(\d+\)|\s+v\d+)$/, '')
+export const withoutNumber = (name: string): string => tidy(name).replace(/(?:[.:_-]\d+|\s*\(\d+\)|\s+v\d+)$/, '')
 
 function likeness(a: Incoming, b: Incoming): number {
   let apart = 0
@@ -81,9 +81,9 @@ export function matchParts(old: Known[], incoming: Incoming[]): Match {
 const HINTS: [RegExp, string][] = [
   [/\b(glass|lens|window|scheibe|glas|linse)\b/i, 'glass-clear'],
   [/\b(led|lamp|light|indicator|leuchte)\b/i, 'glow-red'],
-  [/\b(screw|bolt|nut|washer|rivet|schraube|mutter)\b/i, 'steel-polished'],
+  [/\b(screw|bolt|nut|washer|rivet|schraube|mutter)\b/i, 'steel-satin'],
   [/\b(foot|feet|gasket|o-?ring|seal|tyre|tire|rubber|dichtung|gummi)\b/i, 'rubber-black'],
-  [/\b(mount|clip|buckle|hinge)\b/i, 'steel-polished'],
+  [/\b(mount|clip|buckle|hinge)\b/i, 'steel-satin'],
   [/\b(strap|leather|leder)\b/i, 'leather-tan'],
   [/\b(grille|mesh|grill)\b/i, 'steel-brushed'],
   [/\b(knob|axle|shaft|bracket|frame|chassis|welle|rahmen)\b/i, 'aluminium-blasted'],

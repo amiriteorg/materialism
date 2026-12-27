@@ -1,6 +1,6 @@
 import { hex } from './color.ts'
 import { newId } from './id.ts'
-import type { Material } from './types.ts'
+import type { Material, Skin } from './types.ts'
 
 export const PLAIN: Omit<Material, 'id' | 'name' | 'family'> = {
   color: '#c8c8c8',
@@ -69,6 +69,7 @@ export const PRESETS: Preset[] = [
   anodised('anodised-orange', 'Anodised orange', '#e0703a'),
   anodised('anodised-rose', 'Anodised rose', '#d9a7a0'),
   metal('steel-brushed', 'Steel, brushed', STEEL, 0.3, { finish: 'brushed', finishSize: 12, finishDepth: 0.6 }),
+  metal('steel-satin', 'Steel, satin', STEEL, 0.3),
   metal('steel-polished', 'Steel, polished', STEEL, 0.06),
   metal('steel-blued', 'Steel, heat-blued', '#8d8f98', 0.14, { film: 230 }),
   metal('chrome', 'Chrome', CHROMIUM, 0.01),
@@ -195,10 +196,25 @@ export function cleanMaterial(raw: unknown): Material {
     } else out[key] = value
   }
   if (typeof r.image === 'string') out.image = r.image
+  if (r.skin && typeof r.skin === 'object') out.skin = cleanSkin(r.skin as Record<string, unknown>)
+  else if (out.finish === 'skin') out.finish = 'none'
   if (!FINISHES.includes(out.finish as (typeof FINISHES)[number])) out.finish = 'none'
   if (out.mapping !== 'uv') out.mapping = 'box'
   if (!out.id) out.id = newId('m')
   return out as unknown as Material
 }
 
-export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'leather', 'weave', 'knit', 'carbon', 'hammered', 'wood', 'image'] as const
+export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'leather', 'weave', 'knit', 'carbon', 'hammered', 'wood', 'image', 'skin'] as const
+
+export const SKIN_PICTURES = ['color', 'rough', 'metal', 'relief', 'glow'] as const
+
+function cleanSkin(r: Record<string, unknown>): Skin {
+  const out: Skin = { bottomUp: r.bottomUp === true }
+  for (const k of SKIN_PICTURES) if (typeof r[k] === 'string') out[k] = r[k]
+  if (r.holes === true) out.holes = true
+  for (const k of ['scale', 'offset'] as const) {
+    const v = r[k]
+    if (Array.isArray(v) && v.length === 2 && v.every((x) => Number.isFinite(x))) out[k] = v as [number, number]
+  }
+  return out
+}

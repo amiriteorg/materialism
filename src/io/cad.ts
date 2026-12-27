@@ -45,13 +45,21 @@ export interface CadNode {
 export interface CadRequest {
   bytes: Uint8Array
   kind: 'step' | 'iges' | 'brep'
+  /** What a part is called when the file has no name for it. */
+  name: string
   /** The largest step between two triangles, in degrees. */
   angle: number
   base: string
 }
 export type CadAnswer = { ok: true; parts: CadPart[]; tree: CadNode[] } | { ok: false; error: string }
 
-export function arrange(result: OcctResult): { parts: CadPart[]; tree: CadNode[] } {
+/** STEP breaks long lines inside of names. And these words are what the library writes when a thing has no name. */
+const nameOf = (raw: string): string => {
+  const name = raw.replace(/[\r\n]+/g, '').trim()
+  return /^(solid|compound|compsolid|shell|face|wire|edge)$/i.test(name) ? '' : name
+}
+
+export function arrange(result: OcctResult, file = 'Part'): { parts: CadPart[]; tree: CadNode[] } {
   const parts: CadPart[] = []
   const colorOf = (c: number[] | null | undefined): string | undefined => (c ? hex(c) : undefined)
 
@@ -61,16 +69,15 @@ export function arrange(result: OcctResult): { parts: CadPart[]; tree: CadNode[]
   }
 
   const visit = (node: OcctNode, path: string[]): CadNode[] => {
-    const name = node.name.trim()
+    const name = nameOf(node.name)
     const meshes = node.meshes.map((i) => result.meshes[i]!).filter((m) => m.index.array.length > 0)
     const below = node.children.flatMap((c) => visit(c, name ? [...path, name] : path))
     const own: CadNode[] = []
-    // Solids that have no name of their own belong to one part
-    const groups = new Map<string, OcctMesh[]>()
-    for (const m of meshes) {
-      const key = m.name.trim() || name || 'Part'
-      groups.set(key, [...(groups.get(key) ?? []), m])
-    }
+    // Every solid with a name is a part, also when ten screws have the same name. The ones without a name belong together
+    const nameless = meshes.filter((m) => !nameOf(m.name))
+    const groups: [string, OcctMesh[]][] = meshes.filter((m) => nameOf(m.name)).map((m) => [nameOf(m.name), [m]])
+    if (nameless.length > 0) groups.push([name || file, nameless])
+    const inside = groups.length > 1 && name ? [...path, name] : path
     for (const [label, group] of groups) {
       const shape = joinShapes(group.map(toShape))
       const whole = colorOf(group[0]!.color)
@@ -87,16 +94,16 @@ export function arrange(result: OcctResult): { parts: CadPart[]; tree: CadNode[]
         offset += m.index.array.length / 3
       }
       if (byColor.size < 2) {
-        own.push({ name: label, part: add(label, path, shape, [...byColor.keys()][0] || whole), children: [] })
+        own.push({ name: label, part: add(label, inside, shape, [...byColor.keys()][0] || whole), children: [] })
         continue
       }
       const sorted = [...byColor].sort((a, b) => b[1].length - a[1].length)
       sorted.forEach(([c, triangles], i) => {
         const partName = i === 0 ? label : `${label}, colour ${i + 1}`
-        own.push({ name: partName, part: add(partName, path, pick(shape, triangles), c || whole), children: [] })
+        own.push({ name: partName, part: add(partName, inside, pick(shape, triangles), c || whole), children: [] })
       })
     }
-    if (below.length === 0) return own
+    if (below.length === 0 && groups.length < 2) return own
     if (!name && own.length === 0) return below
     return [{ name: name || 'Group', children: [...own, ...below] }]
   }

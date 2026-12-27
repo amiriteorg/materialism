@@ -26,8 +26,26 @@ async function open(): Promise<Studio> {
 }
 
 export async function photograph(m: Material | Preset): Promise<string> {
+  // The pictures of a model only fit that model. Its colours are what one knows it by
+  if (m.finish === 'skin') return colours(m)
   studio ??= open()
   const { stage, project } = await studio
   const blob = await stage.take(project(m), { width: CHIP_SIZE, height: CHIP_SIZE, samples: 96, transparent: true, type: 'image/webp' })
   return URL.createObjectURL(blob)
+}
+
+async function colours(m: Material | Preset): Promise<string> {
+  const image = m.skin?.color ? shelf.image(m.skin.color) : undefined
+  if (!image) throw new Error('The picture has not been read yet.')
+  const c = new OffscreenCanvas(CHIP_SIZE, CHIP_SIZE)
+  const g = c.getContext('2d')!
+  const edge = CHIP_SIZE * 0.05
+  g.beginPath()
+  g.roundRect(edge, edge, CHIP_SIZE - 2 * edge, CHIP_SIZE - 2 * edge, CHIP_SIZE * 0.2)
+  g.clip()
+  g.drawImage(image, edge, edge, CHIP_SIZE - 2 * edge, CHIP_SIZE - 2 * edge)
+  g.globalCompositeOperation = 'multiply'
+  g.fillStyle = m.color ?? '#ffffff'
+  g.fillRect(0, 0, CHIP_SIZE, CHIP_SIZE)
+  return URL.createObjectURL(await c.convertToBlob({ type: 'image/png' }))
 }

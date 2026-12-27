@@ -96,7 +96,8 @@ input[type='search']::placeholder { color: #85858a }
 .sheet { position: relative; box-shadow: 0 0 0 1px #000 }
 .sheet[data-clear] { background: repeating-conic-gradient(#2b2b2d 0 25%, #232325 0 50%) 0 0 / 20px 20px }
 .sheet canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
-.picture { touch-action: none; cursor: default }
+/* The noise filter knows too little at the very edge, so the last points of the live picture are left out. Saved pictures are mended */
+.picture { touch-action: none; cursor: default; clip-path: inset(2px) }
 .picture:focus-visible { outline-offset: -2px; border-radius: 0 }
 .viewport[data-aim='focus'] .picture, .viewport[data-aim='label'] .picture, .viewport[data-aim='lamp'] .picture { cursor: crosshair }
 .lines { pointer-events: none }

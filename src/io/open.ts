@@ -2,8 +2,9 @@
 import { newId } from '../core/id.ts'
 import { identity, transformBox } from '../core/math.ts'
 import type { NewPart } from '../core/project.ts'
-import type { Mat4, ModelFile, Node } from '../core/types.ts'
+import type { Mat4, Material, ModelFile, Node } from '../core/types.ts'
 import type { CadAnswer, CadNode, CadRequest } from './cad.ts'
+import type { Image } from './file.ts'
 import type { Shape } from './shape.ts'
 import { boxOf, joinShapes, makeNormals } from './shape.ts'
 
@@ -12,6 +13,9 @@ export interface Opened {
   parts: NewPart[]
   tree: Node[]
   shapes: Shape[]
+  /** The materials and pictures that the file has itself. */
+  materials?: Record<string, Material>
+  images?: Image[]
   triangles: number
 }
 
@@ -46,7 +50,7 @@ async function openCad(file: File, ending: string, options: OpenOptions): Promis
     const answer = await new Promise<CadAnswer>((done, failed) => {
       worker.onmessage = (e: MessageEvent<CadAnswer>) => done(e.data)
       worker.onerror = (e) => failed(new Error(e.message || 'The CAD reader stopped. The file may be too large for the memory of a browser tab.'))
-      worker.postMessage({ bytes, kind, angle: options.angle ?? 10, base: document.baseURI } satisfies CadRequest, [bytes.buffer])
+      worker.postMessage({ bytes, kind, name: file.name.replace(/\.[^.]+$/, ''), angle: options.angle ?? 15, base: document.baseURI } satisfies CadRequest, [bytes.buffer])
     })
     if (!answer.ok) throw new Error(answer.error)
     const shapes = answer.parts.map((p) => ({ ...p.shape, id: newId('s') }))
@@ -65,7 +69,7 @@ async function openCad(file: File, ending: string, options: OpenOptions): Promis
 
 async function openMesh(file: File, ending: string, options: OpenOptions): Promise<Opened> {
   const { readScene } = await import('./mesh.ts')
-  const { root, unit, up } = await readScene(file, ending, options.beside ?? new Map())
+  const { root, unit, up, materials, images } = await readScene(file, ending, options.beside ?? new Map())
   const { Matrix4, Color } = await import('three')
   root.updateMatrixWorld(true)
   const scale = options.unit ?? unit
@@ -80,10 +84,10 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
     const name = o.name.trim()
     const own: Node[] = []
     if (mesh.isMesh && mesh.geometry.getAttribute('position')) {
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const theirs = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       const groups = mesh.geometry.groups.length > 0 && Array.isArray(mesh.material) ? mesh.geometry.groups : [{ start: 0, count: Infinity, materialIndex: 0 }]
       for (const group of groups) {
-        const material = materials[group.materialIndex ?? 0]
+        const material = theirs[group.materialIndex ?? 0]
         const key = `${mesh.geometry.uuid} ${group.start} ${group.count}`
         let shape = known.get(key)
         if (!shape) {
@@ -96,7 +100,7 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
         const partName = groups.length > 1 && material?.name ? `${name || 'Part'}, ${material.name}` : name || material?.name || 'Part'
         const color = (material as { color?: import('three').Color } | undefined)?.color
         const matrix = new Matrix4().multiplyMatrices(turn, mesh.matrixWorld)
-        parts.push({ name: partName, path: [...path, partName], shape, matrix: [...matrix.elements] as Mat4, ...(color instanceof Color ? { color: `#${color.getHexString()}` } : {}) })
+        parts.push({ name: partName, path: [...path, partName], shape, matrix: [...matrix.elements] as Mat4, ...(material && materials[material.uuid] ? { material: material.uuid } : {}), ...(color instanceof Color ? { color: `#${color.getHexString()}` } : {}) })
         own.push({ id: newId('n'), name: partName, part: String(parts.length - 1), children: [] })
       }
     }
@@ -109,7 +113,7 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
   const tree = visit(root, [])
   if (parts.length === 0) throw new Error('There are no surfaces in this file.')
   settle(parts, shapes)
-  return { file: { id: newId('f'), name: file.name, up: options.up ?? up, scale }, parts, tree, shapes, triangles: parts.reduce((n, p) => n + shapes.find((s) => s.id === p.shape)!.indices.length / 3, 0) }
+  return { file: { id: newId('f'), name: file.name, up: options.up ?? up, scale }, parts, tree, shapes, materials, images, triangles: parts.reduce((n, p) => n + shapes.find((s) => s.id === p.shape)!.indices.length / 3, 0) }
 }
 
 /** Mesh files are often in metres or in no unit at all. A product smaller than 5 mm or larger than 50 m gets a sensible size. */

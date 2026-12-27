@@ -1,0 +1,17 @@
+{
+  "name": "materialism",
+  // Static files only: no script runs on the server. `npm run build` makes them.
+  "compatibility_date": "2026-11-20",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "observability": { "enabled": false },
+  "previews": {},
+  // Cloudflare creates the DNS records and certificates for these on the first deploy.
+  "routes": [
+    { "pattern": "materialism.app", "custom_domain": true },
+    { "pattern": "www.materialism.app", "custom_domain": true }
+  ]
+}

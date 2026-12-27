@@ -2,7 +2,7 @@
 // project.json can be read by eye.
 import { strFromU8, strToU8, unzip, zip } from 'three/examples/jsm/libs/fflate.module.js'
 import { newId } from '../core/id.ts'
-import { cleanMaterial } from '../core/materials.ts'
+import { SKIN_PICTURES, cleanMaterial } from '../core/materials.ts'
 import { newProject } from '../core/project.ts'
 import type { Project } from '../core/types.ts'
 import { boxOf } from './shape.ts'
@@ -30,7 +30,7 @@ export function usedShapes(p: Project): Set<string> {
 export function usedImages(p: Project): Set<string> {
   return new Set([
     ...p.labels.map((l) => l.image),
-    ...Object.values(p.materials).flatMap((m) => (m.image ? [m.image] : [])),
+    ...Object.values(p.materials).flatMap((m) => [m.image, ...SKIN_PICTURES.map((k) => m.skin?.[k])].filter((id) => id !== undefined)),
     ...p.lights.flatMap((l) => (l.image ? [l.image] : [])),
   ])
 }

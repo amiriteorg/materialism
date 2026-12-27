@@ -11,8 +11,16 @@ interface Patch {
 const PATCHES: Patch[] = [
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/rayTraceCore\.wgsl\.js$/,
-    why: 'Remembers that light has bounced off something since it left the camera.',
-    replace: [['\nisNextRefraction:bool,', '\nhasBounced:bool,\nisNextRefraction:bool,']],
+    why: 'Remembers that light has bounced off something since it left the camera. And lets it go further than 10 metres.',
+    replace: [
+      ['\nisNextRefraction:bool,', '\nhasBounced:bool,\nisNextRefraction:bool,'],
+      ['const RAY_MAX_DISTANCE=9999.0;', 'const RAY_MAX_DISTANCE=1e20;'],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/glsl\/chunks\/rayTraceCore\.glsl\.js$/,
+    why: 'The same for WebGL: more than 10 metres.',
+    replace: [['#define RAY_MAX_DISTANCE 9999.0', '#define RAY_MAX_DISTANCE 1e20']],
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/sampleMaterial\.wgsl\.js$/,

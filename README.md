@@ -1,0 +1,85 @@
+# Materialism
+
+A studio for product pictures, in the browser. Open a CAD or 3D file, put real materials on its parts, place the light and
+save a ray-traced picture or film. There is nothing to install, and your files never leave your computer.
+
+It is free and open source, and it is made to be an alternative to KeyShot. It is an
+[openclone](https://openclone.sh) project by [Amirite](https://amirite.org), written with AI.
+
+**This is the first version.** Every job below passes our own test. Nobody outside the project has used it for real work yet.
+
+## What it does
+
+| Job | How |
+| --- | --- |
+| Open a file with its parts and names | STEP, IGES, BREP, GLB, glTF, OBJ, STL, PLY, 3MF, FBX, USDZ, DAE |
+| Update it when the CAD file changes | Parts keep their materials, labels and movements, also when some have new names |
+| Put a material on a part | Drag one of 74 onto it. Parts that share a material change together |
+| See the result right away | The picture is calculated ray by ray on your graphics card and gets cleaner while you leave it alone |
+| Light it | Start from a studio, then click the place where a highlight should be. HDR and EXR pictures work too |
+| Use a real lens | 24 to 135 mm, with blur in front of and behind the part you click |
+| Save a picture | PNG, JPEG or WebP, up to 8,192 points wide, with the print size in the file and a see-through background if you want |
+| Put a logo on it | PNG, JPEG, WebP or SVG, as print, foil or lacquer |
+| Keep looks and shots | Every look in every shot, saved at once |
+| Make a film | A turntable, parts that slide or spin, a product that comes apart. MP4 or single pictures |
+
+Models with pictures of their own, such as the ones that AI makes, keep them.
+
+## What it can't do
+
+- It doesn't open the native files of SolidWorks, Creo, Fusion, Inventor or Rhino. Export a STEP file there.
+- It doesn't open KeyShot's scenes or materials.
+- A material has one pattern. There are no layers and no node graph.
+- It renders on one computer. There is no farm and no queue.
+- There is no VR and no viewer for web shops.
+- Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
+- Without WebGPU it uses WebGL 2. The same draft took 18 times as long there.
+
+## How fast it is
+
+Measured on 27 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
+
+| | |
+| --- | --- |
+| First picture after the camera moves | 0.8 s |
+| 100 samples | 2.9 s |
+| A5 at 300 points an inch, "Good" | 58 s |
+| STEP file, 211 parts, 1.4 million triangles | opened in 17 s |
+| GLB file, 5 million triangles | opened in 0.7 s, 60 samples 5.6 s later |
+
+## Others who are building this
+
+At least four other open projects have the same aim, all of them young: [Kaamos](https://github.com/AtomiLabSlop/kaamos),
+[FormShot](https://github.com/nodemode-dev/formshot), [Rendre](https://github.com/philrenato/rendre-mac) for the Mac and
+[Pathtråcer](https://github.com/gummianden/pathtraacer). If one of them fits you better, use it.
+
+## Run it yourself
+
+You need [Node.js](https://nodejs.org) 22.18 or later.
+
+```sh
+npm ci
+npm run dev      # the program, at http://localhost:5173
+npm run build    # the finished files, in dist/
+```
+
+`dist/` is a folder of plain files. Any web server can serve it, and it asks no other address for anything.
+
+## Test it
+
+```sh
+npm run check        # types and 52 tests, without a browser
+npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
+npm run test:build   # tries the finished files with their real security policy
+```
+
+## Licence
+
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you like. It stands on
+[MuTracer](https://github.com/pissang/mutracer) (MIT) for the light, [Open CASCADE](https://dev.opencascade.org) through
+[occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL 2.1) for CAD files, [three.js](https://threejs.org) (MIT) for
+3D files, [Preact](https://preactjs.com) (MIT), Intel's Open Image Denoise weights (Apache 2.0) and the typeface Instrument Sans
+(OFL 1.1). The colours of metals and glass come from [Physically Based](https://physicallybased.info) (CC0). Every build has a
+`licences.txt` with all of them.
+
+KeyShot is a trademark of its owner, who has nothing to do with this project. Nothing here comes from KeyShot's program.
