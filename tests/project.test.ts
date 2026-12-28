@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import { studio, newLamp } from '../src/core/light.ts'
 import { identity, transformBox } from '../src/core/math.ts'
 import { preset } from '../src/core/materials.ts'
-import { hintFor, matchParts } from '../src/core/parts.ts'
+import { guess } from '../src/core/guess.ts'
+import { matchParts } from '../src/core/parts.ts'
 import type { Incoming, Known } from '../src/core/parts.ts'
 import * as edit from '../src/core/project.ts'
 import type { NewPart } from '../src/core/project.ts'
@@ -38,8 +39,25 @@ test('a new file names the project, and its parts begin with a material that fit
   assert.equal(p.name, 'radio')
   assert.equal(edit.materialOf(p, id('Glass'))!.name, 'Clear glass')
   assert.equal(edit.materialOf(p, id('Panel A')), edit.materialOf(p, id('Panel B')))
-  assert.equal(hintFor({ name: 'Grille_ring.001' }), 'steel-brushed')
-  assert.equal(hintFor({ name: 'Ledge' }), null)
+  assert.equal(guess('Grille_ring.001')?.preset, 'steel-brushed')
+  assert.equal(guess('Ledge'), null)
+})
+
+test('what was guessed can go back to the colours of the file, and nothing else does', () => {
+  const colors: Record<string, string> = { Frame: '#27352a', 'Oak top': '#27352a', Panel: '#cc3322' }
+  let p = edit.addFile(edit.newProject(), file, Object.entries(colors).map(([n, color], i) => part(n, i * 20, { color })), [])
+  const id = (name: string): string => Object.values(p.parts).find((x) => x.name === name)!.id
+  assert.deepEqual([edit.materialOf(p, id('Frame'))!.name, edit.materialOf(p, id('Frame'))!.color], ['Powder coat', '#27352a'])
+  assert.deepEqual(edit.guessed(p).sort(), [id('Frame'), id('Oak top')].sort())
+  // One that a person has chosen isn't a guess any more
+  p = edit.assignPreset(p, [id('Oak top')], preset('walnut'))
+  assert.deepEqual(edit.guessed(p), [id('Frame')])
+  p = edit.asInFile(p, edit.guessed(p))
+  assert.deepEqual([edit.materialOf(p, id('Frame'))!.name, edit.materialOf(p, id('Frame'))!.color], ['From the file', '#27352a'])
+  assert.equal(edit.materialOf(p, id('Oak top'))!.name, 'Walnut, oiled')
+  assert.equal(edit.materialOf(p, id('Panel'))!.color, '#cc3322')
+  assert.deepEqual(edit.guessed(p), [])
+  assert.equal(Object.keys(p.materials).length, 3)
 })
 
 test('all screws of one kind can be chosen at once', () => {

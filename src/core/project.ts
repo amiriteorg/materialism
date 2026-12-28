@@ -1,12 +1,13 @@
 // Everything a person can do to a project. Each function takes a project and gives back a new one.
 import { NEUTRAL } from './grade.ts'
+import { guess } from './guess.ts'
 import { newId } from './id.ts'
 import { studio } from './light.ts'
 import { clamp } from './math.ts'
 import { cleanMaterial, fromColor, fromPreset, preset } from './materials.ts'
 import type { Preset } from './materials.ts'
 import type { Match } from './parts.ts'
-import { hintFor, withoutNumber } from './parts.ts'
+import { withoutNumber } from './parts.ts'
 import { SCANNED } from './scanned.ts'
 import { SCANS } from './scans.ts'
 import type { ScanId } from './scans.ts'
@@ -122,6 +123,9 @@ export function hideParts(p: Project, parts: string[], hidden: boolean): Project
   return editLook(p, p.look, (l) => ({ ...l, hidden: hidden ? [...new Set([...l.hidden, ...parts])] : l.hidden.filter((id) => !parts.includes(id)) }))
 }
 
+/** What a part has that nobody gave a colour. */
+const PLAIN_GREY = '#b9babb'
+
 export interface NewPart extends Omit<Part, 'id' | 'file'> {
   id?: string
   /** The material that the file has for it: a key of `materials`. */
@@ -137,11 +141,11 @@ export function addFile(p: Project, file: ModelFile, parts: NewPart[], tree: Nod
   const shared = new Map<string, string>()
   for (const [i, part] of made.entries()) {
     const brought = own[parts[i]!.material ?? '']
-    const hint = brought ? null : hintFor(part)
-    const key = brought ? `own ${parts[i]!.material}` : (hint ?? `color ${part.color ?? '#b9babb'}`)
+    const thought = brought ? null : guess(part.name, part.color)
+    const key = brought ? `own ${parts[i]!.material}` : thought ? `${thought.preset} ${thought.tint?.color}` : `color ${part.color ?? PLAIN_GREY}`
     let id = shared.get(key)
     if (!id) {
-      const m = brought ?? (hint ? fromPreset(preset(hint)) : fromColor(part.color ?? '#b9babb'))
+      const m = brought ?? (thought ? { ...fromPreset(preset(thought.preset)), ...thought.tint } : fromColor(part.color ?? PLAIN_GREY))
       const known = Object.values(materials).find((x) => sameMaterial(x, m))
       id = known?.id ?? m.id
       if (!known) materials[m.id] = m
@@ -159,6 +163,30 @@ export function addFile(p: Project, file: ModelFile, parts: NewPart[], tree: Nod
     materials,
     looks: p.looks.map((l) => ({ ...l, assign: { ...l.assign, ...first } })),
   }
+}
+
+/** The parts whose material was a guess: it isn't in the file, and nobody has changed it since. */
+export function guessed(p: Project): string[] {
+  return Object.values(p.parts).flatMap((part) => {
+    const m = materialOf(p, part.id)
+    const thought = m && guess(part.name, part.color)
+    return thought && sameMaterial(m, { ...fromPreset(preset(thought.preset)), ...thought.tint }) ? [part.id] : []
+  })
+}
+
+/** Gives parts the plain colour that they have in the file. */
+export function asInFile(p: Project, parts: string[]): Project {
+  const byColor = new Map<string, string[]>()
+  for (const id of parts) {
+    const color = p.parts[id]?.color ?? PLAIN_GREY
+    byColor.set(color, [...(byColor.get(color) ?? []), id])
+  }
+  for (const [color, ids] of byColor) {
+    const m = fromColor(color)
+    const known = Object.values(p.materials).find((x) => sameMaterial(x, m))
+    p = assign(known ? p : { ...p, materials: { ...p.materials, [m.id]: m } }, ids, known?.id ?? m.id)
+  }
+  return p
 }
 
 /** Swaps a file for a newer version of it. Known parts keep their material, labels, moves and visibility in every look. */

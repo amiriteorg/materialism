@@ -4,6 +4,7 @@ import { MOODS, candidates, exposureFor, lightFor, mix, readPoints, survey, tria
 import type { Point } from '../core/autolight.ts'
 import * as edit from '../core/project.ts'
 import { sideOf } from '../core/sweep.ts'
+import type { Place } from '../core/light.ts'
 import type { Light, Project } from '../core/types.ts'
 import { sideMeasure } from './side.ts'
 import * as s from './store.ts'
@@ -26,6 +27,9 @@ interface Trial {
 export const found = signal<Trial | null>(null)
 /** How far it is, 0 to 1, while it tries. */
 export const trying = signal<number | null>(null)
+/** Which lights the row under the picture shows. */
+export const OWN = 'For this product'
+export const place = signal<'All' | Place | typeof OWN>('All')
 /** While the brightness is measured. */
 export const measuring = signal(false)
 

@@ -1,7 +1,6 @@
 // Which part in a newer version of a file is which part of the old one. This is what keeps the materials when the CAD
 // file changes.
 import type { Box } from './math.ts'
-import type { Part } from './types.ts'
 
 /** A part as it comes out of a file. */
 export interface Incoming {
@@ -76,22 +75,4 @@ export function matchParts(old: Known[], incoming: Incoming[]): Match {
     renamed.push({ id: o.id, from: o.name, to: incoming[i]!.name })
   }
   return { ids, gone: [...left.keys()], renamed }
-}
-
-// Words in part names, and the material that fits. It gives a new model a first look; people change it.
-const HINTS: [RegExp, string][] = [
-  [/\b(glass|lens|window|scheibe|glas|linse)\b/i, 'glass-clear'],
-  [/\b(led|lamp|light|indicator|leuchte)\b/i, 'glow-red'],
-  [/\b(screw|bolt|nut|washer|rivet|schraube|mutter)\b/i, 'steel-satin'],
-  [/\b(foot|feet|gasket|o-?ring|seal|tyre|tire|rubber|dichtung|gummi)\b/i, 'rubber-black'],
-  [/\b(mount|clip|buckle|hinge)\b/i, 'steel-satin'],
-  [/\b(strap|leather|leder)\b/i, 'leather-tan'],
-  [/\b(grille|mesh|grill)\b/i, 'steel-brushed'],
-  [/\b(knob|axle|shaft|bracket|frame|chassis|welle|rahmen)\b/i, 'aluminium-blasted'],
-  [/\b(pcb|board|circuit|socket|connector|cone)\b/i, 'plastic-black'],
-]
-
-export function hintFor(part: Pick<Part, 'name'>): string | null {
-  const name = part.name.replace(/[_.]/g, ' ')
-  return HINTS.find(([word]) => word.test(name))?.[1] ?? null
 }

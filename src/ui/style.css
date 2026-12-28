@@ -275,7 +275,9 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .curve path { mix-blend-mode: screen; fill-opacity: .42; stroke-width: 1.2; vector-effect: non-scaling-stroke }
 .hint { padding: 18px 2px; display: grid; gap: 10px; justify-items: start; color: var(--dim) }
 .hint h2 { font-size: 17px; color: var(--text) }
-.sample { display: grid; justify-items: start; justify-self: stretch; gap: 10px; padding-bottom: 20px; margin-bottom: 10px; border-bottom: 1px solid var(--line) }
+.greeting .own { display: inline-flex; align-items: center; gap: 8px }
+.greeting .own svg { color: var(--orange) }
+.sample, .greeting { display: grid; justify-items: start; justify-self: stretch; gap: 10px; padding-bottom: 20px; margin-bottom: 10px; border-bottom: 1px solid var(--line) }
 .files { width: 100%; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text) }
 .files li { display: flex; justify-content: space-between; gap: 10px; min-height: 34px; align-items: center }
 .files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

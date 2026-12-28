@@ -14,7 +14,7 @@ import { PERFECT, sameOptics } from '../core/optics.ts'
 import { SCANS, hasHeights } from '../core/scans.ts'
 import type { Finish, Grade, Lamp, Light, Material, Move, Optics } from '../core/types.ts'
 import * as s from '../app/store.ts'
-import { exposeIt, measuring } from '../app/autolight.ts'
+import { OWN, exposeIt, lightIt, measuring, own, place, trying } from '../app/autolight.ts'
 import { chipFor } from '../app/chips.ts'
 import { ACCEPT, Choice, ColorField, Name, Section, Select, Slider, Tick, pickFile } from './controls.tsx'
 import { LightMap } from './map.tsx'
@@ -222,6 +222,7 @@ function Materials() {
           <button type="button" class="button" onClick={() => pickFile(ACCEPT, (f) => void s.openFiles(f), true)}>Open a file</button>
         </section>
       )}
+      <Greeting />
       {Object.keys(p.parts).length > 0 && (
         <>
           <h2>Drag a material onto a part</h2>
@@ -233,6 +234,38 @@ function Materials() {
       )}
       <Files />
     </div>
+  )
+}
+
+/** For a file that was just opened: the two steps that make the most of it. */
+function Greeting() {
+  const g = s.greeting.value
+  if (!g || (g.lit && g.guesses === 0)) return null
+  const n = Object.keys(s.project.value.parts).length
+  const far = trying.value
+  // The best one is there already
+  const lights = own.value ? own.value.length - 1 : 0
+  const seeThem = (): void => {
+    s.greeting.value = { ...g, lit: true }
+    place.value = OWN
+    s.setMode('light')
+  }
+  return (
+    <section class="greeting">
+      <h2>{n === 1 ? 'Your part is here' : `Your ${n} parts are here`}</h2>
+      {g.guesses > 0 && (
+        <p>
+          {g.guesses === n ? 'Their materials are' : `The materials of ${g.guesses} are`} a guess from their names. {' '}
+          <button type="button" class="text" onClick={s.likeTheFile}>Use the file's colours</button>
+        </p>
+      )}
+      {!g.lit && (
+        <button type="button" class="button own" aria-disabled={far !== null} disabled={s.saving.value} onClick={() => (lights ? seeThem() : void lightIt())}>
+          {far === null ? <icon.Light /> : <progress value={far} aria-hidden="true" />}
+          {far !== null ? 'Trying lamps' : lights ? `See ${lights} more lights for it` : 'Light it for me'}
+        </button>
+      )}
+    </section>
   )
 }
 

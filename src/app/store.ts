@@ -1,12 +1,13 @@
 // The state of the program, and what the buttons do.
 import { batch, computed, effect, signal } from '@preact/signals'
 import { frame, rayAt, withLens } from '../core/camera.ts'
+import { brightnessOf, survey } from '../core/autolight.ts'
 import { cleanProject } from '../core/clean.ts'
 import { filmAt } from '../core/film.ts'
 import { History } from '../core/history.ts'
 import { newId } from '../core/id.ts'
 import { applyGrade } from '../core/grade.ts'
-import { STUDIOS } from '../core/light.ts'
+import { STUDIOS, firstLight } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
 import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
@@ -416,15 +417,23 @@ async function addModel(file: File, beside: Map<string, File>): Promise<void> {
   await working(`Opening ${file.name}`, async () => {
     const opened = await openModel(file, { beside })
     const first = Object.keys(project.value.parts).length === 0 || sample.value
+    // Somebody may have hung lamps before there was a product
+    const untouched = sample.value || !history.canUndo
     if (sample.value) reset(edit.newProject(), noAssets())
     take(opened)
     change(edit.addFile(project.value, opened.file, opened.parts, opened.tree, opened.materials))
     sample.value = false
     if (first) {
       frameAll()
-      const p = project.value
+      let p = project.value
+      if (untouched) {
+        const [w, h] = [60, 60 / aspect.value]
+        const seen = survey(p.camera, targets({ project: p, passing: {} }), (part) => edit.materialOf(p, part), w, h, 3)
+        p = edit.useLight(p, firstLight(brightnessOf(seen) ?? 0))
+      }
       history.reset(p)
       show(p)
+      greeting.value = { guesses: edit.guessed(p).length }
     }
     say(`${file.name}: ${opened.parts.length} ${opened.parts.length === 1 ? 'part' : 'parts'}`)
   })
@@ -462,6 +471,15 @@ export async function updateModel(id: string, file: File, beside = new Map<strin
   })
 }
 
+/** What a person can do at once with a file of their own that was just opened. Null when there is nothing left to say. */
+export const greeting = signal<{ guesses: number; lit?: boolean } | null>(null)
+export function likeTheFile(): void {
+  const p = project.value
+  const next = edit.asInFile(p, edit.guessed(p))
+  if (next !== p) change(next)
+  if (greeting.value) greeting.value = { ...greeting.value, guesses: 0 }
+}
+
 /** Whether the sample is open. The first file of one's own takes its place. */
 export const sample = signal(false)
 /** A finished picture of the sample, over the real one until that is as clean. It goes at once when anything changes. */
@@ -482,6 +500,7 @@ function reset(p: Project, a: Assets): void {
     aim.value = null
     waitingLabel.value = null
     plain.value = null
+    greeting.value = null
     measured.value = []
     locked.value = false
     output.value = 'still'

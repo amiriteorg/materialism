@@ -288,6 +288,49 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'first look: a file of one\'s own gets materials that fit, a clean light, and the next steps',
+    async () => {
+      const radio = { name: 'radio.step', mimeType: 'application/step', buffer: Buffer.from(step) }
+      await menu('New project')
+      await openFiles([radio])
+      await partCount(26)
+      const light = (): Promise<string> => store('return s.currentLight.value.name')
+      assert.deepEqual([await materialOf('Screw 1'), await materialOf('Foot 1'), await materialOf('Dial glass'), await materialOf('Strap'), await materialOf('Case')], ['Steel, satin', 'Black rubber', 'Clear glass', 'Leather', 'From the file'])
+      assert.equal(await light(), 'Clean studio')
+      const greeting = page.locator('.greeting')
+      assert.match((await greeting.textContent())!, /Your 26 parts are here.*The materials of \d+ are a guess/s)
+      // It isn't a step that can be undone: there is nothing before it
+      assert.equal(await button('Undo').isDisabled(), true)
+      await settle()
+      // The light product stands out from the paper behind it
+      const [sky, front] = (await look(await seen(), [[0.06, 0.3], [0.5, 0.62]])).colors
+      assert.ok(front![1]! - sky![1]! > 40, `product ${front}, paper ${sky}`)
+      await shot('1-first-look')
+      await greeting.getByRole('button', { name: 'Light it for me' }).click()
+      const more = greeting.getByRole('button', { name: /^See \d more lights/ })
+      await more.waitFor({ timeout: 120000 })
+      assert.equal(await light(), 'Clean')
+      assert.ok(await more.evaluate((b) => b === document.activeElement), 'the keyboard has to stay where it was')
+      await button('Undo').click()
+      assert.equal(await light(), 'Clean studio')
+      await button('Redo').click()
+      await greeting.getByRole('button', { name: "Use the file's colours" }).click()
+      assert.deepEqual([await materialOf('Screw 1'), await materialOf('Strap')], ['From the file', 'From the file'])
+      await more.click()
+      assert.equal(await page.locator('.tabs').getByRole('button', { name: 'For this product' }).getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.tiles li').count(), 6)
+      await mode('Materials')
+      assert.equal(await greeting.count(), 0)
+      // Lamps that were chosen before there was a product stay
+      await menu('New project')
+      await store("return void s.useStudio('rim')")
+      await openFiles([radio])
+      await partCount(26)
+      assert.equal(await light(), 'Rim light')
+      await sampleAgain()
+    },
+  ],
+  [
     'mesh: an OBJ file without normals or units, beside the first file',
     async () => {
       const box = (n: number, x: number): string => `o Box ${n}\n${[0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => `v ${x + a * 0.05} ${b * 0.05} ${c * 0.05}`))).join('\n')}\n${['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f.split(' ').map((i) => Number(i) + (n - 1) * 8).join(' ')}`).join('\n')}\n`
