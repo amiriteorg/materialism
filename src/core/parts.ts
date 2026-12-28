@@ -25,18 +25,27 @@ export interface Match {
 
 /** An underline counts as a space: some programs write it for one, and so did this one before it kept the names of a GLB file. */
 const tidy = (name: string): string => name.trim().toLowerCase().replace(/[\s_]+/g, ' ')
-const NUMBER = /(?:(?<!(?:^|[^a-z])(?:din|iso|en|ansi))[.:_-]\d+|\(\d+\)|\sv\d+)$/i
-/** CAD programs number copies and versions: "Screw.001", "Screw:2", "Screw (3)". */
-export const withoutNumber = (name: string): string => tidy(name.trim().replace(NUMBER, ''))
-/** What a number comes after that is a size or a norm, and not a count: "M3 x 10", "M3x10", "Bolt M4", "DIN 912". */
-const SIZE = /(?:^|[\s_])(?:[a-z]|din|iso|en|ansi)$|\dx$/i
-/** The same for numbers that people write: "Foot 1" and "Foot 2" are both a foot. A name as long as a story stays as it is. */
+/** After these a number is a norm or a length, and not a count: "DIN_912", "M3_x_10". */
+const NORM = /(?:(?:^|[^\p{L}])(?:din|iso|en|ansi)|\d[\s_-]?x)$/iu
+/** The same for a number that a person wrote: "Bolt M4", "M3x10", "DIN 912". */
+const SIZE = /(?:(?:^|[^\p{L}])(?:din|iso|en|ansi|\p{L})|\dx)$/iu
+
+/** Without the number that a CAD program gives to copies and versions: "Screw.001", "Screw:2", "Screw (3)", "Screw v4". */
+function first(name: string): string {
+  const all = name.trim()
+  const words = all.replace(/(?:\(\d+\)|\sv\d+)$/i, '')
+  if (words !== all) return words.trim()
+  const rest = all.replace(/[.:_-]\d+$/, '')
+  return NORM.test(rest) ? all : rest
+}
+/** Also without the number that people write: "Foot 1" and "Foot 2" are both a foot. A name as long as a story stays as it is. */
 function bare(name: string): string {
   if (name.length > 200) return name
-  const all = name.trim().replace(NUMBER, '').trim()
-  const words = all.replace(/[\s_]?\d+$/, '')
-  return SIZE.test(words) ? all : words
+  const one = first(name)
+  const words = one.replace(/[\s.:_-]?\d+$/, '')
+  return SIZE.test(words) ? one : words
 }
+export const withoutNumber = (name: string): string => tidy(first(name))
 export const stem = (name: string): string => tidy(bare(name))
 
 function likeness(a: Incoming, b: Incoming): number {
@@ -125,8 +134,8 @@ export function withCopies(nodes: Node[], kind: (part: string) => string | numbe
     if (all.length < MANY || stem(n.name) === '') return [row(n)]
     if (all[0] !== n) return []
     // "Shelf 2 (1)" to "Shelf 2 (5)" are the second shelf
-    const one = n.name.trim().replace(NUMBER, '').trim()
-    const name = all.every((x) => x.name === n.name) ? n.name : all.every((x) => withoutNumber(x.name) === tidy(one)) ? one : bare(n.name)
+    const same = all.every((x) => withoutNumber(x.name) === withoutNumber(n.name))
+    const name = all.every((x) => x.name === n.name) ? n.name : same ? first(n.name) : bare(n.name)
     return [{ id: `copies of ${keyOf(n)}`, name, copies: true, children: all.map(row) }]
   })
 }

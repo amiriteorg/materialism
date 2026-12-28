@@ -27,23 +27,26 @@ export const wordsOf = (name: string): string =>
 
 /** "Slate grey" and "betongrau" are colours, and not what a thing is made of. */
 const COLORS = 'grey|gray|black|white|red|blue|green|brown|yellow|beige|orange|pink'
-const FARBEN = 'grau|graa|schwarz|sort|weiss|hvid|rot|roed|blau|blaa|gruen|groen|braun|brun|gelb|gul'
+const FARBEN = '(?:grau|graa|schwarz|sort|weiss|hvid|rot|roed|blau|blaa|gruen|groen|braun|brun|gelb|gul)(?:e[nrs]?|t)?'
 /**
  * Whole words. A star at an end of one stands for more letters there, because German and Danish write words together. In such
  * a word the last part says what the thing is ("Fensterrahmen"), and the first one what it is made of ("Holzrahmen"). So a
- * star comes first in the lists of things, and last in the lists of materials. An exclamation mark: not before a colour.
+ * star comes first in the lists of things, and last in the lists of materials. With an exclamation mark not before a colour.
  */
 const of = (list: string): RegExp =>
   new RegExp(
     `\\b(?:${list
       .trim()
       .split(/\s*,\s*/)
-      .map((w) => w.replace(/^\*/, '\\w*').replace(/\*$/, `(?!\\w*(?:${FARBEN})\\b)\\w*`).replace(/ /g, ' ?').replace(/!$/, `(?! (?:${COLORS})\\b)`))
+      .map((w) => {
+        const word = w.replace(/!$/, '').replace(/^\*/, '\\w*').replace(/\*$/, `(?!\\w*${FARBEN}\\b)\\w*`).replace(/ /g, ' ?')
+        return w.endsWith('!') ? `${word}\\b(?! (?:${COLORS}|${FARBEN})\\b)` : word
+      })
       .join('|')})\\b`,
   )
 
 /** What comes last in a name says what the thing is: a window frame is a frame, and a screw cover is a cover. Sides and numbers don't count. */
-const SIDES = /^(?:\d+|\d+x\d+|x|m\d+|v\d+|[a-d]|l|r|left|right|top|bottom|front|back|rear|upper|lower|inner|outer|links|rechts|oben|unten|vorne|hinten|venstre|hoejre|oeverst|nederst|copy|kopie|kopi)$/
+const SIDES = /^(?:\d+|\d+x\d+|x|m\d+|v\d+|[a-d]|l|r|left|right|front|rear|upper|lower|inner|outer|links|rechts|oben|unten|vorne|hinten|venstre|hoejre|oeverst|nederst|copy|kopie|kopi)$/
 function withoutSides(words: string): string {
   const all = words.split(' ')
   while (all.length > 1 && SIDES.test(all.at(-1)!)) all.pop()
@@ -83,9 +86,9 @@ const MADE_OF: Rule[] = [
   rule('rose gold, rosegold', 'gold-rose'),
   rule('gold!, gold plated, vergoldet*, forgyldt', 'gold'),
   rule('silver plated, sterling*, sterling silver, solid silver, versilbert*, forsoelvet', 'silver'),
-  rule('brass, messing*, laiton, laton, ottone, cuzn*, ms58', 'brass', { polished: 'brass-polished' }),
+  rule('brass, messing*!, laiton, laton, ottone, cuzn*, ms58', 'brass', { polished: 'brass-polished' }),
   rule('bronze!, cusn*, rotguss', 'bronze'),
-  rule('copper!, kupfer*, kobber*, cuivre, cobre', 'copper'),
+  rule('copper!, kupfer*!, kobber*!, cuivre, cobre', 'copper'),
   rule('titanium!, ti6al4v, titan grade*', 'titanium'),
   rule('cast iron, wrought iron, gusseisen, *gusseisen, stoebejern', 'iron-cast'),
   rule('perforated steel, perforated sheet, perforated plate, lochblech', 'steel-perforated'),
@@ -115,7 +118,7 @@ const NORM = of('m\\d+ x \\d+, iso \\d\\d\\d\\d+, din \\d+')
 /** On their own these can be anything. With glass in their name, they are what holds it. */
 const HOLDERS = of('holder, holders, *halter, *holder, support, supports, stand, fitting, fittings')
 
-const ANY_WOOD = of('wood, wooden, *wood, holz*, *holz, timber*, trae, traegulv*, *trae, bois, madera, legno, veneer*')
+const ANY_WOOD = of('wood, wooden, *wood, holz(?!bohrer|kohle|leim)*, *holz, timber*, trae, traegulv*, traeramme, traedoer, traeplade*, traebord*, traeliste*, traebjaelke*, traegitter, traeprofil, *trae, bois, madera, legno, veneer*')
 
 const ALSO_MADE_OF: Rule[] = [
   rule('mirror glass, mirrored glass, spiegelglas*, spejlglas*', 'chrome'),
@@ -124,7 +127,7 @@ const ALSO_MADE_OF: Rule[] = [
   rule('glass(?! (?:bead|blast)), *glas, glasscheibe*, glasplatte*, glastuer, glasdach, glastisch, glasboden, glaswand, glaspanel, glasplade*, glasskive*, glasdoer*, glashylde*, glasvaeg, verre, vidrio, vetro', 'glass-clear', {
     not: of('handle, handles, knob, frame, frames, rim, rail, edge, trim, post, posts, profile, seal, seals, gasket, gaskets, *griff, *rahmen, *ramme, *profil, *greb, *liste, *dichtung, *pakning'),
   }),
-  rule('plywood, sperrholz*, krydsfiner*, multiplex*', 'plywood'),
+  rule('plywood, sperrholz*, krydsfiner*, multiplex, multiplexplatte*', 'plywood'),
   rule('walnut!, nussbaum*, valnoed, valnoeddetrae*', 'walnut'),
   rule('cherry(?! (?:mx|switch|red)), cherrywood, kirschbaum*, kirsebaertrae*', 'cherry-solid'),
   rule('beech!, beechwood, buche, buchen*, boegetrae*', 'beech'),
@@ -137,7 +140,7 @@ const ALSO_MADE_OF: Rule[] = [
   rule('rosewood, palisander*', 'rosewood-veneer'),
   rule('ebony, ebenholz', 'black-veneer'),
   rule('cork, kork, korkplatte*, korkboden, korkplade*, korkgulv', 'cork'),
-  rule('oak!, oakwood, eiche, eichen*, egetrae*', 'oak-natural'),
+  rule('oak!, oakwood, eiche!, eichen*!, egetrae*', 'oak-natural'),
   { words: ANY_WOOD, preset: 'oak-natural' },
   // "Leder" is leather in German, and in Danish a wire
   rule('leather*, echtleder, kunstleder, wildleder, lederbezug*, ledersitz*, lederriemen, ledergriff*, *laeder, laeder*, cuir, cuero, cuoio', 'leather-tan', { tint: 'Leather' }),
@@ -149,12 +152,12 @@ const ALSO_MADE_OF: Rule[] = [
   rule('fabric, fabrics, textil*, cloth, stoff*, moebelstof, canvas, upholster*, polster*, cushion*, hynde*, tissu, tessuto', 'cloth-grey', { tint: 'Woven cloth' }),
   rule('black marble, nero marquina', 'marble-black'),
   rule('marble*, marmor*, marbre, marmo', 'marble-white'),
-  rule('granit*', 'granite-grey'),
+  rule('granit*!', 'granite-grey'),
   rule('terrazzo*', 'terrazzo-white'),
-  rule('concrete!, beton*, *beton, cement, hormigon, calcestruzzo', 'concrete'),
-  rule('slate!, schiefer, schieferplatte*, skifer, skiferplade*', 'slate'),
+  rule('concrete!, beton*!, *beton!, cement, hormigon, calcestruzzo', 'concrete'),
+  rule('slate!, schiefer!, schieferplatte*, skifer!, skiferplade*', 'slate'),
   rule('travertin*', 'travertine'),
-  rule('sandstone!, sandstein*, sandsten*', 'sandstone'),
+  rule('sandstone!, sandstein*!, sandsten*!', 'sandstone'),
   rule('terracotta!, bricks, brick wall, brickwork, ziegel*, mursten*', 'terracotta'),
   rule('porcelain, porzellan*, porcelaen*', 'porcelain'),
   rule('cardboard, karton*, pappe, kraft paper', 'card-kraft'),
@@ -174,11 +177,11 @@ type Kind = 'metal' | 'rubber' | 'glass' | 'wood' | 'plastic' | 'leather' | 'lig
 const THINGS: [RegExp, Kind, string][] = [
   [of('led, leds, leuchtdiode, leuchtdioden, lysdiode, lysdioder'), 'light', 'glow-red'],
   [of('bulb, light bulb, gluehbirne, gluehlampe, elpaere, gloedepaere'), 'light', 'glow-warm'],
-  [of('lens, lenses, linse, window, windows, windscreen, wind screen, windshield, fenster, fensterscheibe, frontscheibe, windschutzscheibe, vindue, vinduer, rude, ruder, glazing'), 'glass', 'glass-clear'],
+  [of('lens, lenses, linse, window, windows, windscreen, wind screen, windshield, fenster, fensterscheibe, frontscheibe, windschutzscheibe, vindue, vinduer, rude, glazing'), 'glass', 'glass-clear'],
   [of('foot, feet, gasket, gaskets, o ring, o rings, seal, seals, tyre, tyres, tire, tires, grommet, grommets, *dichtung, *dichtungen, reifen, *pakning, *pakninger, bildaek, cykeldaek, fuss, fuesse'), 'rubber', 'rubber-black'],
-  [of('strap, straps'), 'leather', 'leather-tan'],
+  [of('(?<!\\w )strap, (?<!\\w )straps, watch strap, wrist strap, shoulder strap, carrying strap'), 'leather', 'leather-tan'],
   [of('grille, grilles, grille ring, grill, wire mesh, *gitter'), 'metal', 'steel-brushed'],
-  [of('knob, knobs, axle, axles, shaft, shafts, spindle, spindles, chassis, frame, frames, heat sink, heat sinks, kuehlkoerper, welle, wellen, aksel, aksler, *rahmen, *ramme, *rammer, *profil'), 'metal', 'aluminium-blasted'],
+  [of('knob, knobs, axle, axles, shaft, shafts, spindle, spindles, chassis, frame, frames, heat sink, heat sinks, kuehlkoerper, welle, wellen, aksel, aksler, *rahmen, *ramme, *rammer'), 'metal', 'aluminium-blasted'],
   [of('display, touch screen, lcd screen, bildschirm'), 'plastic', 'plastic-black-gloss'],
   [of('cable, cables, *kabel, *kabler, speaker cone'), 'plastic', 'plastic-black'],
   [of('table top, worktop, countertop, tischplatte, bordplade, shelf, shelves, tread, treads, plank, planks, deck, decks, decking, floorboard, floorboards, handrail, board, boards, slat, slats, stufe, stufen, *diele, *dielen, trin, hylde, hylder'), 'wood', 'oak-natural'],
@@ -228,7 +231,8 @@ export function guess(name: string, color?: string): Guess | null {
 
   const first = MADE_OF.find((r) => r.words.test(words))
   if (first) return made(first)
-  if (NORM.test(words) || ends(heads, HARDWARE)) return metal('steel-satin')
+  const thing = THINGS.find(([w]) => ends(heads, w))
+  if (ends(heads, HARDWARE) || (NORM.test(words) && !thing)) return metal('steel-satin')
   const second = ALSO_MADE_OF.find((r) => r.words.test(words) && !(r.not && ends(heads, r.not)))
   if (second?.preset.startsWith('glass') && ends(heads, HOLDERS)) return metal('steel-satin')
   // Wood that has no name can be any wood
@@ -236,7 +240,6 @@ export function guess(name: string, color?: string): Guess | null {
   const whole = NAMES.find(([w]) => w.test(words))
   if (whole) return { preset: whole[1] }
 
-  const thing = THINGS.find(([w]) => ends(heads, w))
   if (!thing) return null
   const [, kind, preset] = thing
   if (kind === 'metal') return metal(preset)

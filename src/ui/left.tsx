@@ -148,6 +148,8 @@ function Branch({ node, depth, find }: { node: Row; depth: number; find: string 
 function Tree() {
   const find = useSignal('')
   const count = useComputed(() => Object.keys(s.project.value.parts).length).value
+  // A short list has no search. What was typed before must not hide its parts
+  const asked = count > 8 ? find.value.trim().toLowerCase() : ''
   // One group around everything says nothing: show what is in it
   const tree = useComputed(() => s.project.value.tree)
   const top = useComputed(() => {
@@ -168,7 +170,7 @@ function Tree() {
         </label>
       )}
       <ul class="scroll">
-        {top.map((n) => <Branch node={n} depth={0} find={find.value.trim().toLowerCase()} key={n.id} />)}
+        {top.map((n) => <Branch node={n} depth={0} find={asked} key={n.id} />)}
       </ul>
     </section>
   )

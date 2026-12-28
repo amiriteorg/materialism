@@ -130,6 +130,11 @@ test('in a German or Danish compound the last part says what a thing is, and the
     ['Fensterrahmen', 'aluminium-blasted'],
     ['Vinduesramme', 'aluminium-blasted'],
     ['Holzrahmen', 'oak-natural'],
+    ['Træramme', 'oak-natural'],
+    ['Træprofil', 'oak-natural'],
+    ['Aluprofil 40x40', 'aluminium-blasted'],
+    ['Table top', 'cumaru', '#8a5f3e'],
+    ['DIN 3771 O-Ring', 'rubber-black'],
     ['Rahmendichtung', 'rubber-black'],
     ['Holzschraube', 'steel-satin'],
     ['Stahlbeton', 'concrete'],
@@ -138,14 +143,14 @@ test('in a German or Danish compound the last part says what a thing is, and the
   ])
   const nothing = `Fenstergriff, Fensterbank, Vindueskarm, Vinduesgreb, Dichtungsflansch, Dichtungsdeckel, Pakningsflange, Deckel, Hyldeknægt, Skruedæksel, Skruetrækker, Screwdriver,
     Møtrikhætte, Scharnierkappe, Hængselsdæksel, Leuchtdiodengehäuse, Glasur, Glasierte Fliese, Glaseret kop, Glass bead blasted housing, Korkenzieher, Oberkiefer, Power brick, Rear diffuser,
-    Hex socket, Spark plug, Extrusion 1, Profile 1`
+    Hex socket, Spark plug, Extrusion 1, Profile 1, Profil 1, Dichtprofil, Tætningsprofil, Multiplexer IC, Cable strap, Screw top, Holzbohrer, Ruder`
   for (const name of nothing.split(/,\s+/)) for (const color of [undefined, '#8a5f3e']) assert.equal(guess(name, color), null, name)
   // Danish: a wire, a light guide and a semiconductor. "IPE" is a steel beam
   for (const name of ['Leder', 'Jordleder', 'Lysleder', 'Halvleder', 'IPE 100']) assert.equal(guess(name), null, name)
 })
 
 test('a colour with the name of a material is a colour', () => {
-  for (const name of ['Slate grey cover', 'Schiefergrau Deckel', 'Skifergrå plade', 'Betongrau', 'Kirsebærrød dæksel', 'Copper brown cap', 'Oak brown handle', 'Gold yellow cover']) assert.equal(guess(name), null, name)
+  for (const name of ['Slate grey cover', 'Schiefergrau Deckel', 'Skifergrå plade', 'Betongrau', 'Betongraue Platte', 'Beton grau', 'Skifer grå', 'Kupferrote Kappe', 'Kirsebærrød dæksel', 'Copper brown cap', 'Oak brown handle', 'Gold yellow cover']) assert.equal(guess(name), null, name)
   says([
     ['Rubber black foot', 'rubber-black'],
     ['Leather, brown', 'leather-tan'],
