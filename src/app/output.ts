@@ -30,6 +30,9 @@ export const QUALITY: Record<Quality, { name: string; samples: number; film: num
   best: { name: 'Best', samples: 800, film: 160 },
 }
 
+/** A draft shows quickly what will be there. Where there is no noise filter, some grain in it is better than minutes of waiting. */
+export const more = (quality: Quality): { more?: number } => (quality === 'draft' ? { more: 2 } : {})
+
 /** Does something that takes a while, and shows how far it is. Says whether it came to its end. */
 export async function run(title: string, work: (signal: AbortSignal, progress: (done: number) => void, preview: (b: Blob) => void, name: (title: string) => void) => Promise<void>): Promise<boolean> {
   if (s.saving.value) {
@@ -89,7 +92,7 @@ export function savePicture(quality: Quality): Promise<boolean> {
   const { project: p, passing } = s.shown.value
   const look = edit.lookOf(p)
   return run('Making the picture', async (signal, onProgress) => {
-    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), gathers: quality === 'best', signal, onProgress }, { ...passing, trying: null, quick: false })
+    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), ...more(quality), gathers: quality === 'best', signal, onProgress }, { ...passing, trying: null, quick: false })
     s.give(await dressed(blob, p.picture), `${p.name} - ${look.name}.${ENDINGS[p.picture.format]}`)
     s.say('The picture is in your downloads')
   })
@@ -102,7 +105,7 @@ export function saveAll(quality: Quality, looks: string[], shots: string[]): Pro
   return run(`Making ${list.length} pictures`, async (signal, onProgress, preview) => {
     const files: Files = {}
     await s.theStage()!.takeMany(
-      { ...jobFor(p.picture, QUALITY[quality].samples), gathers: quality === 'best', signal, onProgress },
+      { ...jobFor(p.picture, QUALITY[quality].samples), ...more(quality), gathers: quality === 'best', signal, onProgress },
       list.length,
       (i) => ({ project: { ...p, look: list[i]!.look, light: list[i]!.shot.light, camera: list[i]!.shot.camera }, passing: {} }),
       async (blob, i) => {
@@ -148,7 +151,7 @@ export function saveFilm(quality: Quality, height: number, asPictures: boolean, 
       const { camera, passing } = filmAt(p.camera, film, t, boxes, p.picture.width / p.picture.height)
       return { project: { ...p, camera }, passing }
     }
-    const base = { ...size, samples: QUALITY[quality].film, signal, onProgress }
+    const base = { ...size, samples: QUALITY[quality].film, ...more(quality), signal, onProgress }
     if (asPictures) {
       const files: Files = {}
       await s.theStage()!.takeMany({ ...base, transparent: p.picture.transparent, type: 'image/png' }, count, at, async (blob, i) => {
@@ -237,7 +240,7 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
     const type = (await writesWebp()) ? 'image/webp' : clear ? 'image/png' : 'image/jpeg'
     const pictures: string[] = []
     await s.theStage()!.takeMany(
-      { ...size, samples: QUALITY[quality].film, transparent, type, quality: 0.85, signal, onProgress },
+      { ...size, samples: QUALITY[quality].film, ...more(quality), transparent, type, quality: 0.85, signal, onProgress },
       chosen.length * views.length,
       (i) => {
         const { camera, turned } = views[i % views.length]!

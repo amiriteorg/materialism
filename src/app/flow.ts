@@ -7,7 +7,7 @@ import * as edit from '../core/project.ts'
 import { sideOf } from '../core/sweep.ts'
 import type { Flow } from '../core/types.ts'
 import { findLight, found, suits } from './autolight.ts'
-import { ENDINGS, QUALITY, canFilm, dressed, filmHeight, jobFor, run, saveFilm, saveTurning, zipped } from './output.ts'
+import { ENDINGS, QUALITY, canFilm, dressed, filmHeight, jobFor, more, run, saveFilm, saveTurning, zipped } from './output.ts'
 import type { Files, Quality } from './output.ts'
 import * as s from './store.ts'
 
@@ -42,7 +42,7 @@ export async function saveSet(flow: Flow, quality: Quality): Promise<void> {
       const picture = { ...p.picture, width: group[0]!.width, height: group[0]!.height, dpi: 72, format: flow.clear ? ('png' as const) : flow.format, transparent: flow.clear }
       const before = done
       await s.theStage()!.takeMany(
-        { ...jobFor(picture, QUALITY[quality].samples), gathers: quality === 'best', signal, onProgress: (x) => onProgress(before + share * x) },
+        { ...jobFor(picture, QUALITY[quality].samples), ...more(quality), gathers: quality === 'best', signal, onProgress: (x) => onProgress(before + share * x) },
         group.length,
         (k) => ({ project: group[k]!.project, passing: {} }),
         async (blob, k) => {

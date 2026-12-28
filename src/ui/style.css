@@ -371,14 +371,16 @@ button.bar[data-on] { border-color: var(--orange); background: var(--chosen) }
 .nothing p { color: var(--dim) }
 .nothing .button { margin-top: 14px; min-height: 40px; padding: 0 20px }
 .drop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: #161615d9; border: 3px solid var(--orange); font-size: 24px; font-weight: 600; pointer-events: none }
-dialog { margin: auto; color: inherit; background: var(--wall); border: 1px solid var(--track); border-radius: 12px; padding: 18px 20px 20px; width: min(460px, calc(100vw - 24px)); box-shadow: 0 24px 80px #000a }
+dialog { margin: auto; color: inherit; background: var(--wall); border: 1px solid var(--track); border-radius: 12px; padding: 18px 20px 20px; width: min(540px, calc(100vw - 24px)); box-shadow: 0 24px 80px #000a }
 dialog::backdrop { background: #000a }
 dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
 dialog .choice { flex-wrap: wrap }
 dialog .choice button { flex: 1 0 auto }
 dialog header { display: flex; justify-content: space-between; align-items: center }
 dialog h2 { font-size: 19px }
-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px }
+/* What the dialog is for stays in sight in a low window */
+dialog footer { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; margin: -6px -20px 0; padding: 10px 20px 20px; background: var(--wall) }
+dialog:has(> footer) { padding-bottom: 0 }
 dialog footer .button { min-height: 40px; padding: 0 18px }
 dialog code { font-size: 12px; word-break: break-all; user-select: text }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
@@ -425,7 +427,7 @@ progress::-moz-progress-bar { background: var(--orange) }
   .chip { width: 88px }
   .chip img { width: 72px; height: 72px }
   .shows { height: 88px }
-  .tile { flex-basis: 122px }
+  .tile { flex-basis: 132px }
 }
 @media (max-width: 760px) {
   :root { --tray: auto }
@@ -448,6 +450,8 @@ progress::-moz-progress-bar { background: var(--orange) }
   .file { padding: 0 4px }
   .mark { border: 0; padding-right: 0; margin-right: 4px }
   .tabs .find, .tabs .own { position: relative; right: auto; box-shadow: none }
+  .tabs h2 { order: -2 }
+  .tabs .own { order: -1; margin: 0 6px 0 0 }
   .corner { top: 10px }
   .corner.left { left: 10px }
   .corner.right { right: 10px }

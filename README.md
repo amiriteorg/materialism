@@ -49,8 +49,9 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - The page for a website shows finished pictures. Visitors can't come closer or see the product in their own room (AR), and there is no VR.
 - Cloth with real depth opens a little along sharp edges of a part. Rounded edges stay closed.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
-- Without WebGPU it uses WebGL 2. The same draft took 17 times as long there, 232 seconds instead of 13.5. A pattern is one plain
-  colour there, the backdrop doesn't get darker towards its edges, and the ten cameras don't bend lines or show grain.
+- Without WebGPU it uses WebGL 2. The same draft took 8 times as long there, 208 seconds instead of 25 while the computer was busy with
+  other work, and it had some grain. A pattern is one plain colour there, the backdrop doesn't get darker towards its edges, and the ten
+  cameras don't bend lines or show grain.
 
 ## How fast it is
 

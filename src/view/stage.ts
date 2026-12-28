@@ -60,6 +60,8 @@ export interface PictureJob {
   quality?: number
   /** Follows the light that glass and polished metal gather into bright lines. Takes longer. */
   gathers?: boolean
+  /** Without the noise filter a picture takes six times as many samples. This one takes this many times instead, and stays grainy. */
+  more?: number
   /** Shows this many times more than the picture, with the picture in the middle. */
   around?: number
   onProgress?: (done: number) => void
@@ -558,7 +560,8 @@ export class Stage {
 
   /** How bright each point of small pictures is, as light and not as a colour on the screen: 1 is white paper in full light. */
   async measure(job: Pick<PictureJob, 'width' | 'height' | 'samples' | 'signal'>, projects: Project[], use: (light: Float32Array, index: number) => void): Promise<void> {
-    await this.draw({ ...job, transparent: false, type: 'image/png' }, projects.length, (i) => ({ project: projects[i]!, passing: {} }), async (render, _, i) => {
+    // Many points are taken together later, so grain makes no difference
+    await this.draw({ ...job, transparent: false, type: 'image/png', more: 1 }, projects.length, (i) => ({ project: projects[i]!, passing: {} }), async (render, _, i) => {
       const light = new Float32Array(job.width * job.height * 3)
       // A picture has 256 steps. The dark one is for what is too bright in the other
       for (const [level, dark] of [[1, false], [1 / 24, true]] as const) {
@@ -583,7 +586,7 @@ export class Stage {
     if (this.taking) throw new Error('Another picture is being made.')
     this.taking = true
     this.loop.stop()
-    const samples = job.samples * (this.withoutFilter ? MORE : 1)
+    const samples = job.samples * (this.withoutFilter ? (job.more ?? MORE) : 1)
     const render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0 })
     this.pictureWidth = 2048
     this.around = job.around ?? 1
