@@ -386,8 +386,9 @@ export function Viewport() {
       )}
       <div class="corner left">
         <label class="lens">
-          <select aria-label="How the camera sees" value={camera.parallel ? 'parallel' : 'perspective'} onChange={(e) => s.setParallel(e.currentTarget.value === 'parallel')}>
+          <select aria-label="How the camera sees" value={s.howItSees(camera)} onChange={(e) => s.setSeeing(e.currentTarget.value as s.HowItSees)}>
             <option value="perspective">Perspective</option>
+            <option value="upright">Upright lines</option>
             <option value="parallel">Parallel</option>
           </select>
         </label>

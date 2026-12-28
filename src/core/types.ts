@@ -211,6 +211,8 @@ export interface Camera {
   focus: Vec3 | null
   /** Without perspective: what is further away isn't smaller, as in a drawing. */
   parallel?: boolean
+  /** What stands up straight stays straight in the picture, as with the shift lens that houses are photographed with. */
+  upright?: boolean
 }
 
 export interface Shot {

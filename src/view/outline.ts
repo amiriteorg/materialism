@@ -1,8 +1,8 @@
 // Draws a line around chosen parts, over the picture. It is an ordinary quick drawing, so it follows the pointer while
 // the picture behind it is still being calculated.
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderTarget, WebGLRenderer, Vector2 } from 'three'
-import { fieldOfView } from '../core/camera.ts'
-import { degrees, distance, radians } from '../core/math.ts'
+import { fieldOfView, seeing } from '../core/camera.ts'
+import { add, degrees, distance, radians } from '../core/math.ts'
 import type { Camera, Mat4 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 
@@ -96,9 +96,12 @@ export class Outline {
     // Nothing hides anything here, so a parallel camera may also look backwards
     camera.near = c.parallel ? -far * 200 : far / 200
     camera.far = far * 200
+    const { ahead, shift } = seeing(c)
     camera.position.set(...c.position)
-    camera.lookAt(...c.target)
+    camera.lookAt(...(add(c.position, ahead) as [number, number, number]))
     camera.updateProjectionMatrix()
+    if (shift !== 0) camera.projectionMatrix.elements[9] = shift * camera.projectionMatrix.elements[5]!
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
     this.renderer.setRenderTarget(this.target)
     this.renderer.clear()
     if (list.length > 0) this.renderer.render(this.scene, camera)

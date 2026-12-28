@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { around, tilts } from '../src/core/around.ts'
-import { eyeFor, fieldOfView, focusDistance, frame, lookAt, orbit, pan, project, rayAt, sharpRange, standBack, withLens, zoom } from '../src/core/camera.ts'
+import { eyeFor, fieldOfView, focusAt, focusDistance, frame, lookAt, orbit, pan, project, rayAt, sharpRange, standBack, withLens, zoom } from '../src/core/camera.ts'
 import { hex, linear, parseColor } from '../src/core/color.ts'
 import { decalFrame, makeDecal } from '../src/core/decal.ts'
 import { apartDirections, cameraAt, filmCamera, frameCount, partsAt, progress } from '../src/core/film.ts'
@@ -62,6 +62,30 @@ test('a ray through a point of the picture meets the point that is shown there',
     const along = dot(sub(at, r.from), r.direction)
     near(distance(add(r.from, scale(r.direction, along)), at), 0, 1e-6)
   }
+})
+
+test('with upright lines a wall stays vertical, the target stays in the middle, and a click meets what is shown', () => {
+  for (const height of [900, 250, -20, -350]) {
+    const c: Camera = { ...camera, position: [250, height, 600], upright: true }
+    const middleOf = project(c, c.target, 1.5)!
+    near(middleOf.x, 0.5)
+    near(middleOf.y, 0.5)
+    for (const [x, z] of [[60, 40], [-80, -30]] as const) near(project(c, [x, -50, z], 1.5)!.x, project(c, [x, 120, z], 1.5)!.x, height > 700 ? 1 : 1e-9)
+    for (const at of [[60, 40, 30], [-40, 90, -70]] as Vec3[]) {
+      const p = project(c, at, 1.5)!
+      const r = rayAt(c, p.x, p.y, 1.5)
+      near(distance(add(r.from, scale(r.direction, dot(sub(at, r.from), r.direction))), at), 0, 1e-6)
+    }
+    // Sliding, framing and focusing know of it
+    near(project(pan(c, 0, 0.5, 1.5), c.target, 1.5)!.y, 1, 1e-6)
+    near(focusDistance(focusAt(c, 432)), 432, 1e-6)
+    const box: Box = { min: [-100, 0, -40], max: [100, 150, 40] }
+    const f = frame(c, box, 1.5, 1)
+    const seen = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => project(f, [i & 1 ? 100 : -100, i & 2 ? 150 : 0, i & 4 ? 40 : -40], 1.5)!)
+    near(Math.max(...seen.flatMap((p) => [Math.abs(p.x - 0.5), Math.abs(p.y - 0.5)])), 0.5, 1e-6, `from ${height}:`)
+  }
+  // Without the word nothing changes, and parallel lines are upright by themselves
+  assert.deepEqual(rayAt({ ...camera, parallel: true, upright: true }, 0.2, 0.7, 1.5), rayAt({ ...camera, parallel: true }, 0.2, 0.7, 1.5))
 })
 
 test('nothing behind the camera is in the picture', () => assert.equal(project(camera, [190, 155, 800], 1.5), null))

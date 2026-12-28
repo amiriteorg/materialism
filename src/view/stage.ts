@@ -1,12 +1,12 @@
 // The picture. It takes a project and shows it, and keeps everything that didn't change.
-import { GeometryAttribute as Attribute, Camera as TracedCamera, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, Render, RenderLoop, Texture } from '@meimu/mutracer'
+import { GeometryAttribute as Attribute, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, Render, RenderLoop, Texture } from '@meimu/mutracer'
 import type { RenderLoopStatus } from '@meimu/mutracer'
-import { fieldOfView, focusDistance, sensorHeight, standBack } from '../core/camera.ts'
+import { fieldOfView, focusDistance, seeing, sensorHeight, standBack } from '../core/camera.ts'
 import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
 import { forRenderer, paintedLight, sameShine } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
+import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, scale, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
 import { lightBehind } from '../core/tone.ts'
@@ -14,6 +14,7 @@ import { lightOf, lookOf } from '../core/project.ts'
 import type { Grade, Label, Light, Mat4, Material, Project } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
+import { ShiftCamera } from './lens.ts'
 import { Surface, labelSurface } from './surface.ts'
 
 declare global {
@@ -77,7 +78,7 @@ export class Stage {
   readonly loop: RenderLoop
   private readonly library: Library
   private readonly scene = { meshes: [] as Mesh[], lights: [] as EnvironmentLight[], background: [0, 0, 0, 0] as [number, number, number, number] | undefined }
-  private readonly camera = new TracedCamera({ projection: 'perspective' })
+  private readonly camera = new ShiftCamera({ projection: 'perspective' })
   private readonly geometries = new Map<string, Geometry>()
   private readonly surfaces = new Map<string, Surface>()
   private readonly parts = new Map<string, Shown>()
@@ -392,7 +393,9 @@ export class Stage {
       t.sensorHeight = sensorHeight(aspect) * y
       t.near = far / 1000
       t.far = far * 1000
-      t.lookAt([...c.target])
+      const { ahead, shift } = seeing(c)
+      t.shift = shift
+      t.lookAt(add(c.position, scale(ahead, far)))
     }
     t.fStop = c.fstop
     t.focusDistance = focusDistance(c)

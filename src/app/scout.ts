@@ -74,7 +74,7 @@ effect(() => {
   const kind: Kind | null = s.mode.value === 'light' ? 'light' : s.mode.value === 'camera' ? 'view' : null
   const quiet = s.ready.value && !s.saving.value && !s.busy.value && Object.keys(p.parts).length > 0
   // The names of materials and what is chosen make no difference, and neither does the camera
-  const from = [p.parts, p.materials, p.labels, s.currentLook.value.assign, s.currentLook.value.hidden, p.grade, s.arrived.value, ...(kind === 'view' ? [s.currentLight.value, p.camera.lens, !!p.camera.parallel] : [])]
+  const from = [p.parts, p.materials, p.labels, s.currentLook.value.assign, s.currentLook.value.hidden, p.grade, s.arrived.value, ...(kind === 'view' ? [s.currentLight.value, p.camera.lens, s.howItSees(p.camera)] : [])]
   clearTimeout(timer)
   if (!kind || !quiet || same(made[kind], from)) return
   // Another product: its pictures have nothing to do with the ones that are there

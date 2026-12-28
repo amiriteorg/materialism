@@ -15,7 +15,7 @@ import type { Box } from '../core/math.ts'
 import { matchParts } from '../core/parts.ts'
 import type { Target } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
-import type { Label, Material, Part, Project, Vec3 } from '../core/types.ts'
+import type { Camera, Label, Material, Part, Project, Vec3 } from '../core/types.ts'
 import { ENDING, imagesOf, noAssets, openProject, saveProject, usedImages, usedShapes } from '../io/file.ts'
 import type { Assets, Image } from '../io/file.ts'
 import { endingOf, openModel, MODELS } from '../io/open.ts'
@@ -241,9 +241,11 @@ export function mayMove(): boolean {
   return !locked.value
 }
 
-export function setParallel(on: boolean): void {
-  const { parallel: _, ...camera } = project.value.camera
-  change({ ...project.value, camera: on ? { ...camera, parallel: true } : camera })
+export type HowItSees = 'perspective' | 'upright' | 'parallel'
+export const howItSees = (c: Camera): HowItSees => (c.parallel ? 'parallel' : c.upright ? 'upright' : 'perspective')
+export function setSeeing(how: HowItSees): void {
+  const { parallel: _, upright: __, ...camera } = project.value.camera
+  change({ ...project.value, camera: how === 'perspective' ? camera : { ...camera, [how]: true } })
 }
 
 export function frameAll(): void {

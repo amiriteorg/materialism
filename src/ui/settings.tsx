@@ -324,7 +324,8 @@ function CameraSettings() {
         {!c.parallel && <Select label="Lens" value={lens ? String(lens[0]) : 'own'} options={[...LENSES.map(([mm, name]) => [String(mm), `${name} (${mm} mm)`] as const), ...(lens ? [] : [['own', `${Math.round(c.lens)} mm`] as const])]} onChange={(mm) => mm !== 'own' && setLens(Number(mm))} />}
         {!c.parallel && <Slider label="Focal length" value={c.lens} min={12} max={300} curve={2} unit="mm" step={1} onInput={(mm) => setLens(mm, 'lens')} />}
         {!c.parallel && <Tick label="Keep the product's size" value={keepSize.value} hint="The camera moves nearer or further away at the same time" onChange={(v) => (keepSize.value = v)} />}
-        <Tick label="Parallel lines" value={!!c.parallel} hint="No perspective, as in a drawing" onChange={(on) => s.setParallel(on)} />
+        {!c.parallel && <Tick label="Upright lines" value={!!c.upright} hint="Walls stay vertical when the camera looks up or down, as with a shift lens" onChange={(on) => s.setSeeing(on ? 'upright' : 'perspective')} />}
+        <Tick label="Parallel lines" value={!!c.parallel} hint="No perspective, as in a drawing" onChange={(on) => s.setSeeing(on ? 'parallel' : 'perspective')} />
       </Section>
       <Section title="Depth of field" aside={!c.parallel && <Tick bare label="Depth of field" value={c.fstop > 0} hint="Blurs what is nearer and further" onChange={(on) => s.change({ ...p, camera: { ...c, fstop: on ? 5.6 : 0 } })} />}>
         {c.parallel ? (

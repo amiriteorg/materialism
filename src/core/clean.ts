@@ -40,6 +40,7 @@ function camera(v: unknown, plain: Camera): Camera {
     fstop: num(r.fstop, plain.fstop, 0, 128),
     focus: vec(r.focus, null),
     ...(r.parallel === true ? { parallel: true } : {}),
+    ...(r.upright === true ? { upright: true } : {}),
   }
 }
 
