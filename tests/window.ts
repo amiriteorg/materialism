@@ -323,7 +323,9 @@ const jobs: [string, () => Promise<void>][] = [
       const red = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#d01010"/></svg>'
       await addLabel([text('red.svg', red, 'image/svg+xml')])
       await page.waitForSelector('.aim')
-      const places = { Left: await find('Left'), Right: await find('Right'), Mirrored: await find('Mirrored') }
+      // A name with a space and a point in it is shown as it is in the file
+      const right = 'Right side, no. 2'
+      const places = { Left: await find('Left'), [right]: await find(right), Mirrored: await find('Mirrored') }
       const redOnes = async (): Promise<string[]> => {
         await settle(24)
         const picture = await seen()
@@ -336,7 +338,7 @@ const jobs: [string, () => Promise<void>][] = [
       }
       await page.mouse.click(...places.Left)
       assert.deepEqual(await redOnes(), ['Left'])
-      for (const name of ['Right', 'Mirrored']) {
+      for (const name of [right, 'Mirrored']) {
         // To exactly the same place on the other part
         await store(`const v = s.project.value; const l = v.labels[0]; s.waitingLabel.value = { label: l.id }; s.placeLabel(Object.values(v.parts).find((x) => x.name === '${name}').id, l.at, l.normal)`)
         assert.deepEqual(await redOnes(), [name])

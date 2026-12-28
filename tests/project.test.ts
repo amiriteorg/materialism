@@ -143,6 +143,11 @@ test('two parts with the same name keep their places', () => {
   assert.deepEqual(matchParts(old, [now('Foot', 101), now('Foot', 1)]).ids, ['right', 'left'])
 })
 
+test('a project keeps its materials when the names in it have underlines for spaces', () => {
+  const old = [known('a', 'Wall_plate', 0), known('b', 'Chair,_steel', 100), known('c', 'Chair,_steel_1', 900)]
+  assert.deepEqual(matchParts(old, [now('Chair, steel', 901), now('Chair, steel', 101), now('Wall plate', 400)]).ids, ['c', 'b', 'a'])
+})
+
 test('a part that moved to another group is still the same part', () => {
   const m = matchParts([known('a', 'Case', 0)], [now('case ', 500, ['Assembly', 'Body', 'case '])])
   assert.deepEqual(m.ids, ['a'])
