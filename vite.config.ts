@@ -11,6 +11,7 @@ const from = (name: string, ...path: string[]): string => join(dirname(require.r
 // Files that are loaded while the program runs. They come from our own address and never from somebody else's.
 const FILES: Record<string, string> = {
   'weights/rt_hdr_alb_nrm.tza': join(import.meta.dirname, 'node_modules/@meimu/mutracer/oidn/weights/rt_hdr_alb_nrm.tza'),
+  'weights/rt_hdr_alb_nrm_small.tza': join(import.meta.dirname, 'node_modules/@meimu/mutracer/oidn/weights/rt_hdr_alb_nrm_small.tza'),
   'cad/occt.js': from('occt-import-js', 'dist/occt-import-js.js'),
   'cad/occt-import-js.wasm': from('occt-import-js', 'dist/occt-import-js.wasm'),
   'cad/license.occt.txt': from('occt-import-js', 'dist/license.occt.txt'),

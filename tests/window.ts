@@ -826,6 +826,39 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'moving: while something is dragged the picture follows it at once, and it is clean',
+    async () => {
+      await sampleAgain()
+      await settle(60)
+      /** Drags from one place to another, takes the picture on the way there, and again when it is finished. */
+      const during = async (name: string, from: [number, number], to: [number, number]): Promise<void> => {
+        const before = await seen()
+        await page.mouse.move(...from)
+        await page.mouse.down()
+        for (let i = 1; i <= 40; i++) {
+          await page.mouse.move(from[0] + ((to[0] - from[0]) * i) / 40, from[1] + ((to[1] - from[1]) * i) / 40)
+          await page.waitForTimeout(12)
+        }
+        await page.waitForTimeout(80)
+        const moving = await asShown()
+        await page.mouse.up()
+        await settle(60)
+        const after = await seen()
+        writeFileSync(join(folder, `moving-${name}.png`), moving)
+        const [moved, grain, soft] = await Promise.all([measure(moving, undefined, before), measure(moving, undefined, after), measure(moving, undefined, after, 6)])
+        console.log(`    ${name}: ${moved.change.toFixed(1)} away from where it was, ${grain.change.toFixed(1)} from the finished picture, ${soft.change.toFixed(1)} from a small one of it`)
+        assert.ok(moved.change > 2 * soft.change, `${name}: the picture stands still`)
+        // Grain is what a small picture doesn't have
+        assert.ok(grain.change - soft.change < 2, `${name}: the picture is grainy, ${grain.change - soft.change}`)
+      }
+      await during('turning', await at(0.1, 0.12), await at(0.25, 0.12))
+      await mode('Light')
+      const power = (await page.locator('.parts').locator('.slider', { hasText: 'Power' }).first().locator('input[type=range]').boundingBox())!
+      await during('light', [power.x + power.width * 0.3, power.y + power.height / 2], [power.x + power.width * 0.5, power.y + power.height / 2])
+      await sampleAgain()
+    },
+  ],
+  [
     'steady: what changes while a picture is being made comes after it, and there is one at a time',
     async () => {
       await sampleAgain()
@@ -851,6 +884,27 @@ const jobs: [string, () => Promise<void>][] = [
       await settle(24)
       const now = (await measure(await seen(), undefined, plain)).change
       assert.ok(now > 10, `the change has to show afterwards, ${now}`)
+      // Begun in the middle of a movement: afterwards what was only for the saved picture mustn't be on the screen
+      const wrong = await store<number>(`
+        const stage = s.theStage(); const { loop, engine } = stage; const { display } = loop
+        const { update } = engine; const { present } = display
+        let clear = false; let wrong = 0
+        engine.update = () => { const changed = update(); if (changed) clear = !!stage.passing.clear; return changed }
+        display.present = (r) => { const out = present.call(display, r); if (out && clear) wrong++; return out }
+        const step = () => new Promise(requestAnimationFrame)
+        return (async () => {
+          for (let i = 0; i < 300 && !(i > 20 && loop.preview.denoising); i++) {
+            const p = s.project.value; const [x, y, z] = p.camera.position
+            s.change({ ...p, camera: { ...p.camera, position: [x + 1, y, z] } }, 'test')
+            await step()
+          }
+          if (!loop.preview.denoising) throw new Error('nothing moved')
+          await stage.take(s.project.value, { width: 300, height: 200, samples: 4, transparent: true, type: 'image/png' })
+          for (let i = 0; i < 60; i++) await step()
+          engine.update = update; delete display.present
+          return wrong
+        })()`)
+      assert.equal(wrong, 0, 'the see-through picture was on the screen')
       // Stopped halfway, the program goes on as before
       await button('Render').click()
       await page.getByText('Best', { exact: true }).click()

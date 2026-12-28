@@ -4,15 +4,16 @@ import type { RenderLoopStatus } from '@meimu/mutracer'
 import { fieldOfView, focusDistance, sensorHeight, standBack } from '../core/camera.ts'
 import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
-import { forRenderer, paintLight } from '../core/light.ts'
+import { forRenderer, paintedLight, sameShine } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
 import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
 import { lightBehind } from '../core/tone.ts'
 import { lightOf, lookOf } from '../core/project.ts'
-import type { Grade, Label, Lamp, Light, Mat4, Material, Project } from '../core/types.ts'
+import type { Grade, Label, Light, Mat4, Material, Project } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
+import { Moves } from './moves.ts'
 import { Surface, labelSurface } from './surface.ts'
 
 declare global {
@@ -98,7 +99,10 @@ export class Stage {
     this.engine.scene = this.scene
     this.engine.camera = this.camera
     this.camera.metersPerUnit = 0.001
-    this.loop = new RenderLoop(this.engine, { final: { maxSamples: 400, bounces: 10, batchSamples: true, clamping: 40, transmissiveOutputAlphaMin: 0 } })
+    this.loop = new RenderLoop(this.engine, { coalesceSceneUpdates: true, final: { maxSamples: 400, bounces: 10, batchSamples: true, clamping: 40, transmissiveOutputAlphaMin: 0 } })
+    // Four bounces, or glass is black while it moves, and more lamps to choose from, so that there is less noise to filter
+    Object.assign(this.loop.preview!, { bounces: 4, clamping: 40, directLightCandidates: 8 })
+    new Moves(this.engine, this.loop)
     const floorMaterial = new OpenPBRMaterial({ shadowCatcher: true, baseColor: [0.5, 0.5, 0.5], specularRoughness: 1 })
     this.floor = new Mesh(plane(), floorMaterial)
   }
@@ -107,7 +111,7 @@ export class Stage {
   async start(): Promise<void> {
     await this.engine.init()
     if (this.withoutFilter) this.loop.final.maxSamples *= MORE
-    else void this.denoise(this.loop.final, 'progressive')
+    else void this.denoise(this.loop.final, 'progressive').then(() => this.denoise(this.loop.preview!, 'every-sample', 'small'))
     // Only now is it known what the graphics card can do
     if (this.wanted) this.showFinish(lightOf(this.wanted.project), this.wanted.project.grade.bloom)
     this.loop.start()
@@ -118,10 +122,10 @@ export class Stage {
     return this.engine.backend === 'webgl'
   }
 
-  private async denoise(render: Render, schedule: 'progressive' | 'converged'): Promise<void> {
+  private async denoise(render: Render, schedule: 'progressive' | 'every-sample' | 'converged', model: 'standard' | 'small' = 'standard'): Promise<void> {
     if (this.withoutFilter) return
     try {
-      await render.setDenoiser({ type: 'oidn', model: 'standard', schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
+      await render.setDenoiser({ type: 'oidn', model, schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
     } catch {
       await render.setDenoiser({ type: 'jnlm', schedule })
     }
@@ -285,10 +289,9 @@ export class Stage {
       last.quick === quick &&
       last.size === size &&
       last.under === under &&
-      (last.light === light ||
-        (sameLamps(last.light.lamps, light.lamps) && last.light.sky === light.sky && last.light.ground === light.ground && last.light.ambient === light.ambient && last.light.brightness === light.brightness && last.light.turn === light.turn))
+      sameShine(last.light, light)
     if (!same) {
-      const painted = forRenderer(paintLight(light, size, size / 2, under))
+      const painted = forRenderer(paintedLight(light, size, size / 2, under))
       const map = new Texture({ data: painted.data, width: painted.width, height: painted.height })
       if (this.scene.lights[0]) this.scene.lights[0].map = map
       else this.scene.lights = [new EnvironmentLight({ map })]
@@ -429,7 +432,11 @@ export class Stage {
       render.dispose()
       this.pictureWidth = 1024
       this.taking = false
-      if (this.wanted) this.put(this.wanted.project, this.wanted.passing)
+      if (this.wanted) {
+        this.put(this.wanted.project, this.wanted.passing)
+        // A quick picture that was still being made would go on, and show what was only for the saved picture
+        this.engine.update()
+      }
       if (this.keepsGoing) this.loop.start()
     }
   }
@@ -499,9 +506,6 @@ function toGeometry(s: Shape): Geometry {
     ...(s.uvs ? { uv: new Attribute(s.uvs, 2) } : {}),
   })
 }
-
-/** Apart from their names. */
-const sameLamps = (a: Lamp[], b: Lamp[]): boolean => a === b || (a.length === b.length && a.every((l, i) => l === b[i] || JSON.stringify({ ...l, name: '' }) === JSON.stringify({ ...b[i], name: '' })))
 
 function plane(): Geometry {
   return new Geometry({

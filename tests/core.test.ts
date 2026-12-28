@@ -8,7 +8,7 @@ import { apartDirections, cameraAt, filmCamera, frameCount, partsAt, progress } 
 import { FINISHES, PRESETS, cleanMaterial, preset } from '../src/core/materials.ts'
 import { makeTile } from '../src/core/finish.ts'
 import { History } from '../src/core/history.ts'
-import { studio, forRenderer, fromPicture, lampFor, newLamp, paintLight, toDirection, toPicture } from '../src/core/light.ts'
+import { studio, forRenderer, fromPicture, lampFor, newLamp, paintLight, paintedLight, toDirection, toPicture } from '../src/core/light.ts'
 import { add, cross, distance, dot, identity, invert, length, middle, multiply, normalize, rotation, scale, sub, transform, transformBox, translation } from '../src/core/math.ts'
 import type { Box } from '../src/core/math.ts'
 import { pick } from '../src/core/pick.ts'
@@ -135,6 +135,15 @@ test('a lamp hangs where its reflection meets the eye', () => {
   const b = lampFor(eye, spot, scale(normal, -1))
   near(a.turn, b.turn)
   near(a.height, b.height)
+})
+
+test('the light on the screen is remembered, and not the large one of a saved picture', () => {
+  const light = studio('daylight').make()
+  const small = paintedLight(light, 64, 32)
+  assert.equal(paintedLight({ ...light, exposure: 2 }, 64, 32), small)
+  const large = paintedLight(light, 2048, 1024)
+  assert.equal(large.width, 2048)
+  assert.equal(paintedLight(light, 64, 32), small)
 })
 
 test('the light picture is brightest where a lamp hangs', () => {
