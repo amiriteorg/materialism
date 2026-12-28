@@ -630,6 +630,13 @@ test('a lens that bends lines can be calculated back', () => {
   near(unbent(0.1, 1.5, 1, 1)[0], 1.05)
 })
 
+test('two bright backdrops never have the same light, or the picture would not change', () => {
+  for (const tone of ['film', 'true', 'soft'] as const) {
+    const light = (c: string): string => lightBehind(tone, linear(c), 1).join()
+    assert.equal(new Set(['#ffffff', '#fefefe', '#f0f0f0', '#fef2e8'].map(light)).size, 4, tone)
+  }
+})
+
 test('what a bent lens has no place for stays outside the picture, at a place that is a number', () => {
   for (const bend of [-0.2, -0.12, -0.02, 0.2])
     for (const [x, y] of [[2, 2], [-3, 0.5], [40, -40], [0, 0]] as const) {

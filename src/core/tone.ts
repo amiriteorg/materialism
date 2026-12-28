@@ -20,7 +20,8 @@ export function curve(tone: Tone, light: number): number {
 /** The light behind a colour. Whites stop short of the brightest light, or tinted glass before them would lose its colour. */
 export function lightBehind(tone: Tone, color: readonly number[], exposure: number): [number, number, number] {
   const find = (c: number): number => {
-    const goal = Math.min(c, 0.8)
+    // A hair more for a brighter one, because equal light would mean that nothing has changed
+    const goal = Math.min(c, 0.8) + Math.max(0, c - 0.8) * 1e-3
     let lo = 0
     let hi = 16
     for (let i = 0; i < 40; i++) {

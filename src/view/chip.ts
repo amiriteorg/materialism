@@ -75,6 +75,8 @@ const SHARE = 0.926
 export async function chipPicture(m: Material | Preset, take: (p: Project, job: { width: number; height: number; transparent: boolean }) => Promise<Blob>): Promise<Blob> {
   const own: Material = { ...fromPreset(m as Preset), id: 'm-chip' }
   if (own.mapping === 'box') own.mapping = 'flat'
+  // The renderer doesn't scale a picture of heights that is laid on flat
+  own.raised = false
   // Such a thick ball of coloured glass would be black. Here it has its colour
   if (own.depth > 0) own.depth = Math.max(own.depth, 2 * RADIUS)
   const base = scene()

@@ -7,7 +7,7 @@ import { linear } from '../core/color.ts'
 import { forRenderer, paintedLight, panelFor, sameShine } from '../core/light.ts'
 import type { Room } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, scale, sizeOf, sub, middle as middleOf, transform, transformBox, transformNormal, translation, union } from '../core/math.ts'
+import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, normalize, radians, rotation, scale, sizeOf, sub, middle as middleOf, transform, transformBox, transformNormal, translation, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
 import { isUnder, sideOf, sweepSheet } from '../core/sweep.ts'
@@ -18,7 +18,7 @@ import { lightOf, lookOf } from '../core/project.ts'
 import type { Grade, Label, Light, Mat4, Material, Part, Project, Vec3 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
-import { glassOf } from '../core/optics.ts'
+import { bendNothing, glassOf } from '../core/optics.ts'
 import { ShiftCamera } from './lens.ts'
 import { linesAlong, linesOf } from './lines.ts'
 import { Surface, labelSurface } from './surface.ts'
@@ -131,7 +131,10 @@ export class Stage {
   /** Starts the graphics card, and then the picture. */
   async start(): Promise<void> {
     await this.engine.init()
-    if (this.withoutFilter) this.loop.final.maxSamples *= MORE
+    if (this.withoutFilter) {
+      this.loop.final.maxSamples *= MORE
+      bendNothing()
+    }
     else void this.denoise(this.loop.final, 'progressive').then(() => this.denoise(this.loop.preview!, 'every-sample', 'small'))
     // Only now is it known what the graphics card can do
     if (this.wanted) this.showFinish(this.wanted.project)
@@ -192,7 +195,7 @@ export class Stage {
     const key = [part.shape, lines, ...(spot ? [...spot.along, ...spot.middle].map((x) => x.toFixed(4)) : [])].join()
     let geometry = this.geometries.get(key)
     if (!geometry) {
-      geometry = toGeometry(s, lines ? linesAlong(s, spot && { along: spot.along, middle: spot.middle.map((x, i) => x / (spot.size[i] || 1)) as Vec3 }) : null)
+      geometry = toGeometry(s, lines ? linesAlong(s, spot && { along: normalize(spot.along.map((x, i) => x / (spot.size[i] || 1)) as Vec3), middle: spot.middle.map((x, i) => x / (spot.size[i] || 1)) as Vec3 }) : null)
       this.geometries.set(key, geometry)
     }
     return { geometry, key }
@@ -225,6 +228,7 @@ export class Stage {
     const first = p.parts[passing.trying?.parts[0] ?? '']
     if (passing.trying) this.trying.set(passing.trying.material, this.library, this.spot(passing.trying.material, first), first ? unitOf(first) : 1)
     const used = new Set<string>()
+    const turned = new Set<string>()
     const meshes: Mesh[] = []
     this.bounds = emptyBox()
     for (const part of Object.values(p.parts)) {
@@ -232,6 +236,7 @@ export class Stage {
       const made = material && this.geometry(part, tried.has(part.id) ? passing.trying!.material : material)
       if (!made) continue
       const { geometry, key: shape } = made
+      turned.add(shape)
       const surface = tried.has(part.id) ? this.trying : this.surface(material, part, used)
       let shown = this.parts.get(part.id)
       if (!shown) {
@@ -251,11 +256,14 @@ export class Stage {
       if (shown.mesh.visible) this.bounds = union(this.bounds, transformBox(matrix, this.library.shape(part.shape)!.box))
     }
     for (const id of this.parts.keys()) if (!p.parts[id]) this.parts.delete(id)
+    // What another look needs stays ready. What was made for another place or size of a part would only pile up
+    const nameOf = (key: string): string => key.split(',')[0]!
+    const inUse = new Set([...used].map(nameOf))
     for (const key of this.surfaces.keys()) {
-      const material = p.materials[key.split(',')[0]!]
-      if (!used.has(key) && !(material && !material.pattern)) this.surfaces.delete(key)
+      const material = p.materials[nameOf(key)]
+      if (!used.has(key) && (!material || material.pattern || inUse.has(nameOf(key)))) this.surfaces.delete(key)
     }
-    for (const key of this.geometries.keys()) if (!this.library.shape(key.split(',')[0]!)) this.geometries.delete(key)
+    for (const key of this.geometries.keys()) if (!this.library.shape(nameOf(key)) || (key.split(',')[1] === 'around' && !turned.has(key))) this.geometries.delete(key)
     this.pending = meshes
   }
 
@@ -397,12 +405,17 @@ export class Stage {
     const light = lightOf(p)
     if (!light.near) {
       this.panels.clear()
+      this.places.clear()
       return []
     }
     const room = this.room(p)
     const turn = rotation([0, 1, 0], this.passing.turned ?? 0, room.middle)
     const on = light.lamps.filter((l) => l.on && l.power > 0)
-    for (const id of this.panels.keys()) if (!on.some((l) => l.id === id)) this.panels.delete(id)
+    for (const id of this.panels.keys())
+      if (!on.some((l) => l.id === id)) {
+        this.panels.delete(id)
+        this.places.delete(id)
+      }
     return on.map((l) => {
       const key = JSON.stringify([{ ...l, name: '' }, room.middle, room.away])
       let shown = this.panels.get(l.id)

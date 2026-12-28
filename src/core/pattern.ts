@@ -369,7 +369,8 @@ export const PATTERNS: Record<PatternKind, PatternInfo> = {
       }
       const n = w.v('normal', { space: 'world' })
       const up = toScene(w.v('constant', { value: [0, 1, 0] }))
-      const out = toScene(w.v('divide', { in1: flat, in2: far }))
+      // In the very middle there is no way out, and nothing can't be made one long
+      const out = toScene(w.v('divide', { in1: w.v('add', { in1: flat, in2: [1e-6, 0, 0] }), in2: far }))
       // Rings on the ends, and lines around the sides
       const end = w.rise(w.abs(w.f('dotproduct', { in1: n, in2: up })), 0.6, 0.9)
       const deep = 0.04 + 0.5 * amount
@@ -631,7 +632,9 @@ export function patternNet(m: Pick<Material, 'color' | 'rough' | 'metal' | 'clea
   const mm = info.runs ? w.v('rotate3d', { in: from, amount: -amount, axis }) : from
   const seed = x.seed + piece
   const p = w.at(mm, 1 / x.size, place(seed))
-  const toScene = (v: Link): Link => w.v('normalize', { in: w.v('transformvector', { in: w.v('rotate3d', { in: v, amount, axis }), fromspace: 'object', tospace: 'world' }) })
+  // A direction in mm. The renderer wants it in the part's own space, and stretches it as the part is stretched
+  const mms = size.map((s) => s || 1) as Vec3
+  const toScene = (v: Link): Link => w.v('normalize', { in: w.v('transformvector', { in: w.v('divide', { in1: w.v('rotate3d', { in: v, amount, axis }), in2: mms }), fromspace: 'object', tospace: 'world' }) })
   const made = info.make({ w, p, mm, c, amount: x.amount, detail: x.detail, size: x.size, seed, m, toScene })
   const share = info.share(x.amount)
   const all = share.reduce((a, b) => a + b, 0)

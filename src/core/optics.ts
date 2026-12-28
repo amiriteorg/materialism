@@ -54,6 +54,11 @@ export const sameOptics = (a: Optics | undefined, b: Optics | undefined): boolea
 export const styleOf = (c: Camera): CameraStyle | undefined => CAMERAS.find((x) => sameOptics({ ...PERFECT, ...x.optics }, c.optics))
 export const gradeOf = (x: CameraStyle): Grade => ({ ...NEUTRAL, ...x.grade })
 
+let bends = true
+/** Without WebGPU the renderer knows no lens that bends lines. What is clicked has to be where it is drawn, so then nothing bends. */
+export const bendNothing = (): void => void (bends = false)
+export const bendOf = (c: Camera): number => (bends && !c.parallel ? (c.optics?.bend ?? 0) : 0)
+
 /** Half the width and half the height of the picture, when the way from the middle to a corner is 1. */
 export const halves = (aspect: number): [number, number] => [aspect / Math.hypot(aspect, 1), 1 / Math.hypot(aspect, 1)]
 

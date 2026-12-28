@@ -85,6 +85,7 @@ const PATCHES: Patch[] = [
     why: 'The same. And light that goes on from a surface starts as far from it as light that goes to a lamp. Half a micrometre is nothing for a balcony of three metres: it hit the same surface again, and an even wall got stripes.',
     replace: [
       ['(*path).ray.o=(*si).position+EPS*cT;\n', '(*path).ray.o=ui((*si).position,(*si).faceNormal,cT);\n'],
+      ['(*path).ray.o=(*si).position+EPS*select(-${originalFace}, ${originalFace},dot(${originalFace},cT)>=0.0);', '(*path).ray.o=ui((*si).position,${originalFace},cT);'],
       ['(*path).isNextRefraction=isNextRefraction;', '(*path).isNextRefraction=isNextRefraction;\n(*path).hasBounced=(*path).hasBounced|!isNextRefraction;'],
       ['(*path).isNextRefraction=false;', '(*path).isNextRefraction=false;\n(*path).hasBounced=true;'],
       ['if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)){', 'if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)&!(*path).hasBounced){'],
@@ -92,7 +93,7 @@ const PATCHES: Patch[] = [
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/rayTrace\.compute\.js$/,
-    why: 'A surface behind glass is lit by the lamps, not by the backdrop. Only what the camera sees through glass is the backdrop. And light that comes through the empty part of a label has to reach a lamp to count, it can also meet another part.',
+    why: 'A surface behind glass is lit by the lamps, not by the backdrop. Only what the camera sees through glass is the backdrop. And light that comes through the empty part of a label has to reach a lamp to count, it can also meet another part. The last four are the lens: where a ray leaves the camera, through which point of the aperture, and how much light gets there.',
     replace: [
       ['if(sampleIgnored){\nreturn;\n}', 'if(sampleIgnored&&(*path).fromEye){\nreturn;\n}'],
       ['let hL=cm(3u)<(*ma).alpha;', 'let hL=true;'],

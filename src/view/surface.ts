@@ -8,7 +8,8 @@ import { SKIN_PICTURES } from '../core/materials.ts'
 import { patternNet } from '../core/pattern.ts'
 import type { Net, Spot } from '../core/pattern.ts'
 import { SCANNED } from '../core/scanned.ts'
-import { SCAN_PICTURES, WEAR, hasHeights } from '../core/scans.ts'
+import { SCANS, SCAN_PICTURES, WEAR, hasHeights } from '../core/scans.ts'
+import type { ScanId } from '../core/scans.ts'
 import type { Label, Material, Skin } from '../core/types.ts'
 import { linesOf } from './lines.ts'
 
@@ -87,7 +88,7 @@ function scanMaps(m: Material, from: Pictures): Maps {
     return image && texture(across ? turned(image, what === 'relief') : image, kind, UPWARDS)
   }
   const { deep } = SCANNED[m.scan!]!
-  return { color: get('color', 'color'), normal: get('relief', 'data'), rough: get('rough', 'data'), ...(m.raised && hasHeights(m.scan) ? { height: get('height', 'data'), relief: deep / m.finishSize } : {}) }
+  return { color: get('color', 'color'), normal: get('relief', 'data'), rough: get('rough', 'data'), ...(m.raised && hasHeights(m.scan) ? { height: get('height', 'data'), relief: deep / SCANS[m.scan as ScanId].size } : {}) }
 }
 
 const quarter = new WeakMap<ImageBitmap, Drawn>()

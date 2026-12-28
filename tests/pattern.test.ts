@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MaterialGraph } from '@meimu/mutracer'
 import type { MaterialGraphNode, MaterialGraphTerminal } from '@meimu/mutracer'
-import { identity, multiply, rotation, translation } from '../src/core/math.ts'
+import { identity, multiply, rotation, transformDirection, translation } from '../src/core/math.ts'
 import { PRESETS, cleanMaterial, preset } from '../src/core/materials.ts'
 import { PATTERNS, PATTERN_KINDS, cleanPattern, isOwnPiece, isPlaced, newPattern, patternNet, spotIn } from '../src/core/pattern.ts'
 import type { Mat4, Material, PatternKind, Vec3 } from '../src/core/types.ts'
@@ -78,4 +78,51 @@ test('a pattern follows the scene on a part that was turned and made longer', ()
   // Ten times as long, then turned by 45 degrees
   const long: Mat4 = [10 * c, 10 * c, 0, 0, -c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
   near(spotIn(newPattern('stripes', { axis: 'y' }), box, long).along, [c, c, 0], 1e-4)
+})
+
+/** Works out the directions of a pattern at one place, the way the renderer does. What needs noise is left out. */
+function directions(steps: ReturnType<typeof patternNet>['steps'], position: Vec3, matrix: Mat4): Vec3[] {
+  type Value = number | number[]
+  const made = new Map<string, Value | undefined>()
+  const each = (a: Value, b: Value, f: (x: number, y: number) => number): Value => (Array.isArray(a) ? a.map((x, i) => f(x, Array.isArray(b) ? b[i]! : b)) : Array.isArray(b) ? b.map((y) => f(a, y)) : f(a, b))
+  const out: Vec3[] = []
+  for (const x of steps as unknown as { id: string; category: string; inputs: Record<string, { value?: Value | string; connection?: { node: string } }> }[]) {
+    const get = (k: string): Value | undefined => { const i = x.inputs[k]; return i?.connection ? made.get(i.connection.node) : (i?.value as Value | undefined) }
+    const [a, b, v] = [get('in1'), get('in2'), get('in')]
+    const two = (f: (x: number, y: number) => number): Value | undefined => (a === undefined || b === undefined ? undefined : each(a, b, f))
+    let r: Value | undefined
+    if (x.category === 'position') r = [...position]
+    else if (x.category === 'constant') r = get('value')
+    else if (x.category === 'add') r = two((p, q) => p + q)
+    else if (x.category === 'subtract') r = two((p, q) => p - q)
+    else if (x.category === 'multiply') r = two((p, q) => p * q)
+    else if (x.category === 'divide') r = two((p, q) => p / q)
+    else if (x.category === 'dotproduct' && Array.isArray(a) && Array.isArray(b)) r = a.reduce((sum, p, i) => sum + p * b[i]!, 0)
+    else if (x.category === 'sqrt' && typeof v === 'number') r = Math.sqrt(v)
+    // It turns the other way round than ours
+    else if (x.category === 'rotate3d' && Array.isArray(v)) r = transformDirection(rotation(get('axis') as Vec3, -(get('amount') as number)), v as Vec3)
+    else if (x.category === 'transformvector' && Array.isArray(v)) r = transformDirection(matrix, v as Vec3)
+    else if (x.category === 'normalize' && Array.isArray(v)) {
+      const long = Math.hypot(...v)
+      r = v.map((p) => p / long)
+      out.push(r as Vec3)
+    }
+    made.set(x.id, r)
+  }
+  return out
+}
+
+test('turned metal knows its directions everywhere, also in the very middle and on a part that was stretched', () => {
+  const x = newPattern('spun', { axis: 'y' })
+  const box = { min: [-1, -1, -1] as Vec3, max: [1, 1, 1] as Vec3 }
+  const c = Math.SQRT1_2
+  for (const matrix of [identity(), metres, [10 * c, 10 * c, 0, 0, -c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as Mat4]) {
+    const net = patternNet({ ...plain, metal: 1 }, x, spotIn(x, box, matrix))
+    for (const at of [[0, 0, 0], [0, 0.5, 0], [0.3, 0.1, -0.4]] as Vec3[]) {
+      const [up, out] = directions(net.steps, at, matrix) as [Vec3, Vec3]
+      near(up, [0, 1, 0], 1e-4)
+      assert.ok(out.every(Number.isFinite), `at ${at}: ${out}`)
+      assert.ok(Math.abs(out[1]) < 1e-4 && Math.abs(Math.hypot(...out) - 1) < 1e-6, `at ${at} it leads ${out}`)
+    }
+  }
 })

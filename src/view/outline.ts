@@ -3,7 +3,7 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderTarget, WebGLRenderer, Vector2, Vector4 } from 'three'
 import { fieldOfView, seeing } from '../core/camera.ts'
 import { add, degrees, distance, radians } from '../core/math.ts'
-import { halves } from '../core/optics.ts'
+import { bendOf, halves } from '../core/optics.ts'
 import type { Camera, Mat4 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 
@@ -50,7 +50,7 @@ export class Outline {
   private readonly parallel = new OrthographicCamera()
   private readonly edges: Mesh<PlaneGeometry, ShaderMaterial>
   private readonly flat = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  private readonly shapes = new WeakMap<Shape, BufferGeometry>()
+  private readonly shapes = new Map<Shape, BufferGeometry>()
   private readonly chosen = new MeshBasicMaterial({ color: new Color(1, 0, 0), side: DoubleSide })
   private readonly under = new MeshBasicMaterial({ color: new Color(0, 1, 0), side: DoubleSide })
 
@@ -80,6 +80,11 @@ export class Outline {
   /** `spread` says how much wider and higher the canvas is than the picture. */
   draw(list: Outlined[], c: Camera, aspect: number, spread = { x: 1, y: 1 }): void {
     this.scene.clear()
+    // Parts come and go. What was drawn long ago leaves the graphics card
+    if (this.shapes.size > 200) {
+      const now = new Set(list.map((x) => x.shape))
+      for (const [s, g] of this.shapes) if (!now.has(s)) this.forget(s, g)
+    }
     for (const { shape, matrix, chosen } of list) {
       const mesh = new Mesh(this.geometry(shape), chosen ? this.chosen : this.under)
       mesh.matrixAutoUpdate = false
@@ -107,7 +112,7 @@ export class Outline {
     if (shift !== 0) camera.projectionMatrix.elements[9] = shift * camera.projectionMatrix.elements[5]!
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
     const [a, b] = halves(aspect)
-    this.edges.material.uniforms.lens!.value.set(2 * a * spread.x, 2 * b * spread.y, c.parallel ? 0 : (c.optics?.bend ?? 0), 0)
+    this.edges.material.uniforms.lens!.value.set(2 * a * spread.x, 2 * b * spread.y, bendOf(c), 0)
     this.renderer.setRenderTarget(this.target)
     this.renderer.clear()
     if (list.length > 0) this.renderer.render(this.scene, camera)
@@ -127,7 +132,15 @@ export class Outline {
     return g
   }
 
+  private forget(s: Shape, g: BufferGeometry): void {
+    g.dispose()
+    this.shapes.delete(s)
+  }
+
   dispose(): void {
+    for (const [s, g] of this.shapes) this.forget(s, g)
+    this.edges.geometry.dispose()
+    for (const m of [this.edges.material, this.chosen, this.under]) m.dispose()
     this.renderer.dispose()
     this.target.dispose()
   }

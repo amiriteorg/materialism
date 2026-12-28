@@ -1,6 +1,6 @@
 import { add, clamp, cross, degrees, diagonal, distance, dot, isEmpty, length, middle, normalize, radians, rotation, scale, sub, transform } from './math.ts'
 import type { Box } from './math.ts'
-import { bent, sameOptics, unbent } from './optics.ts'
+import { bendOf, bent, sameOptics, unbent } from './optics.ts'
 import type { Camera, Vec3 } from './types.ts'
 
 /** Lenses are named as on a camera with a 36 x 24 mm picture. The long side of ours sees what 36 mm would. */
@@ -163,7 +163,7 @@ export interface Ray {
 
 /** The ray through a point of the picture. x and y go from 0 to 1, from the top left. */
 export function rayAt(c: Camera, x: number, y: number, aspect: number): Ray {
-  if (c.optics && !c.parallel) [x, y] = unbent(c.optics.bend, aspect, x, y)
+  ;[x, y] = unbent(bendOf(c), aspect, x, y)
   const { ahead, right, up, shift } = seeing(c)
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
   const aside = add(scale(right, (2 * x - 1) * t * aspect), scale(up, (1 - 2 * y) * t + shift))
@@ -180,7 +180,7 @@ export function project(c: Camera, p: Vec3, aspect: number): { x: number; y: num
   const depth = c.parallel ? distance(c.position, c.target) : dot(d, ahead)
   if (depth <= 0) return null
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2) * depth
-  const [x, y] = bent(c.parallel ? 0 : (c.optics?.bend ?? 0), aspect, 0.5 + dot(d, right) / (2 * t * aspect), 0.5 - (dot(d, up) - shift * depth) / (2 * t))
+  const [x, y] = bent(bendOf(c), aspect, 0.5 + dot(d, right) / (2 * t * aspect), 0.5 - (dot(d, up) - shift * depth) / (2 * t))
   return { x, y }
 }
 
