@@ -28,7 +28,7 @@ the program does and what it can't do.
 
 ## Where things are
 
-- `src/core/`: plain data and functions, without a browser: the project, materials, light, camera, film, matching of parts.
+- `src/core/`: plain data and functions, without a browser: the project, materials, light, camera, film, matching of parts, the first materials (`guess.ts`).
   Lengths are mm, angles degrees, colours sRGB as `#rrggbb`, and Y points up.
 - `src/io/`: reading and writing files. CAD files are read in a worker.
 - `src/view/`: from the project to MuTracer's scene.

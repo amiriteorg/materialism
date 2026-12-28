@@ -307,8 +307,8 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .tabs button { min-height: 32px; padding: 0 12px; white-space: nowrap; border-radius: 7px }
 .tabs button:hover { background: var(--raised) }
 .tabs [aria-pressed='true'] { background: #474645 }
-.tabs .find { margin-left: auto; width: 224px; flex: none; position: sticky; right: 0; background: var(--wall); box-shadow: 0 0 0 10px var(--wall) }
-.tabs .own { margin-left: auto; position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 10px; background: var(--raised); box-shadow: 0 0 0 10px var(--wall) }
+.tabs .find { margin-left: auto; width: 224px; flex: none; position: sticky; right: 0; background: var(--wall); box-shadow: 0 0 0 14px var(--wall) }
+.tabs .own { margin-left: auto; position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 10px; background: var(--raised); box-shadow: 0 0 0 14px var(--wall) }
 .tabs .own:hover { background: #474645 }
 .tabs .own svg { color: var(--orange) }
 .own progress { appearance: none; width: 44px; height: 4px; border: 0; border-radius: 2px; background: var(--track); overflow: hidden }
