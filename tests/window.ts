@@ -884,6 +884,27 @@ const jobs: [string, () => Promise<void>][] = [
       await settle(24)
       const now = (await measure(await seen(), undefined, plain)).change
       assert.ok(now > 10, `the change has to show afterwards, ${now}`)
+      // Begun in the middle of a movement: afterwards what was only for the saved picture mustn't be on the screen
+      const wrong = await store<number>(`
+        const stage = s.theStage(); const { loop, engine } = stage; const { display } = loop
+        const { update } = engine; const { present } = display
+        let clear = false; let wrong = 0
+        engine.update = () => { const changed = update(); if (changed) clear = !!stage.passing.clear; return changed }
+        display.present = (r) => { const out = present.call(display, r); if (out && clear) wrong++; return out }
+        const step = () => new Promise(requestAnimationFrame)
+        return (async () => {
+          for (let i = 0; i < 300 && !(i > 20 && loop.preview.denoising); i++) {
+            const p = s.project.value; const [x, y, z] = p.camera.position
+            s.change({ ...p, camera: { ...p.camera, position: [x + 1, y, z] } }, 'test')
+            await step()
+          }
+          if (!loop.preview.denoising) throw new Error('nothing moved')
+          await stage.take(s.project.value, { width: 300, height: 200, samples: 4, transparent: true, type: 'image/png' })
+          for (let i = 0; i < 60; i++) await step()
+          engine.update = update; delete display.present
+          return wrong
+        })()`)
+      assert.equal(wrong, 0, 'the see-through picture was on the screen')
       // Stopped halfway, the program goes on as before
       await button('Render').click()
       await page.getByText('Best', { exact: true }).click()

@@ -52,7 +52,7 @@ Measured on 27 and 28 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 1
 
 | | |
 | --- | --- |
-| Pictures a second while you turn the product | 60 in a window of 1440 by 900 points, 30 at twice the resolution, as on a Retina screen |
+| Pictures a second while you turn the product | 60 in a window of 1440 by 900 points, 30 at twice the resolution, as on a Retina screen. While the computer was busy with other work, 32 to 58 and 30 |
 | First sharp picture after that | 0.6 s |
 | 100 samples | 2.7 s |
 | A5 at 300 points an inch, "Good" | 50 s |
@@ -89,7 +89,7 @@ npm run build    # the finished files, in dist/
 ## Test it
 
 ```sh
-npm run check        # types and 85 tests, without a browser
+npm run check        # types and 92 tests, without a browser
 npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
 npm run test:build   # tries the finished files with their real security policy
 ```

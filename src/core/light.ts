@@ -165,7 +165,8 @@ let last: { light: Light; under: LightPicture | null | undefined; made: LightPic
 export function paintedLight(light: Light, width: number, height: number, under?: LightPicture | null): LightPicture {
   if (last && last.made.width === width && last.made.height === height && (last.under ?? null) === (under ?? null) && sameShine(last.light, light)) return last.made
   const made = paintLight(light, width, height, under)
-  last = { light, under, made }
+  // Those for saved pictures are 32 MB each, and are used once
+  if (width <= 1024) last = { light, under, made }
   return made
 }
 

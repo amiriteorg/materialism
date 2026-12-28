@@ -432,7 +432,11 @@ export class Stage {
       render.dispose()
       this.pictureWidth = 1024
       this.taking = false
-      if (this.wanted) this.put(this.wanted.project, this.wanted.passing)
+      if (this.wanted) {
+        this.put(this.wanted.project, this.wanted.passing)
+        // A quick picture that was still being made would go on, and show what was only for the saved picture
+        this.engine.update()
+      }
       if (this.keepsGoing) this.loop.start()
     }
   }

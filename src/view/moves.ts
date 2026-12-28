@@ -36,18 +36,26 @@ export class Moves extends Sync {
 
   override update(): void {
     const quick = this.loop.preview
+    if (!quick) return
+    const now = performance.now()
+    const ready = quick.samples > 0 && !quick.denoising
+    // The loop takes no changes until the quick picture is there. On a slow graphics card that alone is longer than two
+    // changes may be apart, so that time doesn't count.
+    if (!ready && this.loop.status === 'previewing') this.last = now
     // Without the noise filter the renderer chooses the size itself
-    if (!quick?.denoiser) return
-    if (this.begun !== null && quick.samples > 0 && !quick.denoising) {
-      this.times.push(performance.now() - this.begun)
-      // A film can play for a long time
-      if (this.times.length > 30) this.times.shift()
+    if (!quick.denoiser) return
+    if (this.begun !== null && ready) {
+      this.times.push(now - this.begun)
       this.begun = null
     }
-    // In the middle of a movement only when it is really slow, because you can see the change
-    if (this.active && (this.times.length < 5 || nextArea(this.area, this.times) > this.area / 3)) return
-    this.area = nextArea(this.area, this.times)
-    this.times = []
+    if (this.times.length >= 5) {
+      const next = nextArea(this.area, this.times)
+      // You can see the size change, so in the middle of a movement it only gets smaller
+      if (next < this.area || !this.active) {
+        this.area = next
+        this.times = []
+      } else if (this.times.length > 30) this.times.shift()
+    }
     const { canvas } = this.engine.display
     const all = canvas.width * canvas.height
     // Not larger than half as wide: more would only wait for the next picture
