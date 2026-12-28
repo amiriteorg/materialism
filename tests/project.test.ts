@@ -90,7 +90,7 @@ test('five or more copies of a thing share a row in the list, and different thin
     assert.deepEqual(rows(names.map((n, i) => node(n, i))), names)
   for (const name of ['DIN 912', 'Bolt M4', 'M3 x 10', 'M3x10', 'Shelf 2']) assert.deepEqual(rows(times(5, (i) => `${name} (${i})`)), [`5 of ${name}`])
   assert.deepEqual(rows(times(5, (i) => `ISO 4762.00${i}`)), ['5 of ISO 4762'])
-  for (const [name, wanted] of [['Panel A.00', 'Panel A'], ['Arm L_', 'Arm L'], ['Füßen_', 'Füßen'], ['Foot-', 'Foot']] as const) assert.deepEqual(rows(times(5, (i) => `${name}${i}`)), [`5 of ${wanted}`])
+  for (const [name, wanted] of [['Panel A.00', 'Panel A'], ['Arm L_', 'Arm L'], ['Füßen_', 'Füßen'], ['Foot-', 'Foot'], ['Leg 2x.00', 'Leg 2x'], ['Cover_EN.00', 'Cover_EN'], ['Låg '.normalize('NFD'), 'Låg'.normalize('NFD')]] as const) assert.deepEqual(rows(times(5, (i) => `${name}${i}`)), [`5 of ${wanted}`])
   // So can groups
   const hinge = (i: number, pins: number): Node => node(`Hinge:${i}`, i, times(pins, () => 'Pin').map((x) => ({ ...x, id: `${x.id} in ${i}`, part: `${x.part} in ${i}` })))
   const hinges = withCopies([1, 2, 3, 4, 5].map((i) => hinge(i, 6)), () => 12)

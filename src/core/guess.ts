@@ -46,10 +46,12 @@ const of = (list: string): RegExp =>
   )
 
 /** What comes last in a name says what the thing is: a window frame is a frame, and a screw cover is a cover. Sides and numbers don't count. */
-const SIDES = /^(?:\d+|\d+x\d+|x|m\d+|v\d+|[a-d]|l|r|left|right|front|rear|upper|lower|inner|outer|links|rechts|oben|unten|vorne|hinten|venstre|hoejre|oeverst|nederst|copy|kopie|kopi)$/
+const SIDES = /^(?:\d+|\d+x\d+|x|m\d+|v\d+|[a-d]|l|r|left|right|top|bottom|front|back|rear|upper|lower|inner|outer|links|rechts|oben|unten|vorne|hinten|venstre|hoejre|oeverst|nederst|copy|kopie|kopi)$/
+/** Here the top is the thing itself. */
+const TOPS = /(?:\b(?:table|desk|bench|work|counter|bottle)|^screw) top$/
 function withoutSides(words: string): string {
   const all = words.split(' ')
-  while (all.length > 1 && SIDES.test(all.at(-1)!)) all.pop()
+  while (all.length > 1 && SIDES.test(all.at(-1)!) && !TOPS.test(all.join(' '))) all.pop()
   return all.join(' ')
 }
 const atEnd = new Map<RegExp, RegExp>()
@@ -118,7 +120,7 @@ const NORM = of('m\\d+ x \\d+, iso \\d\\d\\d\\d+, din \\d+')
 /** On their own these can be anything. With glass in their name, they are what holds it. */
 const HOLDERS = of('holder, holders, *halter, *holder, support, supports, stand, fitting, fittings')
 
-const ANY_WOOD = of('wood, wooden, *wood, holz(?!bohrer|kohle|leim)*, *holz, timber*, trae, traegulv*, traeramme, traedoer, traeplade*, traebord*, traeliste*, traebjaelke*, traegitter, traeprofil, *trae, bois, madera, legno, veneer*')
+const ANY_WOOD = of('wood, wooden, *wood, holz(?!bohrer|kohle|leim)*, *holz, timber*, trae, traegulv*, traeramme, traerammer, traedoer, traeplade*, traebord*, traeliste*, traebjaelke*, traegitter, traeprofil, *trae, bois, madera, legno, veneer*')
 
 const ALSO_MADE_OF: Rule[] = [
   rule('mirror glass, mirrored glass, spiegelglas*, spejlglas*', 'chrome'),

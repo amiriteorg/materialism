@@ -25,17 +25,17 @@ export interface Match {
 
 /** An underline counts as a space: some programs write it for one, and so did this one before it kept the names of a GLB file. */
 const tidy = (name: string): string => name.trim().toLowerCase().replace(/[\s_]+/g, ' ')
-/** After these a number is a norm or a length, and not a count: "DIN_912", "M3_x_10". */
-const NORM = /(?:(?:^|[^\p{L}])(?:din|iso|en|ansi)|\d[\s_-]?x)$/iu
+/** After these a number is a norm or a length, and not a count: "DIN_912", "M3_x_10". An accent can be a letter of its own. */
+const NORM = /(?:(?:^|[^\p{L}\p{M}])(?:din|iso|en|ansi)|\d[\s_-]?x)$/iu
 /** The same for a number that a person wrote: "Bolt M4", "M3x10", "DIN 912". */
-const SIZE = /(?:(?:^|[^\p{L}])(?:din|iso|en|ansi|\p{L})|\dx)$/iu
+const SIZE = /(?:(?:^|[^\p{L}\p{M}])(?:din|iso|en|ansi|\p{L})|\dx)$/iu
 
 /** Without the number that a CAD program gives to copies and versions: "Screw.001", "Screw:2", "Screw (3)", "Screw v4". */
 function first(name: string): string {
   const all = name.trim()
-  const words = all.replace(/(?:\(\d+\)|\sv\d+)$/i, '')
+  const words = all.replace(/(?:[.:]\d+|\(\d+\)|\sv\d+)$/i, '')
   if (words !== all) return words.trim()
-  const rest = all.replace(/[.:_-]\d+$/, '')
+  const rest = all.replace(/[_-]\d+$/, '')
   return NORM.test(rest) ? all : rest
 }
 /** Also without the number that people write: "Foot 1" and "Foot 2" are both a foot. A name as long as a story stays as it is. */

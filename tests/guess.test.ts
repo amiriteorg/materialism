@@ -84,6 +84,10 @@ test('the last word says what the thing is', () => {
     ['Hinge (door)', 'steel-satin'],
     ['Speaker grille 2', 'steel-brushed'],
     ['Oak handle', 'oak-natural'],
+    ['Glass frame top', 'aluminium-blasted'],
+    ['Glass seal bottom', 'rubber-black'],
+    ['Glass holder back', 'steel-satin'],
+    ['Wood screw top', 'steel-satin'],
     ['Frame gasket', 'rubber-black'],
   ])
 })
@@ -131,6 +135,7 @@ test('in a German or Danish compound the last part says what a thing is, and the
     ['Vinduesramme', 'aluminium-blasted'],
     ['Holzrahmen', 'oak-natural'],
     ['Træramme', 'oak-natural'],
+    ['Trærammer', 'oak-natural'],
     ['Træprofil', 'oak-natural'],
     ['Aluprofil 40x40', 'aluminium-blasted'],
     ['Table top', 'cumaru', '#8a5f3e'],
