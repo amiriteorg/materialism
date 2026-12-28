@@ -4,7 +4,7 @@
 import { linear } from './color.ts'
 import { newId } from './id.ts'
 import { add, clamp, cross, degrees, dot, normalize, radians, scale, sub } from './math.ts'
-import type { Lamp, Light, Vec3 } from './types.ts'
+import type { Lamp, Light, Mat4, Vec3 } from './types.ts'
 
 /** The direction from the product to a lamp. */
 export function toDirection(turn: number, height: number): Vec3 {
@@ -27,6 +27,48 @@ export function lampFor(eye: Vec3, spot: Vec3, normal: Vec3): { turn: number; he
   let n = normalize(normal)
   if (dot(n, view) > 0) n = scale(n, -1)
   return toAngles(sub(view, scale(n, 2 * dot(view, n))))
+}
+
+/** How far away lamps in the room hang at first, in sizes of the product. The sheet of paper has room for that behind the product. */
+export const NEAR = 1.8
+
+/** Where the lamps hang: around the middle of the product, all as far away. */
+export interface Room {
+  middle: Vec3
+  away: number
+}
+
+/** The same for lamps that are close by: their direction from the middle isn't the one from the spot. */
+export function nearLampFor(eye: Vec3, spot: Vec3, normal: Vec3, { middle, away }: Room): { turn: number; height: number } {
+  const far = lampFor(eye, spot, normal)
+  const out = toDirection(far.turn, far.height)
+  const from = sub(spot, middle)
+  const along = dot(from, out)
+  const t = -along + Math.sqrt(Math.max(0, along * along - dot(from, from) + away * away))
+  return toAngles(add(from, scale(out, t)))
+}
+
+/** A lamp as a thing in the room: a lit field that looks at the middle. */
+export interface Panel {
+  /** Right, up, towards the outside, and where its middle is, as the columns of a matrix. */
+  matrix: Mat4
+  size: [number, number]
+  color: Vec3
+  /** How bright it is at each point of 64 x 64, from the upper left. */
+  glow: Float32Array
+}
+
+const FIELD = 64
+export function panelFor(lamp: Lamp, { middle, away }: Room): Panel {
+  const l = ready(lamp)
+  const at = add(middle, scale(l.forward, away))
+  const glow = new Float32Array(FIELD * FIELD * 4)
+  for (let y = 0, i = 0; y < FIELD; y++)
+    for (let x = 0; x < FIELD; x++, i += 4) {
+      const v = shape(l, ((x + 0.5) / FIELD) * 2 - 1, 1 - ((y + 0.5) / FIELD) * 2)
+      glow.set([v, v, v, 1], i)
+    }
+  return { matrix: [...l.right, 0, ...l.up, 0, ...l.forward, 0, ...at, 1], size: [2 * away * l.halfW, 2 * away * l.halfH], color: l.color, glow }
 }
 
 /** Where a direction lies in the light picture, from 0 to 1 across and down. The front (+Z) is in the middle. */
@@ -80,6 +122,11 @@ function ready(lamp: Lamp): Ready {
 function strength(l: Ready, facing: number, d0: number, d1: number, d2: number): number {
   const x = (d0 * l.right[0] + d1 * l.right[1] + d2 * l.right[2]) / facing / l.halfW
   const y = (d0 * l.up[0] + d1 * l.up[1] + d2 * l.up[2]) / facing / l.halfH
+  return shape(l, x, y)
+}
+
+/** The same for a point on the lamp, with -1 to 1 from one side to the other. */
+function shape(l: Ready, x: number, y: number): number {
   const out = l.round ? Math.hypot(x, y) : Math.max(Math.abs(x), Math.abs(y))
   if (out >= 1) return 0
   // A softbox has a thin edge even when it is hard, so that it doesn't look cut out with scissors
@@ -158,7 +205,7 @@ export function paintLight(light: Light, width: number, height: number, under?: 
 const sameLamps = (a: Lamp[], b: Lamp[]): boolean => a === b || (a.length === b.length && a.every((l, i) => l === b[i] || JSON.stringify({ ...l, name: '' }) === JSON.stringify({ ...b[i], name: '' })))
 /** Whether two lights give the same light picture. Names, the backdrop and the exposure make no difference to it. */
 export const sameShine = (a: Light, b: Light): boolean =>
-  a === b || (sameLamps(a.lamps, b.lamps) && a.sky === b.sky && a.ground === b.ground && a.ambient === b.ambient && a.brightness === b.brightness && a.turn === b.turn)
+  a === b || (sameLamps(a.lamps, b.lamps) && a.near === b.near && a.sky === b.sky && a.ground === b.ground && a.ambient === b.ambient && a.brightness === b.brightness && a.turn === b.turn)
 
 let last: { light: Light; under: LightPicture | null | undefined; made: LightPicture } | null = null
 /** The same, but painted only once for the picture and the map while a lamp is dragged. Nobody may change what it returns. */
@@ -231,6 +278,9 @@ export interface Studio {
 
 const studioOf = (id: string, name: string, place: Place, lamps: () => Lamp[], more: Partial<Light> = {}): Studio => ({ id, name, place, make: () => base(name, lamps(), more) })
 
+/** Lamps that hang around the product, over a sheet of paper. */
+const ROOM: Partial<Light> = { near: NEAR, backdrop: 'sweep', gloss: 0, fade: 0, shadow: 0.8 }
+
 /** Lights to start from. */
 export const STUDIOS: Studio[] = [
   studioOf(
@@ -238,25 +288,50 @@ export const STUDIOS: Studio[] = [
     'Soft studio',
     'Studio',
     () => [
-      lamp('Key softbox', -44, 42, 72, 64, 4.6, { falloff: 0.35, softness: 0.3, color: '#fffaf4' }),
-      lamp('Fill', 66, 18, 54, 76, 1.7, { softness: 0.6, falloff: 0.3 }),
-      lamp('Overhead', 0, 82, 90, 56, 3, { softness: 0.6 }),
-      lamp('White card', 14, -8, 96, 50, 0.9, { softness: 0.9, falloff: 0.5 }),
+      lamp('Key softbox', -52, 40, 62, 54, 7.2, { falloff: 0.55, softness: 0.35, color: '#fffaf3' }),
+      lamp('Fill', 62, 16, 46, 70, 1.5, { softness: 0.8, falloff: 0.4 }),
+      lamp('Overhead', 0, 84, 74, 46, 4.2, { softness: 0.6 }),
+      lamp('Edge', 142, 40, 22, 50, 10, { softness: 0.4 }),
     ],
-    { ambient: 0.3, sky: '#f1ece6', ground: '#a99f95', backdropColor: '#c9c1ba', fade: 0.35, shadow: 0.75 },
+    { ...ROOM, ambient: 0.16, sky: '#f4efe9', ground: '#b9aea3', backdropColor: '#d3ccc4', exposure: -0.75 },
   ),
   studioOf(
     'softboxes',
     'Two softboxes',
     'Studio',
     () => [
-      lamp('Key', -46, 38, 36, 58, 11, { falloff: 0.3, softness: 0.12 }),
-      lamp('Strip', 82, 16, 9, 84, 15, { softness: 0.12 }),
-      lamp('Overhead', 5, 78, 84, 26, 5.5, { softness: 0.3 }),
+      lamp('Key', -48, 36, 34, 56, 15, { falloff: 0.5, softness: 0.15 }),
+      lamp('Strip', 84, 30, 10, 58, 18, { softness: 0.15 }),
+      lamp('Overhead', 5, 80, 70, 24, 6, { softness: 0.35 }),
+      lamp('Edge', 146, 40, 16, 50, 15, { softness: 0.3 }),
       // Metal that faces the camera shows what is behind the camera. Without this it is black
-      lamp('White card', 26, -4, 96, 64, 1.5, { softness: 0.9, falloff: 0.5 }),
+      lamp('White card', 26, -4, 80, 56, 0.8, { softness: 0.9, falloff: 0.6 }),
     ],
-    { ambient: 0.12, backdropColor: '#8d8f92', fade: 0.4 },
+    { ...ROOM, ambient: 0.05, backdropColor: '#a9aaac', exposure: -0.9 },
+  ),
+  studioOf(
+    'gallery',
+    'White acrylic',
+    'Studio',
+    () => [
+      lamp('Key softbox', -40, 52, 70, 50, 7, { falloff: 0.4, softness: 0.3 }),
+      lamp('Right card', 72, 14, 40, 76, 2.2, { softness: 0.7, falloff: 0.3 }),
+      lamp('Overhead', 180, 72, 90, 34, 8, { softness: 0.8 }),
+    ],
+    { ...ROOM, ambient: 0.3, sky: '#ffffff', ground: '#dedede', backdropColor: '#f1f1f0', gloss: 0.72, exposure: -0.85 },
+  ),
+  studioOf(
+    'black',
+    'Black glass',
+    'Studio',
+    () => [
+      lamp('Key', -44, 40, 40, 52, 15, { falloff: 0.55, softness: 0.2 }),
+      lamp('Strip', 92, 30, 9, 58, 22, { softness: 0.15 }),
+      lamp('Overhead', 0, 82, 78, 22, 7, { softness: 0.4 }),
+      lamp('Edge', -146, 36, 12, 56, 20, { softness: 0.3 }),
+      lamp('White card', 28, -2, 70, 50, 0.5, { softness: 1, falloff: 0.7 }),
+    ],
+    { ...ROOM, ambient: 0.02, backdropColor: '#141517', gloss: 0.8, exposure: -0.6 },
   ),
   studioOf(
     'tent',
@@ -270,19 +345,19 @@ export const STUDIOS: Studio[] = [
     'Rim light',
     'Studio',
     () => [
-      lamp('Left edge', -112, 14, 14, 92, 26, { softness: 0.15 }),
-      lamp('Right edge', 112, 14, 14, 92, 26, { softness: 0.15 }),
-      lamp('Top', 0, 86, 96, 14, 11, { softness: 0.3 }),
-      lamp('Front', 30, 4, 50, 34, 0.5, { softness: 1, falloff: 0.8 }),
+      lamp('Left edge', -118, 34, 14, 56, 26, { softness: 0.2 }),
+      lamp('Right edge', 118, 34, 14, 56, 26, { softness: 0.2 }),
+      lamp('Top', 0, 86, 90, 16, 12, { softness: 0.3 }),
+      lamp('Front', 30, 6, 50, 34, 0.6, { softness: 1, falloff: 0.8 }),
     ],
-    { ambient: 0.02, backdropColor: '#17181a', fade: 0.6, shadow: 0.9 },
+    { ...ROOM, ambient: 0.02, backdropColor: '#3b3d41', gloss: 0.25 },
   ),
   studioOf(
     'noir',
     'Noir',
     'Studio',
-    () => [lamp('Spot', -66, 46, 20, 20, 46, { shape: 'round', softness: 0.35 }), lamp('Edge', 128, 22, 10, 80, 14, { softness: 0.2 })],
-    { ambient: 0.015, backdropColor: '#0d0d0e', fade: 0.6, shadow: 0.95 },
+    () => [lamp('Spot', -62, 50, 22, 22, 60, { shape: 'round', softness: 0.35 }), lamp('Edge', 126, 36, 10, 52, 22, { softness: 0.2 })],
+    { ...ROOM, ambient: 0.015, backdropColor: '#2a2a2c' },
   ),
   studioOf(
     'daylight',

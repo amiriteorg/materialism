@@ -5,16 +5,22 @@ import { kelvin } from '../core/color.ts'
 import { nearestAxis } from '../core/film.ts'
 import { NEUTRAL, applyGrade, histogram, isNeutral } from '../core/grade.ts'
 import { newId } from '../core/id.ts'
+import { NEAR } from '../core/light.ts'
 import { FAMILIES, PRESETS } from '../core/materials.ts'
 import { clamp, diagonal, emptyBox, middle, sub, union } from '../core/math.ts'
+import { isDrawn } from '../core/finish.ts'
 import * as edit from '../core/project.ts'
-import type { Finish, Grade, Lamp, Light, Material, Move } from '../core/types.ts'
+import { PERFECT, sameOptics } from '../core/optics.ts'
+import { SCANS, hasHeights } from '../core/scans.ts'
+import type { Finish, Grade, Lamp, Light, Material, Move, Optics } from '../core/types.ts'
 import * as s from '../app/store.ts'
+import { exposeIt, measuring } from '../app/autolight.ts'
 import { chipFor } from '../app/chips.ts'
 import { ACCEPT, Choice, ColorField, Name, Section, Select, Slider, Tick, pickFile } from './controls.tsx'
 import { LightMap } from './map.tsx'
 import * as icon from './icons.tsx'
 import { Bin, Close, Heart, Plus } from './icons.tsx'
+import { PatternSettings } from './pattern.tsx'
 import { PICTURES } from './size.tsx'
 import { Strip } from './strip.tsx'
 
@@ -33,15 +39,32 @@ const FINISHES: [Finish, string][] = [
   ['brushed', 'Brushed'],
   ['blasted', 'Blasted'],
   ['grain', 'Fine grain'],
-  ['leather', 'Leather'],
-  ['weave', 'Woven'],
-  ['knit', 'Knitted'],
-  ['carbon', 'Carbon fibre'],
+  ['scratched', 'Scratched'],
   ['hammered', 'Hammered'],
+  ['ripple', 'Rippled'],
+  ['knurl', 'Knurled'],
+  ['ribs', 'Ribs'],
+  ['tread', 'Diamond plate'],
+  ['perforated', 'Round holes'],
+  ['honeycomb', 'Honeycomb mesh'],
+  ['leather', 'Leather'],
+  ['quilted', 'Quilted'],
+  ['weave', 'Woven'],
+  ['linen', 'Linen'],
+  ['twill', 'Denim'],
+  ['corduroy', 'Corduroy'],
+  ['knit', 'Knitted'],
+  ['felt', 'Felt'],
+  ['carbon', 'Carbon fibre'],
   ['pores', 'Pores'],
-  ['wood', 'Wood'],
+  ['wood', 'Wood veneer'],
+  ['scan', 'Photographed material'],
   ['image', 'A picture of my own'],
 ]
+const SCANNED: [string, string][] = Object.entries(SCANS).map(([id, x]) => [id, x.name])
+
+/** Those that look different when they are turned by a quarter. */
+const ALONG = new Set<Finish>(['brushed', 'wood', 'carbon', 'ribs', 'corduroy', 'twill', 'scan'])
 
 function MaterialSettings({ m }: { m: Material }) {
   const p = s.project.value
@@ -97,23 +120,28 @@ function MaterialSettings({ m }: { m: Material }) {
         <ColorField label={m.clear > 0 ? 'Glass colour' : 'Colour'} value={m.color} onInput={(color) => set({ color })} />
         <Slider label="Roughness" value={m.rough} min={0} max={1} hint="From a mirror to matt" onInput={(rough) => set({ rough })} />
         <Slider label="Metal" value={m.metal} min={0} max={1} onInput={(metal) => set({ metal })} />
+        {m.finish !== 'skin' && m.finish !== 'scan' && <Slider label="Traces of use" value={m.marks} min={0} max={1} hint="Fingerprints and fine scratches. They show where a lamp is mirrored" onInput={(marks) => set({ marks })} />}
       </Section>
-      <Section title="Texture" shut={m.finish === 'none'}>
+      <PatternSettings key={m.id} m={m} set={set} />
+      <Section title="Surface" shut={m.finish === 'none'}>
         <Strip m={m} />
         <Select
-          label="Pattern"
+          label="Surface"
           value={m.finish}
           options={m.skin ? [...FINISHES, ['skin', 'Pictures from the file']] : FINISHES}
           onChange={(finish) => {
+            if (finish === 'scan') return set(edit.scanned(m, 'leather'))
             if (finish !== 'image') return set({ finish })
             pickFile(PICTURES, ([file]) => void s.addImage(file!).then((image) => set({ finish, image, finishSize: Math.max(10, Math.round(diagonal(s.bounds.value) / 6)) }), (e: Error) => s.say(e.message, true)))
           }}
         />
+        {m.finish === 'scan' && <Select label="Which one" value={m.scan ?? 'leather'} options={SCANNED} onChange={(which) => set(edit.scanned(m, which))} />}
         {m.finish !== 'none' && (
           <>
-            {m.finish !== 'skin' && <Slider label="Size" value={m.finishSize} min={1} max={500} curve={3} unit="mm" hint="The width of one tile of the pattern, on the real product" onInput={(finishSize) => set({ finishSize })} />}
+            {m.finish !== 'skin' && <Slider label="Size" value={m.finishSize} min={1} max={500} curve={3} unit="mm" hint="The width of one piece before it repeats, on the real product" onInput={(finishSize) => set({ finishSize })} />}
             {m.finish !== 'image' && (m.finish !== 'skin' || m.skin?.relief) && <Slider label="Relief" value={m.finishDepth} min={0} max={1} onInput={(finishDepth) => set({ finishDepth })} />}
-            {(m.finish === 'brushed' || m.finish === 'wood' || m.finish === 'carbon') && (
+            {(isDrawn(m.finish) || (m.finish === 'scan' && hasHeights(m.scan))) && <Tick label="Real depth" value={m.raised} hint="The relief is really there: one sees it from the side, and it throws shadows. Takes longer to draw" onChange={(raised) => set({ raised })} />}
+            {ALONG.has(m.finish) && (
               <Choice label="Direction" value={Math.abs(m.finishAngle % 180) === 90 ? '90' : '0'} options={[['0', 'Along'], ['90', 'Across']]} onChange={(a) => set({ finishAngle: Number(a) })} />
             )}
             {m.finish === 'image' && (
@@ -274,9 +302,17 @@ function LightSettings() {
     <>
       <Head Icon={icon.Light}>All of the light</Head>
       <LightMap />
-      <Section title="Brightness">
+      <Section title="Brightness" aside={<button type="button" class="text" title="Measures the picture, and makes the product as bright as its materials are" aria-label="Measure the brightness" aria-disabled={measuring.value} onClick={() => void exposeIt()}>{measuring.value ? 'Measuring' : 'Measure'}</button>}>
         <Slider label="Exposure" value={l.exposure} min={-4} max={4} unit="EV" step={0.05} onInput={(exposure) => set({ exposure })} />
         <Select label="Bright parts" value={l.tone} options={TONES} onChange={(tone) => set({ tone })} />
+      </Section>
+      <Section title="Lamps">
+        <Choice label="Where they are" value={l.near ? 'near' : 'far'} options={[['far', 'Far away'], ['near', 'In the room']]} onChange={(at) => set(at === 'near' ? { near: NEAR } : { near: undefined, ...(l.backdrop === 'sweep' ? { backdrop: 'color' } : {}) })} />
+        {l.near ? (
+          <Slider label="Distance" value={l.near} min={0.8} max={8} curve={2} hint="Counted in sizes of the product. Close lamps are brighter on the side that faces them, as in a real studio" onInput={(near) => set({ near })} {...QUICK} />
+        ) : (
+          <p class="quiet">They light everything evenly, like the sky. A paper sweep would stand in front of them, so the backdrop is one colour.</p>
+        )}
       </Section>
       <Section title="Light all around">
         <Slider label="Power" value={l.ambient} min={0} max={3} curve={2} onInput={(ambient) => set({ ambient })} {...QUICK} />
@@ -308,6 +344,35 @@ function LightSettings() {
 const LENSES: [number, string][] = [[24, 'Wide'], [35, 'Moderate wide'], [50, 'Standard'], [85, 'Portrait'], [135, 'Tele']]
 const keepSize = signal(true)
 
+/** What this lens and this film do that perfect ones wouldn't. */
+function OpticsSettings() {
+  const p = s.project.value
+  const o = p.camera.optics ?? PERFECT
+  const set = (change: Partial<Optics>): void => {
+    const { optics: _, ...camera } = p.camera
+    const next = { ...o, ...change }
+    s.change({ ...p, camera: sameOptics(next, PERFECT) ? camera : { ...camera, optics: next } }, `optics ${Object.keys(change).join()}`)
+  }
+  return (
+    <Section title="Lens and film" shut={!p.camera.optics}>
+      <Slider label="Sensor size" value={o.sensor} min={0.2} max={2.5} curve={2} hint="1 is 36 x 24 mm. A larger one blurs more at the same aperture, and a phone has 0.27" onInput={(sensor) => set({ sensor })} />
+      <Slider label="Darker corners" value={o.falloff} min={0} max={1} hint="1 is as much as physics says for this focal length" onInput={(falloff) => set({ falloff })} />
+      <Slider label="Bent lines" value={o.bend} min={-0.12} max={0.12} hint="Straight lines bend outwards, or inwards below 0" onInput={(bend) => set({ bend })} />
+      <Slider label="Coloured edges" value={o.fringe} min={0} max={1} hint="Red and blue separate a little towards the corners" onInput={(fringe) => set({ fringe })} />
+      <Slider label="Grain" value={o.grain} min={0} max={1} hint="The little clouds of a film" onInput={(grain) => set({ grain })} />
+      {p.camera.fstop > 0 && (
+        <>
+          <Slider label="Blades" value={o.blades} min={0} max={16} step={1} hint="The blades of the aperture. Blurred lights get this many corners, and 0 makes them round" onInput={(blades) => set({ blades })} />
+          {o.blades > 2 && <Slider label="Round blades" value={o.round} min={0} max={1} onInput={(round) => set({ round })} />}
+          <Slider label="Oval lights" value={1 - o.squeeze} min={0} max={0.7} hint="Blurred lights are narrow, as with cinema lenses" onInput={(v) => set({ squeeze: 1 - v })} />
+          <Slider label="Cut in the corners" value={o.cat} min={0} max={1} hint="The tube of the lens cuts blurred lights in the corners. It stops when the aperture closes" onInput={(cat) => set({ cat })} />
+          <Slider label="Bright rims" value={o.ring} min={-1} max={1} hint="Blurred lights have a bright rim, or a bright middle below 0" onInput={(ring) => set({ ring })} />
+        </>
+      )}
+    </Section>
+  )
+}
+
 function CameraSettings() {
   const p = s.project.value
   const c = p.camera
@@ -324,7 +389,8 @@ function CameraSettings() {
         {!c.parallel && <Select label="Lens" value={lens ? String(lens[0]) : 'own'} options={[...LENSES.map(([mm, name]) => [String(mm), `${name} (${mm} mm)`] as const), ...(lens ? [] : [['own', `${Math.round(c.lens)} mm`] as const])]} onChange={(mm) => mm !== 'own' && setLens(Number(mm))} />}
         {!c.parallel && <Slider label="Focal length" value={c.lens} min={12} max={300} curve={2} unit="mm" step={1} onInput={(mm) => setLens(mm, 'lens')} />}
         {!c.parallel && <Tick label="Keep the product's size" value={keepSize.value} hint="The camera moves nearer or further away at the same time" onChange={(v) => (keepSize.value = v)} />}
-        <Tick label="Parallel lines" value={!!c.parallel} hint="No perspective, as in a drawing" onChange={(on) => s.setParallel(on)} />
+        {!c.parallel && <Tick label="Upright lines" value={!!c.upright} hint="Walls stay vertical when the camera looks up or down, as with a shift lens" onChange={(on) => s.setSeeing(on ? 'upright' : 'perspective')} />}
+        <Tick label="Parallel lines" value={!!c.parallel} hint="No perspective, as in a drawing" onChange={(on) => s.setSeeing(on ? 'parallel' : 'perspective')} />
       </Section>
       <Section title="Depth of field" aside={!c.parallel && <Tick bare label="Depth of field" value={c.fstop > 0} hint="Blurs what is nearer and further" onChange={(on) => s.change({ ...p, camera: { ...c, fstop: on ? 5.6 : 0 } })} />}>
         {c.parallel ? (
@@ -342,6 +408,7 @@ function CameraSettings() {
           <p class="quiet">Everything is sharp.</p>
         )}
       </Section>
+      {!c.parallel && <OpticsSettings />}
     </>
   )
 }

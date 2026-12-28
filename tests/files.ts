@@ -118,7 +118,7 @@ export function twins(): Uint8Array {
     asset: { version: '2.0' },
     scene: 0,
     scenes: [{ nodes: [0, 1, 2] }],
-    nodes: [{ name: 'Left', mesh: 0, translation: [-0.04, 0, 0] }, { name: 'Right', mesh: 0, translation: [0.04, 0, 0] }, { name: 'Mirrored', mesh: 0, translation: [0, -0.05, 0], scale: [-1, 1, 1] }],
+    nodes: [{ name: 'Left', mesh: 0, translation: [-0.04, 0, 0] }, { name: 'Right side, no. 2', mesh: 0, translation: [0.04, 0, 0] }, { name: 'Mirrored', mesh: 0, translation: [0, -0.05, 0], scale: [-1, 1, 1] }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2 }] }],
     buffers: [{ byteLength: buffer.length, uri: `data:application/octet-stream;base64,${buffer.toString('base64')}` }],
     bufferViews: [{ buffer: 0, byteLength: 96 }, { buffer: 0, byteOffset: 96, byteLength: 12 }],

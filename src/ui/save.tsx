@@ -4,18 +4,20 @@ import { tilts } from '../core/around.ts'
 import { frameCount } from '../core/film.ts'
 import * as edit from '../core/project.ts'
 import type { Picture } from '../core/types.ts'
+import { saveSet } from '../app/flow.ts'
 import { canFilm, filmAsPictures as asPictures, filmHeight, filmSize, job, QUALITY, saveAll, saveFilm, savePicture, saveTurning, turningName, turningSize } from '../app/output.ts'
 import type { Quality } from '../app/output.ts'
 import * as s from '../app/store.ts'
 import { frameCode } from '../io/turning.ts'
 import { Choice, Tick } from './controls.tsx'
+import { WholeSet, countNow, flowNow } from './flow.tsx'
 import { Close } from './icons.tsx'
 import { PictureSize } from './size.tsx'
 
 
 export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const what = useSignal<'picture' | 'all' | 'film' | 'web'>('picture')
+  const what = useSignal<'picture' | 'set' | 'all' | 'film' | 'web'>('picture')
   const quality = useSignal<Quality>('good')
   const offLooks = useSignal<string[]>([])
   const long = useSignal(1200)
@@ -27,7 +29,7 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const set = (change: Partial<Picture>): void => s.change(edit.setPicture(p, change))
   const looks = p.looks.filter((l) => !offLooks.value.includes(l.id))
   const rows = higher.value ? tilts(p.camera, 3).length : 1
-  const count = what.value === 'web' ? looks.length * steps.value * rows : looks.length * p.shots.length
+  const count = what.value === 'set' ? countNow() : what.value === 'web' ? looks.length * steps.value * rows : looks.length * p.shots.length
   useEffect(() => {
     if (open) {
       if (s.mode.value === 'film' && s.output.value !== 'still') what.value = 'film'
@@ -38,6 +40,7 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const go = (): void => {
     onClose()
     if (what.value === 'picture') void savePicture(quality.value)
+    else if (what.value === 'set') void saveSet(flowNow(), quality.value)
     else if (what.value === 'all') void saveAll(quality.value, looks.map((l) => l.id), p.shots.map((x) => x.id))
     else if (what.value === 'web') void saveTurning(quality.value, looks.map((l) => l.id), long.value, { steps: steps.value, rows: higher.value ? 3 : 1 })
     else void saveFilm(quality.value, filmHeight.value, asPictures.value)
@@ -50,13 +53,14 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
     navigator.clipboard.writeText(code).then(() => (copied.value = code), () => (copied.value = ''))
   }
   return (
-    <dialog ref={dialog} class="save" onClose={onClose} onClick={(e) => e.target === dialog.current && onClose()} aria-labelledby="save-title">
+    <dialog ref={dialog} class="save" data-wide={what.value === 'set' || undefined} onClose={onClose} onClick={(e) => e.target === dialog.current && onClose()} aria-labelledby="save-title">
       <header>
         <h2 id="save-title">Render</h2>
         <button type="button" class="icon" aria-label="Close" onClick={onClose}><Close /></button>
       </header>
-      <Choice label="What to save" value={what.value} options={[['picture', 'This picture'], ['all', 'All looks and cameras'], ['film', 'Film'], ['web', 'Website']]} onChange={(v) => (what.value = v)} />
+      <Choice label="What to save" value={what.value} options={[['picture', 'This picture'], ['set', 'A whole set'], ['all', 'All looks and cameras'], ['film', 'Film'], ['web', 'Website']]} onChange={(v) => (what.value = v)} />
       {(what.value === 'picture' || what.value === 'all') && <PictureSize />}
+      {what.value === 'set' && <WholeSet />}
       {what.value === 'all' && (
         <div class="all">
           {p.shots.length === 0 ? (
@@ -106,7 +110,7 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
       <Choice label="Quality" value={quality.value} options={(Object.keys(QUALITY) as Quality[]).map((q) => [q, QUALITY[q].name] as const)} onChange={(v) => (quality.value = v)} />
       <footer>
         <button type="button" class="button main" onClick={go} disabled={(what.value !== 'picture' && what.value !== 'film' && count === 0) || Object.keys(p.parts).length === 0}>
-          {what.value === 'picture' ? 'Save the picture' : what.value === 'all' ? 'Save all pictures' : what.value === 'web' ? 'Save the page' : 'Save the film'}
+          {what.value === 'picture' ? 'Save the picture' : what.value === 'set' ? 'Make the set' : what.value === 'all' ? 'Save all pictures' : what.value === 'web' ? 'Save the page' : 'Save the film'}
         </button>
       </footer>
     </dialog>

@@ -100,7 +100,7 @@ const slide = async (label: string, value: string, panel = '.settings'): Promise
   await field.fill(value)
   await field.press('Enter')
 }
-const pattern = () => page.getByRole('combobox', { name: /^Pattern/ })
+const surface = () => page.getByRole('combobox', { name: /^Surface/ })
 /** The colours of a saved picture at some places, from 0 to 1. */
 const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: number; height: number; colors: number[][] }> =>
   page.evaluate(
@@ -113,6 +113,8 @@ const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: numbe
     },
     { data: bytes.toString('base64'), places },
   )
+
+const colorsAt = look
 
 /** How many points along the edge of a picture are not exactly the backdrop's colour, and how far off the worst one is. */
 const edge = (bytes: Buffer, backdrop: [number, number, number], wide = 40): Promise<{ off: number; worst: number; at: string }> =>
@@ -323,7 +325,9 @@ const jobs: [string, () => Promise<void>][] = [
       const red = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#d01010"/></svg>'
       await addLabel([text('red.svg', red, 'image/svg+xml')])
       await page.waitForSelector('.aim')
-      const places = { Left: await find('Left'), Right: await find('Right'), Mirrored: await find('Mirrored') }
+      // A name with a space and a point in it is shown as it is in the file
+      const right = 'Right side, no. 2'
+      const places = { Left: await find('Left'), [right]: await find(right), Mirrored: await find('Mirrored') }
       const redOnes = async (): Promise<string[]> => {
         await settle(24)
         const picture = await seen()
@@ -336,7 +340,7 @@ const jobs: [string, () => Promise<void>][] = [
       }
       await page.mouse.click(...places.Left)
       assert.deepEqual(await redOnes(), ['Left'])
-      for (const name of ['Right', 'Mirrored']) {
+      for (const name of [right, 'Mirrored']) {
         // To exactly the same place on the other part
         await store(`const v = s.project.value; const l = v.labels[0]; s.waitingLabel.value = { label: l.id }; s.placeLabel(Object.values(v.parts).find((x) => x.name === '${name}').id, l.at, l.normal)`)
         assert.deepEqual(await redOnes(), [name])
@@ -558,6 +562,9 @@ const jobs: [string, () => Promise<void>][] = [
       await sampleAgain()
       await mode('Light')
       await button('Rim light').click()
+      // The job "room" does the same with lamps that hang close by
+      await page.getByRole('radio', { name: 'Far away' }).click()
+      assert.equal(await store('return s.currentLight.value.backdrop'), 'color', 'paper would stand in front of lamps that are far behind it')
       await settle()
       await button('Add a lamp').click()
       await slide('Power', '0')
@@ -587,6 +594,91 @@ const jobs: [string, () => Promise<void>][] = [
       const was = await store<number>('return s.currentLight.value.lamps.at(-1).turn')
       await drag([b.x + b.width / 2, b.y + b.height / 2], [b.x + b.width / 2 + 30, b.y + b.height / 2 + 10])
       assert.notEqual(await store<number>('return s.currentLight.value.lamps.at(-1).turn'), was)
+    },
+  ],
+  [
+    'own light: the program hangs the lamps for this product, and measures its brightness',
+    async () => {
+      await sampleAgain()
+      await mode('Light')
+      await button('Rim light').click()
+      const before = await store<string>('return JSON.stringify(s.currentLight.value)')
+      const t0 = Date.now()
+      await button('Light it for me').click()
+      await page.waitForFunction(() => document.querySelectorAll('.tiles .tile').length === 6, undefined, { timeout: 120000 })
+      const took = ((Date.now() - t0) / 1000).toFixed(1)
+      assert.equal(await store('return s.currentLight.value.name'), 'Clean')
+      await button('Undo').click()
+      assert.equal(await store<string>('return JSON.stringify(s.currentLight.value)'), before, 'one step back is the light from before')
+      const region: Region = [0.2, 0.2, 0.8, 0.85]
+      /** How light the product and the far corners are. */
+      const of = async (name: string): Promise<{ product: number; corner: number; bytes: Buffer }> => {
+        await page.locator('.tiles').getByRole('button', { name, exact: true }).click()
+        // Another kind of backdrop takes the renderer a moment, and until then the old count is there
+        await page.waitForTimeout(2000)
+        await settle(60)
+        await shot(`4-own-${name.toLowerCase().replaceAll(' ', '-')}`)
+        const bytes = await seen()
+        const mean = async (r: Region): Promise<number> => (await measure(bytes, r)).color.reduce((n, x) => n + x / 3, 0)
+        return { product: await mean(region), corner: await mean([0.01, 0.01, 0.1, 0.1]), bytes }
+      }
+      const said: string[] = []
+      const all = new Map<string, Awaited<ReturnType<typeof of>>>()
+      for (const name of ['Clean', 'White', 'Strong shape', 'Dark', 'Warm', 'On a colour']) {
+        const x = await of(name)
+        const lamps = await store<number>('return s.currentLight.value.lamps.length')
+        assert.ok(lamps >= 1 && lamps <= 7, `${name} has ${lamps} lamps`)
+        assert.ok(x.product > 25, `the product can hardly be seen in "${name}": ${x.product}`)
+        for (const [other, y] of all) assert.ok((await measure(x.bytes, undefined, y.bytes)).change > 3, `${name} looks like ${other}`)
+        all.set(name, x)
+        said.push(`${name} ${lamps} lamps, product ${x.product.toFixed(0)}, corner ${x.corner.toFixed(0)}`)
+      }
+      console.log(`    ${took} s. ${said.join('; ')}`)
+      assert.ok(all.get('White')!.corner > 254.5, `"White" has to stand on pure white, ${all.get('White')!.corner}`)
+      assert.ok(all.get('Dark')!.corner < 60, `"Dark" has to be dark behind the product, ${all.get('Dark')!.corner}`)
+      // The same product needs no new trial
+      await button('Use the best one').click()
+      assert.equal(await store('return s.currentLight.value.name'), 'Clean')
+      // Measured from both sides, the brightness comes out the same
+      const bright: number[] = []
+      for (const wrong of ['3', '-2']) {
+        await slide('Exposure', wrong)
+        await button('Measure the brightness').click()
+        for (let i = 0; i < 100 && Math.abs((await store<number>('return s.currentLight.value.exposure')) - Number(wrong)) < 0.05; i++) await page.waitForTimeout(100)
+        bright.push(await store<number>('return s.currentLight.value.exposure'))
+      }
+      assert.ok(Math.abs(bright[0]! - bright[1]!) < 0.15 && Math.abs(bright[0]!) < 1, `measured from +3 and from -2 stops: ${bright.join(' and ')}`)
+      await button('All').click()
+    },
+  ],
+  [
+    'fading lamp: it is darker below in the room, as it is far away',
+    async () => {
+      const both = await blocks()
+      const shares: number[] = []
+      for (const near of [undefined, 1.8]) {
+        await menu('New project')
+        await openFiles([text('block.obj', both['block.obj']!)])
+        await partCount(1)
+        await mode('Light')
+        // A mirror that stands upright, and a lamp behind the camera that fades downwards
+        await store(`return Promise.all([import('/src/core/project.ts'), import('/src/core/materials.ts'), import('/src/core/light.ts')]).then(([e, m, l]) => {
+          const b = s.bounds.value; const c = b.max.map((x, i) => (x + b.min[i]) / 2); const far = Math.hypot(...b.max.map((x, i) => x - b.min[i]))
+          s.give_({ ...m.preset('chrome'), rough: 0.02 }, Object.keys(s.project.value.parts))
+          const lamp = { ...l.newLamp({ turn: 0, height: 0 }), width: 60, tall: 60, power: 1, softness: 0, falloff: 1 }
+          const p = e.changeLight(s.project.value, { near: ${near}, lamps: [lamp], ambient: 0, exposure: 0, tone: 'true', shadow: 0, backdrop: 'color', backdropColor: '#808080', image: null })
+          s.change({ ...p, camera: { ...p.camera, position: [c[0], c[1], b.max[2] + far * 0.9], target: [c[0], c[1], b.max[2]], lens: 40, fstop: 0 } })
+        })`)
+        await settle(60)
+        await shot(`4-fading-${near ? 'room' : 'far'}`)
+        const now = await seen()
+        const at = async (y: number): Promise<number> => (await measure(now, [0.48, y, 0.52, y + 0.03])).color[1]
+        const [high, low] = [await at(0.33), await at(0.64)]
+        console.log(`    ${near ? 'in the room' : 'far away'}: ${high.toFixed(0)} above and ${low.toFixed(0)} below`)
+        shares.push(high / low)
+      }
+      assert.ok(shares.every((x) => x > 1.1), `above by below: ${shares.join(' far away, ')} in the room`)
+      await sampleAgain()
     },
   ],
   [
@@ -661,8 +753,10 @@ const jobs: [string, () => Promise<void>][] = [
       /** A tile without its name, as a picture of the same shape as the large one. */
       const tile = async (name: string): Promise<Buffer> => page.locator('.tile', { hasText: name }).locator('.shows').screenshot()
       await mode('Light')
-      await ready(10)
+      await ready(12)
       await shot('11-lights')
+      // The small pictures leave more room around the product. From the same place the two can be laid on each other
+      await store(`return import('/src/core/camera.ts').then(({ frame }) => { const p = s.project.value; s.look({ ...p, camera: { ...frame(p.camera, s.bounds.value, 1.5, 1.2), fstop: 0 } }) })`)
       for (const name of ['Noir', 'Overcast']) {
         const small = await tile(name)
         const other = await tile(name === 'Noir' ? 'Overcast' : 'Noir')
@@ -694,6 +788,160 @@ const jobs: [string, () => Promise<void>][] = [
       // The picture itself doesn't change, so nothing has to begin again
       assert.ok((await store<number>('return s.theStage().loop.samples')) >= 60, 'a style made the picture begin again')
       await sampleAgain()
+    },
+  ],
+  [
+    'lenses: a camera draws as its small picture shows, and a click meets what a bent lens draws there',
+    async () => {
+      await sampleAgain()
+      await settle(24)
+      await mode('Camera')
+      await button('Lenses and film').click()
+      await page.waitForFunction(() => document.querySelectorAll('.tile').length === 10 && [...document.querySelectorAll('.tile img')].filter((x) => (x as HTMLImageElement).naturalWidth > 0).length === 10, undefined, { timeout: 60000 })
+      await shot('13-lenses')
+      const before = await store<{ optics?: unknown; fstop: number }>('return s.project.value.camera')
+      assert.equal(before.optics, undefined, 'the sample has a perfect lens')
+      for (const name of ['Black and white film', 'Cinema']) {
+        const small = await page.locator('.tile', { hasText: name }).locator('.shows').screenshot()
+        const other = await page.locator('.tile', { hasText: name === 'Cinema' ? 'Black and white film' : 'Phone' }).locator('.shows').screenshot()
+        await button(name).click()
+        await settle(80)
+        const now = await seen()
+        const [right, wrong] = [(await measure(now, undefined, small, 6)).change, (await measure(now, undefined, other, 6)).change]
+        assert.ok(right < 8 && wrong > right * 1.5, `the small picture of ${name} is ${right} away from the large one, another one ${wrong}`)
+      }
+      // The cinema lens bends lines, by the most in the corners. A stronger bend makes that easy to see
+      await page.locator('.settings summary', { hasText: 'Lens and film' }).click().catch(() => undefined)
+      await store(`const p = s.project.value; s.look({ ...p, camera: { ...p.camera, fstop: 0, optics: { ...p.camera.optics, bend: 0.12, grain: 0 } } })`)
+      await settle(60)
+      await mode('Materials')
+      const bent = await seen()
+      for (const name of ['Case', 'Strap', 'Knob']) {
+        const place = await find(name)
+        await page.mouse.click(...place)
+        assert.equal(await store('return s.project.value.parts[s.chosenParts.value[0]].name'), name, 'a click has to meet what is drawn there')
+        await page.keyboard.press('Escape')
+      }
+      // Where the program says the red button is, it is red. A perfect lens draws it somewhere else
+      const red = (await measure(bent, await around(await find('Button left'), 0.006))).color
+      assert.ok(red[0] > red[1] * 2.5, `the red button isn't where it should be, there is ${red}`)
+      await mode('Camera')
+      await button('Lenses and film').click()
+      await button('Perfect lens').click()
+      assert.equal(await store('return s.project.value.camera.optics'), undefined)
+      // Three choices are three steps. Moving the camera isn't one
+      for (let i = 0; i < 3; i++) await button('Undo').click()
+      assert.deepEqual(await store('return s.project.value.camera'), before, 'undo brings the first camera back')
+      await button('Views').click()
+    },
+  ],
+  [
+    'photographs: a photographed material comes in its size and direction, with depth and traces of use',
+    async () => {
+      await sampleAgain()
+      await settle(24)
+      await click('Case')
+      await page.getByPlaceholder('Find a material').fill('Oak veneer')
+      await page.locator('.chip').first().click()
+      assert.equal(await materialOf('Case'), 'Oak veneer, oiled')
+      await settle(80)
+      const spot = await around(await find('Case'), 0.05)
+      const along = await seen()
+      assert.ok((await measure(along, spot)).spread > 2, 'the wood has to be seen')
+      await page.getByRole('radio', { name: 'Across' }).click()
+      await settle(80)
+      const across = await seen()
+      assert.ok((await measure(across, spot, along)).change > 1.5, 'wood that runs the other way looks different')
+      await shot('14-oak')
+      // The same photographs lie on the graphics card once, however many materials have them
+      const pictures = (): Promise<number> => store('return s.theStage().engine.getDiagnostics().textureAtlas.sourcePixels')
+      const one = await pictures()
+      await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('oak-veneer'), finishAngle: 90, color: '#705030', name: 'Dark oak' }, of('Front plate')) })`)
+      await settle(30)
+      assert.equal(await pictures(), one, 'a second material with the same photograph takes room of its own')
+      await button('Undo').click()
+      // Traces of use only show on what shines
+      await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('plastic-black-gloss'), marks: 0 }, of('Front plate')); s.choose(of('Front plate')) })`)
+      await settle(80)
+      const plate = await around(await find('Front plate'), 0.04)
+      const clean = await seen()
+      await slide('Traces of use', '0.8')
+      await settle(80)
+      const used = await seen()
+      await shot('14-used')
+      assert.ok((await measure(used, plate, clean)).change > 0.5, `fingerprints change the plate by ${(await measure(used, plate, clean)).change}`)
+      // Real depth: the edge of the strap is no longer a straight line
+      await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('leather-pebbled'), finishDepth: 1 }, of('Strap')); s.choose(of('Strap')) })`)
+      await settle(80)
+      const flat = await seen()
+      await page.getByRole('switch', { name: 'Real depth' }).check()
+      await settle(80)
+      const deep = await seen()
+      await shot('14-deep')
+      assert.ok((await measure(deep, await around(await find('Strap'), 0.03), flat)).change > 0.5, 'real depth has to be seen')
+      const kept = await saveProject()
+      await openFiles([{ name: kept.name, mimeType: 'application/zip', buffer: kept.bytes }])
+      await settle(80)
+      assert.equal(await materialOf('Case'), 'Oak veneer, oiled')
+      assert.ok((await measure(await seen(), undefined, deep)).change < 1, 'the project looks the same after it was opened again')
+    },
+  ],
+  [
+    'room: lamps in the room light the near side more, over a sheet of paper',
+    async () => {
+      await sampleAgain()
+      await mode('Light')
+      await button('Two softboxes').click()
+      await settle(60)
+      assert.equal(await store('return s.currentLight.value.backdrop'), 'sweep')
+      // From the left only
+      await store(`return import('/src/core/project.ts').then((e) => { const l = s.currentLight.value; s.change(e.changeLight(s.project.value, { ambient: 0.05, lamps: [{ ...l.lamps[0], turn: -85, height: 25 }] })) })`)
+      const share = async (near: string): Promise<number> => {
+        await slide('Distance', near)
+        await settle(80)
+        const now = await seen()
+        const sum = async (x: number): Promise<number> => (await measure(now, [x, 0.9, x + 0.08, 0.97])).color.reduce((n, v) => n + v, 0)
+        return (await sum(0.04)) / (await sum(0.88))
+      }
+      const [close, far] = [await share('1.2'), await share('6')]
+      await shot('15-room')
+      assert.ok(close > far * 1.1, `the paper is ${close} times as bright on the left with a close lamp, and ${far} times with a far one`)
+      // Aimed at a spot, it is mirrored there although it hangs close by
+      const spot = await find('Case')
+      const where = (): Promise<{ turn: number; height: number }> => store('const l = s.currentLight.value.lamps.at(-1); return { turn: l.turn, height: l.height }')
+      await slide('Distance', '4')
+      await button('Add a lamp').click()
+      // From above the front mirrors the paper. A lamp this far away would hang under the floor, and the program says so
+      const first = await where()
+      await page.mouse.click(...spot)
+      assert.deepEqual(await where(), first, 'a lamp must not go where the paper hides it')
+      await button('One colour as backdrop').click()
+      assert.notDeepEqual(await where(), first)
+      assert.equal(await store('return s.currentLight.value.backdrop'), 'color')
+      await button('Undo').click()
+      assert.deepEqual(await where(), first)
+      // Closer by it is above the floor
+      const row = page.locator('.parts').getByRole('button', { name: 'Lamp', exact: true })
+      await row.click()
+      await slide('Distance', '1.5')
+      await row.click()
+      await slide('Power', '60')
+      await settle(60)
+      const unlit = (await measure(await seen(), await around(spot))).color[1]
+      await page.mouse.click(...spot)
+      await settle(60)
+      const lit = (await measure(await seen(), await around(spot))).color[1]
+      assert.ok(lit > unlit * 1.2, `it has to get bright where the click was, ${unlit} and ${lit}`)
+      const angle = await store<number>(`
+        return Promise.all([import('/src/core/light.ts'), import('/src/core/camera.ts'), import('/src/core/pick.ts'), import('/src/core/math.ts')]).then(([l, c, k, m]) => {
+          const v = s.project.value; const b = document.querySelector('.sheet').getBoundingClientRect()
+          const hit = k.pick(c.rayAt(v.camera, (${spot[0]} - b.left) / b.width, (${spot[1]} - b.top) / b.height, s.aspect.value), s.targets())
+          const lamp = s.currentLight.value.lamps.at(-1); const { middle, away } = s.theStage().room(v)
+          const d = m.normalize(m.sub(m.add(middle, m.scale(l.toDirection(lamp.turn, lamp.height), away)), hit.point))
+          const eye = m.normalize(m.sub(v.camera.position, hit.point)); const half = m.normalize(m.add(d, eye))
+          return Math.acos(Math.min(1, Math.abs(m.dot(half, m.normalize(hit.normal))))) * 180 / Math.PI
+        })`)
+      assert.ok(angle < 0.2, `The highlight misses the spot by ${angle} degrees`)
     },
   ],
   [
@@ -773,6 +1021,99 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'upright: walls stay vertical when the camera looks up or down, and a click still meets what is shown there',
+    async () => {
+      const files = await blocks()
+      await menu('New project')
+      await openFiles([text('block.obj', files['block.obj']!)])
+      await partCount(1)
+      await store(`return import('/src/core/materials.ts').then((m) => { s.give_(m.preset('glow-red'), Object.keys(s.project.value.parts)) })`)
+      await mode('Camera')
+      const look = (height: number): Promise<void> => store(`return import('/src/core/math.ts').then((m) => { const p = s.project.value; const b = s.bounds.value; const t = m.middle(b); s.change({ ...p, camera: { ...p.camera, lens: 35, position: m.add(t, [55, ${height}, 95]), target: t } }) })`)
+      /** Of many places in the picture, how many show the block where a click finds none, or the other way round. And how far each side of it leans. */
+      const compare = async (): Promise<{ wrong: number; on: number; lean: number }> => {
+        await settle(40)
+        const places: [number, number][] = []
+        for (let y = 0.02; y < 1; y += 0.02) for (let x = 0.01; x < 1; x += 0.01) places.push([x, y])
+        const hit = await store<boolean[]>(`return Promise.all([import('/src/core/camera.ts'), import('/src/core/pick.ts')]).then(([c, k]) => { const t = s.targets(); return ${JSON.stringify(places)}.map(([x, y]) => !!k.pick(c.rayAt(s.shown.value.project.camera, x, y, s.aspect.value), t)) })`)
+        const { colors } = await colorsAt(await seen(), places)
+        const red = colors.map(([r, , b]) => r! > b! * 1.3)
+        const lean = await store<number>(`return import('/src/core/camera.ts').then((c) => { const b = s.bounds.value; const at = (y) => c.project(s.project.value.camera, [b.max[0], y, b.max[2]], s.aspect.value).x; return Math.abs(at(b.min[1]) - at(b.max[1])) })`)
+        return { wrong: red.filter((x, i) => x !== hit[i]).length, on: hit.filter(Boolean).length, lean }
+      }
+      for (const [height, name] of [[70, 'above'], [-60, 'below']] as const) {
+        await page.getByRole('combobox', { name: 'How the camera sees' }).selectOption('perspective')
+        await look(height)
+        const before = await compare()
+        await page.getByRole('combobox', { name: 'How the camera sees' }).selectOption('upright')
+        const after = await compare()
+        await shot(`12-upright-${name}`)
+        console.log(`    from ${name}: ${before.wrong} of ${before.on} points differ, upright ${after.wrong} of ${after.on}. An edge leans by ${(before.lean * 100).toFixed(1)} %, upright ${(after.lean * 100).toFixed(1)} %`)
+        assert.ok(after.on > 300, 'the block has to be in the picture')
+        assert.ok(after.wrong < after.on * 0.06, `the picture isn't where a click looks for it: ${after.wrong} of ${after.on} points`)
+        assert.ok(before.lean > 0.01 && after.lean < 1e-6, `an upright edge leans by ${after.lean}`)
+      }
+      await page.getByRole('combobox', { name: 'How the camera sees' }).selectOption('perspective')
+      await sampleAgain()
+    },
+  ],
+  [
+    'units: a surface and a pattern have their size in mm, whatever the file counts in, also after making the model larger',
+    async () => {
+      const files = await blocks()
+      const pictures: Record<string, Buffer> = {}
+      // The same block in mm, in metres, and in inches
+      for (const name of ['block.obj', 'block.usdz', 'block.3mf']) {
+        await menu('New project')
+        await openFiles([text(name, files[name]!)])
+        await partCount(1)
+        for (const [what, id, change] of [['surface', 'steel-perforated', { finishSize: 12 }], ['pattern', 'plastic-checked', {}], ['placed pattern', 'paint-fade', {}]] as const) {
+          await store(`return Promise.all([import('/src/core/materials.ts'), import('/src/core/math.ts')]).then(([m, v]) => { s.give_({ ...m.preset('${id}'), ...${JSON.stringify(change)} }, Object.keys(s.project.value.parts)); const p = s.project.value; const b = s.bounds.value; const t = v.middle(b); s.change({ ...p, camera: { ...p.camera, lens: 85, position: v.add(t, [60, 60, 220]), target: t } }) })`)
+          await settle(80)
+          const picture = await seen()
+          await shot(`12-units-${name.split('.')[1]}-${what.replace(' ', '-')}`)
+          if (!pictures[what]) pictures[what] = picture
+          else {
+            // The files have their zero point at other corners, so the holes and squares lie elsewhere. There are as many of them
+            const front: Region = [0.25, 0.4, 0.7, 0.65]
+            const [a, b] = [await measure(pictures[what], front), await measure(picture, front)]
+            console.log(`    ${what} in ${name}: the front varies by ${b.spread.toFixed(1)}, in mm by ${a.spread.toFixed(1)}`)
+            assert.ok(Math.abs(b.spread / a.spread - 1) < 0.12, `the ${what} looks different in ${name}: ${b.spread} instead of ${a.spread}`)
+            const { change: by } = await measure(picture, front, pictures[what], 2)
+            if (what === 'placed pattern') assert.ok(by < 3, `a pattern with a place in the part has to be the same in ${name}: ${by}`)
+          }
+        }
+      }
+      await sampleAgain()
+    },
+  ],
+  [
+    'at once: a picture can be saved while the program is still getting its first pattern ready',
+    async () => {
+      for (const id of ['granite-grey', 'plastic-checked', 'walnut-solid']) {
+        // Only the first pattern after opening the page has to wait for the graphics card, so each one gets a new page
+        await page.reload()
+        const { bytes } = await saved(
+          () =>
+            page.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/core/materials.ts'), import('/src/app/output.ts')]).then(async ([s, m, o]) => {
+              const until = async (ready) => { for (let i = 0; !ready() && i < 4000; i++) await new Promise((r) => setTimeout(r, 4)) }
+              await until(() => s.theStage() && Object.keys(s.project.value.parts).length > 5)
+              s.give_(m.preset('${id}'), Object.keys(s.project.value.parts))
+              s.change({ ...s.project.value, picture: { ...s.project.value.picture, width: 600, height: 400 } })
+              const graphs = () => s.theStage().engine.getDiagnostics()?.materialGraphs?.status
+              await until(() => graphs() === 'compiling' && s.theStage().status !== 'preparing' || graphs() === 'ready')
+              window.wasReady = graphs()
+              void o.savePicture('draft')
+            })`),
+          60000,
+        )
+        writeFileSync(join(folder, `12-at-once-${id}.png`), bytes)
+        const { spread } = await measure(bytes, [0.3, 0.4, 0.7, 0.7])
+        console.log(`    ${id}: the pattern was ${await page.evaluate('window.wasReady')} when the picture was asked for, and the picture varies by ${spread.toFixed(1)}`)
+      }
+    },
+  ],
+  [
     'measure: two clicks say how far apart two points of the product are',
     async () => {
       const files = await blocks()
@@ -815,7 +1156,7 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok(product.some((c) => c.slice(0, 3).some((x, i) => Math.abs(x - WALL[i]!) > 20)), 'the product has to be in the picture')
       // A backdrop that shows the light mustn't come back in a see-through picture
       await mode('Light')
-      await page.getByRole('radio', { name: 'The light' }).click()
+      await page.getByRole('combobox', { name: 'Backdrop' }).selectOption('light')
       await button('Render').click()
       await button('Web').click()
       await page.getByRole('switch', { name: /See-through/ }).check()
@@ -968,13 +1309,13 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await page.locator('.aim').count(), 0)
       // A picture that nobody chose isn't the pattern
       await click('Front plate')
-      const was = await pattern().inputValue()
-      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pattern().selectOption('image')])
+      const was = await surface().inputValue()
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), surface().selectOption('image')])
       void chooser
       await page.waitForTimeout(200)
-      assert.equal(await pattern().inputValue(), was)
-      await pattern().selectOption('hammered')
-      assert.equal(await pattern().inputValue(), 'hammered')
+      assert.equal(await surface().inputValue(), was)
+      await surface().selectOption('hammered')
+      assert.equal(await surface().inputValue(), 'hammered')
       // A picture that is a thin line, as a damaged file could have it, is no reason to stop
       await store(`return import('/src/core/project.ts').then((e) => s.change(e.setPicture(s.project.value, { width: 16384, height: 16 })))`)
       await page.waitForTimeout(500)
@@ -1030,7 +1371,7 @@ const jobs: [string, () => Promise<void>][] = [
       await color.fill('#2f6f62')
       await color.press('Enter')
       await slide('Roughness', '0.2')
-      await pattern().selectOption('hammered')
+      await surface().selectOption('hammered')
       await slide('Size', '30')
       await page.waitForFunction(() => document.querySelector<HTMLImageElement>('.subject img')?.src.startsWith('blob:'), undefined, { timeout: 60000 })
       await button('Keep in my library').click()
@@ -1039,7 +1380,7 @@ const jobs: [string, () => Promise<void>][] = [
       await page.waitForFunction(() => /in your library/.test(document.querySelector('.note')?.textContent ?? ''))
       // One with a picture of its own, in another project
       await click('Front plate')
-      await give(() => pattern().selectOption('image'), [text('dots.png', png((x, y) => (Math.hypot(((x * 4) % 1) - 0.5, ((y * 4) % 1) - 0.5) < 0.3 ? [0.9, 0.1, 0.1] : [0.95, 0.95, 0.9])), 'image/png')])
+      await give(() => surface().selectOption('image'), [text('dots.png', png((x, y) => (Math.hypot(((x * 4) % 1) - 0.5, ((y * 4) % 1) - 0.5) < 0.3 ? [0.9, 0.1, 0.1] : [0.95, 0.95, 0.9])), 'image/png')])
       await page.waitForFunction(() => (document.querySelector('.settings .select select') as HTMLSelectElement | null)?.value === 'image')
       const dots = await materialOf('Front plate')
       await button('Keep in my library').click()
@@ -1088,6 +1429,51 @@ const jobs: [string, () => Promise<void>][] = [
         for (const other of pictures.slice(0, i)) assert.ok((await measure(one, undefined, other)).change > 1, `${names[i]} is there twice`)
       }
       console.log(`    12 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+    },
+  ],
+  [
+    'set: every view, light and size in one file',
+    async () => {
+      await sampleAgain()
+      await settle(8)
+      await button('Render').click()
+      await page.getByRole('radio', { name: 'A whole set' }).click()
+      await page.getByRole('radio', { name: 'Draft' }).click()
+      const kind = (name: string) => page.locator('.sets').getByRole('button', { name: new RegExp(`^${name}`) })
+      const pick = (label: string, name: string | RegExp) => page.getByRole('group', { name: label }).getByRole('button', { name, exact: true })
+      await kind('Website').click()
+      assert.equal(await kind('Website').getAttribute('aria-pressed'), 'true')
+      await shot('9-set')
+      // Two views in two lights and two sizes
+      await pick('From', 'Back').click()
+      await pick('Light', 'As it is now').click()
+      await pick('Size', /^Wide/).click()
+      await page.getByRole('switch', { name: 'Also a page that visitors turn' }).uncheck()
+      assert.equal(await kind('Website').getAttribute('aria-pressed'), 'false')
+      assert.match((await page.locator('dialog.save').textContent()) ?? '', /8 pictures in one zip file\./)
+      const t0 = Date.now()
+      const zip = await saved(() => button('Make the set').click(), 400000)
+      assert.equal(zip.name, 'Table radio - pictures.zip')
+      const files = unzipSync(zip.bytes)
+      const want = ['View', 'Back'].flatMap((v) => ['Light', 'Clean'].flatMap((l) => ['Banner', 'Link preview'].map((x) => `${v} - ${l} - ${x}.jpg`)))
+      assert.deepEqual(Object.keys(files).sort(), want.sort())
+      const pictures = new Map(Object.entries(files).map(([n, x]) => [n, Buffer.from(x)]))
+      for (const [n, bytes] of pictures) {
+        const a = await look(bytes, [[0, 0]])
+        assert.deepEqual([a.width, a.height], n.includes('Banner') ? [2400, 1000] : [1200, 630], n)
+        assert.ok((await measure(bytes)).spread > 8, `${n} is empty`)
+        writeFileSync(join(folder, `9-set ${n}`), bytes)
+      }
+      // The same product from the same side in the same light looks the same in both shapes: as light, in the middle
+      const middle = async (n: string): Promise<number> => (await measure(pictures.get(n)!, [0.45, 0.4, 0.55, 0.6])).color.reduce((n, x) => n + x / 3, 0)
+      const back = [await middle('Back - Clean - Banner.jpg'), await middle('Back - Clean - Link preview.jpg')]
+      assert.ok(Math.abs(back[0]! - back[1]!) < 12, `the back is ${back.join(' and ')}`)
+      // The lamps went around with the camera, so the back isn't in the dark
+      assert.ok(back[0]! > (await middle('View - Clean - Banner.jpg')) * 0.25, `the back is dark: ${back[0]}`)
+      console.log(`    8 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+      // The picture on the screen goes on afterwards, and the choice is still there
+      await settle(20)
+      assert.equal(await store('return s.project.value.flow.views.join()'), 'now,back')
     },
   ],
   [
@@ -1315,6 +1701,7 @@ const jobs: [string, () => Promise<void>][] = [
         await mode('Light')
         await give(() => button('Light picture from a file').click(), [text(name, bytes, name.endsWith('png') ? 'image/png' : 'application/octet-stream')])
         await page.waitForFunction((n) => (document.querySelector('.settings')?.textContent ?? '').includes(n), name, { timeout: 30000 })
+        assert.equal(await store('return s.currentLight.value.backdrop'), 'color', 'paper would stand in front of what shines from behind')
         // One edge of the block in the middle, so that one side looks to the left and the other to the right
         await store(`return import('/src/core/project.ts').then((e) => { const b = s.bounds.value; const m = b.max.map((x, i) => (x + b.min[i]) / 2); const p = e.changeLight(s.project.value, { tone: 'true', shadow: 0 }); s.change({ ...p, camera: { ...p.camera, position: [m[0] + 250, m[1] + 30, m[2] + 250], target: [b.max[0], m[1], b.max[2]], lens: 85 } }) })`)
         await settle(40)

@@ -30,8 +30,15 @@ export const QUALITY: Record<Quality, { name: string; samples: number; film: num
   best: { name: 'Best', samples: 800, film: 160 },
 }
 
-async function run(title: string, work: (signal: AbortSignal, progress: (done: number) => void, preview: (b: Blob) => void) => Promise<void>): Promise<void> {
-  if (s.saving.value) return s.say('One at a time: wait for the picture that is being made, or stop it.', true)
+/** A draft shows quickly what will be there. Where there is no noise filter, some grain in it is better than minutes of waiting. */
+export const more = (quality: Quality): { more?: number } => (quality === 'draft' ? { more: 2 } : {})
+
+/** Does something that takes a while, and shows how far it is. Says whether it came to its end. */
+export async function run(title: string, work: (signal: AbortSignal, progress: (done: number) => void, preview: (b: Blob) => void, name: (title: string) => void) => Promise<void>): Promise<boolean> {
+  if (s.saving.value) {
+    s.say('One at a time: wait for the picture that is being made, or stop it.', true)
+    return false
+  }
   const stop = new AbortController()
   const began = performance.now()
   const state: Job = { title, done: 0, left: null, preview: null, cancel: () => stop.abort() }
@@ -50,10 +57,13 @@ async function run(title: string, work: (signal: AbortSignal, progress: (done: n
         put({ preview: URL.createObjectURL(b) })
         if (old) URL.revokeObjectURL(old)
       },
+      (title) => put({ title }),
     )
+    return true
   } catch (e) {
     if (stop.signal.aborted) s.say('Stopped')
     else s.say(`The picture could not be made: ${e instanceof Error ? e.message : String(e)}`, true)
+    return false
   } finally {
     if (job.value?.preview) URL.revokeObjectURL(job.value.preview)
     job.value = null
@@ -62,33 +72,40 @@ async function run(title: string, work: (signal: AbortSignal, progress: (done: n
 }
 
 const TYPES = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const
-const ENDINGS = { png: 'png', jpeg: 'jpg', webp: 'webp' } as const
+export const ENDINGS = { png: 'png', jpeg: 'jpg', webp: 'webp' } as const
 
-async function dressed(blob: Blob, picture: Picture): Promise<Blob> {
+export async function dressed(blob: Blob, picture: Picture): Promise<Blob> {
   return new Blob([withDpi(new Uint8Array(await blob.arrayBuffer()), picture.dpi) as Uint8Array<ArrayBuffer>], { type: blob.type })
 }
 
-const jobFor = (p: Picture, samples: number) => ({ width: p.width, height: p.height, samples, transparent: p.transparent && p.format !== 'jpeg', type: TYPES[p.format] })
+/** Pictures are small already, so they aren't packed again. */
+export type Files = Record<string, [Uint8Array, { level: 0 }]>
+export async function zipped(files: Files): Promise<Blob> {
+  const bytes = await new Promise<Uint8Array>((done, failed) => zip(files, (e, d) => (e ? failed(e) : done(d))))
+  return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' })
+}
 
-export function savePicture(quality: Quality): Promise<void> {
+export const jobFor = (p: Picture, samples: number) => ({ width: p.width, height: p.height, samples, transparent: p.transparent && p.format !== 'jpeg', type: TYPES[p.format] })
+
+export function savePicture(quality: Quality): Promise<boolean> {
   // While the film is open, the picture is the one at its time
   const { project: p, passing } = s.shown.value
   const look = edit.lookOf(p)
   return run('Making the picture', async (signal, onProgress) => {
-    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), signal, onProgress }, { ...passing, trying: null, quick: false })
+    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), ...more(quality), gathers: quality === 'best', signal, onProgress }, { ...passing, trying: null, quick: false })
     s.give(await dressed(blob, p.picture), `${p.name} - ${look.name}.${ENDINGS[p.picture.format]}`)
     s.say('The picture is in your downloads')
   })
 }
 
 /** Every chosen look in every chosen shot, in one zip. */
-export function saveAll(quality: Quality, looks: string[], shots: string[]): Promise<void> {
+export function saveAll(quality: Quality, looks: string[], shots: string[]): Promise<boolean> {
   const p = s.project.value
   const list = edit.sheet(p, looks, shots)
   return run(`Making ${list.length} pictures`, async (signal, onProgress, preview) => {
-    const files: Record<string, [Uint8Array, { level: 0 }]> = {}
+    const files: Files = {}
     await s.theStage()!.takeMany(
-      { ...jobFor(p.picture, QUALITY[quality].samples), signal, onProgress },
+      { ...jobFor(p.picture, QUALITY[quality].samples), ...more(quality), gathers: quality === 'best', signal, onProgress },
       list.length,
       (i) => ({ project: { ...p, look: list[i]!.look, light: list[i]!.shot.light, camera: list[i]!.shot.camera }, passing: {} }),
       async (blob, i) => {
@@ -98,8 +115,7 @@ export function saveAll(quality: Quality, looks: string[], shots: string[]): Pro
         files[`${name}.${ENDINGS[p.picture.format]}`] = [new Uint8Array(await (await dressed(blob, p.picture)).arrayBuffer()), { level: 0 }]
       },
     )
-    const bytes = await new Promise<Uint8Array>((done, failed) => zip(files, (e, d) => (e ? failed(e) : done(d))))
-    s.give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${p.name} - pictures.zip`)
+    s.give(await zipped(files), `${p.name} - pictures.zip`)
     s.say(`${list.length} pictures are in your downloads`)
   })
 }
@@ -124,27 +140,25 @@ async function codecFor(width: number, height: number, fps: number): Promise<Vid
   throw new Error("This browser can't write H.264 films. Save the single pictures instead, or use Chrome, Edge or Safari.")
 }
 
-export function saveFilm(quality: Quality, height: number, asPictures: boolean): Promise<void> {
-  const p = s.project.value
+export function saveFilm(quality: Quality, height: number, asPictures: boolean, p = s.project.value): Promise<boolean> {
   const { film } = p
   const count = frameCount(film)
   const size = filmSize(p, height)
-  const boxes = s.boxes.value
+  const boxes = s.boxesOf(p)
   return run('Making the film', async (signal, onProgress, preview) => {
     const at = (i: number) => {
       const t = i / film.fps
       const { camera, passing } = filmAt(p.camera, film, t, boxes, p.picture.width / p.picture.height)
       return { project: { ...p, camera }, passing }
     }
-    const base = { ...size, samples: QUALITY[quality].film, signal, onProgress }
+    const base = { ...size, samples: QUALITY[quality].film, ...more(quality), signal, onProgress }
     if (asPictures) {
-      const files: Record<string, [Uint8Array, { level: 0 }]> = {}
+      const files: Files = {}
       await s.theStage()!.takeMany({ ...base, transparent: p.picture.transparent, type: 'image/png' }, count, at, async (blob, i) => {
         preview(blob)
         files[`${String(i + 1).padStart(4, '0')}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }]
       })
-      const bytes = await new Promise<Uint8Array>((done, failed) => zip(files, (e, d) => (e ? failed(e) : done(d))))
-      s.give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${p.name} - film pictures.zip`)
+      s.give(await zipped(files), `${p.name} - film pictures.zip`)
       s.say(`${count} pictures are in your downloads`)
       return
     }
@@ -209,16 +223,16 @@ const base64 = (blob: Blob): Promise<string> =>
 export const turningName = (p: Project): string => `${p.name.replace(/[\\/:*?"<>|#%]/g, '-').replace(/^[.\s]+/, '').trim() || 'product'}.html`
 
 /** The product from all around in every chosen look, as one page that visitors can turn. */
-export function saveTurning(quality: Quality, looks: string[], long: number, way: Around): Promise<void> {
+export function saveTurning(quality: Quality, looks: string[], long: number, way: Around, from = s.project.value): Promise<boolean> {
   // Darker corners would show where the picture ends and the website begins
-  const p = edit.changeLight(edit.setGrade(s.project.value, { vignette: 0 }), { fade: 0 })
+  const p = edit.changeLight(edit.setGrade(from, { vignette: 0 }), { fade: 0 })
   const size = turningSize(p, long)
   const { transparent } = p.picture
   const light = edit.lightOf(p)
   const chosen = p.looks.filter((l) => looks.includes(l.id))
   // A part that is left out in one look mustn't change where the camera stands: all looks lie exactly on top of each other
   const seen = Object.values(p.parts).filter((x) => chosen.some((l) => !l.hidden.includes(x.id))).flatMap((x) => s.boxOf(x) ?? [])
-  const views = around(p.camera, seen, size.width / size.height, way, s.boxes.value.values())
+  const views = around(p.camera, seen, size.width / size.height, way, s.boxesOf(p).values())
   const rows = views.length / way.steps
   // Without a backdrop the picture is as see-through as with that choice
   const clear = transparent || light.backdrop === 'none'
@@ -226,7 +240,7 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
     const type = (await writesWebp()) ? 'image/webp' : clear ? 'image/png' : 'image/jpeg'
     const pictures: string[] = []
     await s.theStage()!.takeMany(
-      { ...size, samples: QUALITY[quality].film, transparent, type, quality: 0.85, signal, onProgress },
+      { ...size, samples: QUALITY[quality].film, ...more(quality), transparent, type, quality: 0.85, signal, onProgress },
       chosen.length * views.length,
       (i) => {
         const { camera, turned } = views[i % views.length]!
@@ -242,7 +256,7 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
       language: navigator.language,
       ...size,
       background: transparent || light.backdrop !== 'color' ? null : gradeColor(light.backdropColor, p.grade),
-      soft: transparent || light.backdrop !== 'light',
+      soft: transparent || (light.backdrop !== 'light' && light.backdrop !== 'sweep'),
       steps: way.steps,
       rows,
       type,

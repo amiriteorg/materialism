@@ -125,3 +125,6 @@ export function union(a: Box, b: Box): Box {
   }
   return out
 }
+
+/** How much a matrix enlarges each direction of what it moves. */
+export const sizeOf = (m: Mat4): Vec3 => [0, 4, 8].map((i) => Math.hypot(m[i]!, m[i + 1]!, m[i + 2]!)) as Vec3

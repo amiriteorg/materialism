@@ -4,7 +4,7 @@ import type { Node } from '../core/types.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
 import { canFilm, filmAsPictures, filmHeight } from '../app/output.ts'
-import { newLamp } from '../core/light.ts'
+import { NEAR, newLamp } from '../core/light.ts'
 import { Choice, ColorField, Name, NameField, Select, Slider, Tick, pickFile } from './controls.tsx'
 import * as icon from './icons.tsx'
 import { Close, Eye, EyeOff, Fold, Plus, Search } from './icons.tsx'
@@ -220,10 +220,11 @@ function Lamps() {
         <header>
           <h2>Backdrop</h2>
         </header>
-        <Choice label="Backdrop" value={light.backdrop} options={[['color', 'Colour'], ['light', 'The light'], ['none', 'Nothing']]} onChange={(backdrop) => s.change(edit.changeLight(p, { backdrop }))} />
-        {light.backdrop === 'color' && <ColorField label="Colour" value={light.backdropColor} onInput={(backdropColor) => set({ backdropColor })} />}
+        <Select label="Backdrop" value={light.backdrop} options={[['sweep', 'Paper sweep'], ['color', 'One colour'], ['light', 'The light around it'], ['none', 'Nothing']]} onChange={(backdrop) => s.change(edit.changeLight(p, { backdrop, ...(backdrop === 'sweep' && !light.near && !light.image ? { near: NEAR } : {}) }))} />
+        {(light.backdrop === 'color' || light.backdrop === 'sweep') && <ColorField label="Colour" value={light.backdropColor} onInput={(backdropColor) => set({ backdropColor })} />}
         {light.backdrop === 'color' && !s.theStage()?.withoutFilter && <Slider label="Fade" value={light.fade} min={0} max={1} hint="Darker away from the product, as on a studio wall" onInput={(fade) => set({ fade })} />}
-        {light.backdrop !== 'light' && <Slider label="Shadow" value={light.shadow} min={0} max={1} hint="The shadow on the floor" onInput={(shadow) => set({ shadow })} />}
+        {light.backdrop === 'sweep' && <Slider label="Gloss" value={light.gloss ?? 0} min={0} max={1} hint="From paper to polished acrylic, in which the product is mirrored" onInput={(gloss) => set({ gloss })} />}
+        {(light.backdrop === 'color' || light.backdrop === 'none') && <Slider label="Shadow" value={light.shadow} min={0} max={1} hint="The shadow on the floor" onInput={(shadow) => set({ shadow })} />}
       </section>
     </>
   )

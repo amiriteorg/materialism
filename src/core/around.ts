@@ -1,6 +1,6 @@
 // The pictures of a product that visitors of a website can turn: all the way round, and from higher up if one wants.
-import { fieldOfView, levelOf, turnAround } from './camera.ts'
-import { add, clamp, cross, degrees, distance, dot, emptyBox, isEmpty, length, middle, normalize, radians, rotation, scale, sub, transform, union } from './math.ts'
+import { cornersOf, levelOf, needed, turnAround } from './camera.ts'
+import { add, clamp, degrees, distance, emptyBox, isEmpty, length, middle, normalize, rotation, scale, sub, transform, union } from './math.ts'
 import type { Box } from './math.ts'
 import type { Camera, Vec3 } from './types.ts'
 
@@ -34,20 +34,6 @@ export function tiltAround(c: Camera, angle: number, centre: Vec3): Camera {
   return { ...c, position: transform(m, c.position), target: transform(m, c.target), focus: c.focus ? transform(m, c.focus) : null }
 }
 
-/** How far the camera has to be from its target, along its own line, so that every corner is in the picture. */
-function needed(c: Camera, corners: Vec3[], aspect: number): number {
-  const back = normalize(sub(c.position, c.target))
-  const level = levelOf(back)
-  const up = cross(back, level)
-  const tanV = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
-  let far = 0
-  for (const corner of corners) {
-    const p = sub(corner, c.target)
-    far = Math.max(far, (c.parallel ? 0 : dot(p, back)) + Math.max(Math.abs(dot(p, level)) / (tanV * aspect), Math.abs(dot(p, up)) / tanV))
-  }
-  return far
-}
-
 /**
  * The camera of every picture, row by row from the bottom, and how far each has turned. The lamps go with it, so the
  * product seems to stand on a turntable. A product that is whole in the first picture is whole in all of them: the
@@ -62,10 +48,10 @@ export function around(c: Camera, boxes: Iterable<Box>, aspect: number, { steps,
     const row = tiltAround(c, up, centre)
     return Array.from({ length: steps }, (_, i) => ({ camera: turnAround(row, (360 * i) / steps, centre), turned: (360 * i) / steps }))
   })
-  const cornersOf = (all: Iterable<Box>): Vec3[] => [...all].filter((b) => !isEmpty(b)).flatMap((b) => Array.from({ length: 8 }, (_, i): Vec3 => [i & 1 ? b.max[0] : b.min[0], i & 2 ? b.max[1] : b.min[1], i & 4 ? b.max[2] : b.min[2]]))
+  const corners = (all: Iterable<Box>): Vec3[] => [...all].filter((b) => !isEmpty(b)).flatMap(cornersOf)
   const near = distance(c.position, c.target)
-  if (near === 0 || needed(c, cornersOf(now ?? list), aspect) > near * 1.0001) return views
-  const corners = cornersOf(list)
-  const far = views.reduce((most, v) => Math.max(most, needed(v.camera, corners, aspect) * ROOM), near)
+  if (near === 0 || needed(c, corners(now ?? list), aspect) > near * 1.0001) return views
+  const all = corners(list)
+  const far = views.reduce((most, v) => Math.max(most, needed(v.camera, all, aspect) * ROOM), near)
   return views.map(({ camera, turned }) => ({ camera: { ...camera, position: add(camera.target, scale(sub(camera.position, camera.target), far / near)) }, turned }))
 }

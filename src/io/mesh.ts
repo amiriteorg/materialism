@@ -73,6 +73,13 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
       const loader = new GLTFLoader(manager)
       loader.setMeshoptDecoder(MeshoptDecoder)
       const gltf = await loader.parseAsync(buffer, '')
+      // The reader writes "Wall_plate_1" for "Wall plate". People look for the name that they gave
+      const { nodes = [], meshes = [] } = gltf.parser.json as { nodes?: { name?: string }[]; meshes?: { name?: string }[] }
+      gltf.scene.traverse((o) => {
+        const at = gltf.parser.associations.get(o) as { nodes?: number; meshes?: number } | undefined
+        const name = nodes[at?.nodes ?? -1]?.name ?? meshes[at?.meshes ?? -1]?.name
+        if (name) o.name = name
+      })
       return { root: gltf.scene, unit: 1000, up: 'y', gltf }
     }
     case 'obj': {

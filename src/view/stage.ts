@@ -1,30 +1,39 @@
 // The picture. It takes a project and shows it, and keeps everything that didn't change.
-import { GeometryAttribute as Attribute, Camera as TracedCamera, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, Render, RenderLoop, Texture } from '@meimu/mutracer'
-import type { RenderLoopStatus } from '@meimu/mutracer'
-import { fieldOfView, focusDistance, sensorHeight, standBack } from '../core/camera.ts'
+import { GeometryAttribute as Attribute, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, RectLight, Render, RenderLoop, Texture } from '@meimu/mutracer'
+import type { CausticSettings, RenderLoopStatus } from '@meimu/mutracer'
+import { fieldOfView, focusDistance, seeing, sensorHeight, standBack } from '../core/camera.ts'
 import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
-import { forRenderer, paintedLight, sameShine } from '../core/light.ts'
+import { NEAR, forRenderer, paintedLight, panelFor, sameShine } from '../core/light.ts'
+import type { Room } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
+import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, normalize, radians, rotation, scale, sizeOf, sub, middle as middleOf, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
+import { isUnder, sheetMatrix, sideOf, sweepSheet } from '../core/sweep.ts'
 import { lightBehind } from '../core/tone.ts'
+import { isOwnPiece, isPlaced, spotIn } from '../core/pattern.ts'
+import type { Spot } from '../core/pattern.ts'
 import { lightOf, lookOf } from '../core/project.ts'
-import type { Grade, Label, Light, Mat4, Material, Project } from '../core/types.ts'
+import type { Grade, Label, Light, Mat4, Material, Part, Project, Vec3 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
+import { bendNothing, glassOf } from '../core/optics.ts'
+import { ShiftCamera } from './lens.ts'
+import { linesAlong, linesOf } from './lines.ts'
 import { Surface, labelSurface } from './surface.ts'
+import type { Pictures } from './surface.ts'
 
 declare global {
   /** Read by our patch for MuTracer, see build-patches.ts. */
   var exactBackdrops: Map<string, number[]> | undefined
 }
 
-export interface Library {
+export interface Library extends Pictures {
   shape(id: string): Shape | undefined
-  image(id: string): ImageBitmap | undefined
   lightPicture(id: string): LightPicture | undefined
+  /** Waits for the pictures that were asked for and are not there yet. */
+  ready(): Promise<void>
 }
 
 /** What is shown on top of the project for a moment, without being part of it. */
@@ -49,6 +58,10 @@ export interface PictureJob {
   type: 'image/png' | 'image/jpeg' | 'image/webp'
   /** For JPEG and WebP, 0 to 1. */
   quality?: number
+  /** Follows the light that glass and polished metal gather into bright lines. Takes longer. */
+  gathers?: boolean
+  /** Without the noise filter a picture takes six times as many samples. This one takes this many times instead, and stays grainy. */
+  more?: number
   /** Shows this many times more than the picture, with the picture in the middle. */
   around?: number
   onProgress?: (done: number) => void
@@ -72,18 +85,25 @@ const TONES = { film: { curve: 'aces', level: 0.8 }, true: { curve: 'linear', le
 
 const MORE = 6
 
+/** How many mm one unit of a part's own space has. A GLB file counts in metres, and people make a model larger or smaller. */
+const unitOf = (part: Part): number => Number(Math.cbrt(sizeOf(part.matrix).reduce((a, b) => a * b, 1)).toPrecision(5)) || 1
+
 export class Stage {
   readonly engine: Engine
   readonly loop: RenderLoop
   private readonly library: Library
-  private readonly scene = { meshes: [] as Mesh[], lights: [] as EnvironmentLight[], background: [0, 0, 0, 0] as [number, number, number, number] | undefined }
-  private readonly camera = new TracedCamera({ projection: 'perspective' })
+  private readonly scene = { meshes: [] as Mesh[], lights: [] as (EnvironmentLight | RectLight)[], background: [0, 0, 0, 0] as [number, number, number, number] | undefined }
+  private readonly camera = new ShiftCamera({ projection: 'perspective' })
   private readonly geometries = new Map<string, Geometry>()
   private readonly surfaces = new Map<string, Surface>()
   private readonly parts = new Map<string, Shown>()
   private readonly labels = new Map<string, ShownLabel>()
   private readonly trying = new Surface()
   private readonly floor: Mesh
+  private readonly sheet: Mesh
+  private readonly paper = new OpenPBRMaterial()
+  /** The lamps that hang in the room, with what each one was made from. */
+  private readonly panels = new Map<string, { light: RectLight; key: string }>()
   private lit: { light: Light; quick: boolean; size: number; under: LightPicture | undefined } | null = null
   private wanted: { project: Project; passing: Passing } | null = null
   private taking = false
@@ -105,15 +125,21 @@ export class Stage {
     new Moves(this.engine, this.loop)
     const floorMaterial = new OpenPBRMaterial({ shadowCatcher: true, baseColor: [0.5, 0.5, 0.5], specularRoughness: 1 })
     this.floor = new Mesh(plane(), floorMaterial)
+    const s = sweepSheet()
+    this.sheet = new Mesh(new Geometry({ position: new Attribute(s.positions, 3), normal: new Attribute(s.normals, 3), indices: new Attribute(s.indices, 1) }), this.paper)
+    this.paper.doubleSided = true
   }
 
   /** Starts the graphics card, and then the picture. */
   async start(): Promise<void> {
     await this.engine.init()
-    if (this.withoutFilter) this.loop.final.maxSamples *= MORE
+    if (this.withoutFilter) {
+      this.loop.final.maxSamples *= MORE
+      bendNothing()
+    }
     else void this.denoise(this.loop.final, 'progressive').then(() => this.denoise(this.loop.preview!, 'every-sample', 'small'))
     // Only now is it known what the graphics card can do
-    if (this.wanted) this.showFinish(lightOf(this.wanted.project), this.wanted.project.grade.bloom)
+    if (this.wanted) this.showFinish(this.wanted.project)
     this.loop.start()
   }
 
@@ -144,7 +170,7 @@ export class Stage {
     this.spread = spread
     if (!this.wanted || this.taking) return
     this.showCamera(this.wanted.project)
-    this.showFinish(lightOf(this.wanted.project), this.wanted.project.grade.bloom)
+    this.showFinish(this.wanted.project)
   }
 
   /** While pictures are being made this waits, so that nothing gets into them that came later. */
@@ -158,51 +184,70 @@ export class Stage {
     this.passing = passing
     this.showParts(project, passing)
     this.showLabels(project)
-    this.showLight(lightOf(project), passing.quick ?? false, project.grade.bloom)
+    this.showLight(project, passing.quick ?? false)
     this.showCamera(project)
   }
 
-  private geometry(id: string): Geometry | null {
-    const s = this.library.shape(id)
+  /** Metal with fine lines needs to know which way they run at each point, so its shape carries that along. */
+  private geometry(part: Part, m: Material): { geometry: Geometry; key: string } | null {
+    const s = this.library.shape(part.shape)
     if (!s || s.indices.length === 0) return null
-    let g = this.geometries.get(id)
-    if (!g) {
-      g = toGeometry(s)
-      this.geometries.set(id, g)
+    const lines = linesOf(m)
+    const spot = lines === 'around' ? this.spot(m, part) : undefined
+    const key = [part.shape, lines, ...(spot ? [...spot.along, ...spot.middle].map((x) => x.toFixed(4)) : [])].join()
+    let geometry = this.geometries.get(key)
+    if (!geometry) {
+      geometry = toGeometry(s, lines ? linesAlong(s, spot && { along: normalize(spot.along.map((x, i) => x / (spot.size[i] || 1)) as Vec3), middle: spot.middle.map((x, i) => x / (spot.size[i] || 1)) as Vec3 }) : null)
+      this.geometries.set(key, geometry)
     }
-    return g
+    return { geometry, key }
   }
 
-  private surface(m: Material): Surface {
-    let s = this.surfaces.get(m.id)
+  /** One for every material. A pattern that has a place in the part, such as rings around its middle, needs more of them. */
+  private surface(m: Material, part: Part, used: Set<string>): Surface {
+    const size = unitOf(part)
+    const place = !m.pattern || !isPlaced(m.pattern) ? [size] : isOwnPiece(m.pattern) ? [part.id] : [part.shape, ...part.matrix.slice(0, 11).map((x) => x.toFixed(3))]
+    const key = [m.id, ...place].join()
+    let s = this.surfaces.get(key)
     if (!s) {
       s = new Surface()
-      this.surfaces.set(m.id, s)
+      this.surfaces.set(key, s)
     }
-    s.set(m, this.library.image)
+    if (!used.has(key)) s.set(m, this.library, this.spot(m, part), size)
+    used.add(key)
     return s
+  }
+
+  private spot(m: Material, part: Part | undefined): Spot | undefined {
+    const shape = part && this.library.shape(part.shape)
+    return m.pattern && shape ? spotIn(m.pattern, shape.box, part.matrix, part.id) : undefined
   }
 
   private showParts(p: Project, passing: Passing): void {
     const look = lookOf(p)
     const hidden = new Set(look.hidden)
     const tried = new Set(passing.trying?.parts)
-    if (passing.trying) this.trying.set(passing.trying.material, this.library.image)
+    const first = p.parts[passing.trying?.parts[0] ?? '']
+    if (passing.trying) this.trying.set(passing.trying.material, this.library, this.spot(passing.trying.material, first), first ? unitOf(first) : 1)
+    const used = new Set<string>()
+    const turned = new Set<string>()
     const meshes: Mesh[] = []
     this.bounds = emptyBox()
     for (const part of Object.values(p.parts)) {
-      const geometry = this.geometry(part.shape)
       const material = p.materials[look.assign[part.id] ?? '']
-      if (!geometry || !material) continue
-      const surface = tried.has(part.id) ? this.trying : this.surface(material)
+      const made = material && this.geometry(part, tried.has(part.id) ? passing.trying!.material : material)
+      if (!made) continue
+      const { geometry, key: shape } = made
+      turned.add(shape)
+      const surface = tried.has(part.id) ? this.trying : this.surface(material, part, used)
       let shown = this.parts.get(part.id)
       if (!shown) {
-        shown = { mesh: new Mesh(geometry, surface.material), shape: part.shape }
+        shown = { mesh: new Mesh(geometry, surface.material), shape }
         this.parts.set(part.id, shown)
       }
-      if (shown.shape !== part.shape) {
+      if (shown.shape !== shape) {
         shown.mesh.geometry = geometry
-        shown.shape = part.shape
+        shown.shape = shape
       }
       if (shown.mesh.materials[0] !== surface.material) shown.mesh.materials = [surface.material]
       const moved = passing.moved?.get(part.id)
@@ -213,8 +258,14 @@ export class Stage {
       if (shown.mesh.visible) this.bounds = union(this.bounds, transformBox(matrix, this.library.shape(part.shape)!.box))
     }
     for (const id of this.parts.keys()) if (!p.parts[id]) this.parts.delete(id)
-    for (const id of this.surfaces.keys()) if (!p.materials[id]) this.surfaces.delete(id)
-    for (const id of this.geometries.keys()) if (!this.library.shape(id)) this.geometries.delete(id)
+    // What another look needs stays ready. What was made for another place or size of a part would only pile up
+    const nameOf = (key: string): string => key.split(',')[0]!
+    const inUse = new Set([...used].map(nameOf))
+    for (const key of this.surfaces.keys()) {
+      const material = p.materials[nameOf(key)]
+      if (!used.has(key) && (!material || material.pattern || inUse.has(nameOf(key)))) this.surfaces.delete(key)
+    }
+    for (const key of this.geometries.keys()) if (!this.library.shape(nameOf(key)) || (key.split(',')[1] === 'around' && !turned.has(key))) this.geometries.delete(key)
     this.pending = meshes
   }
 
@@ -250,7 +301,10 @@ export class Stage {
     const kept = new Set(p.labels.map((l) => l.id))
     for (const id of this.labels.keys()) if (!kept.has(id)) this.labels.delete(id)
     const light = lightOf(p)
-    if (light.shadow > 0 && light.backdrop !== 'light' && !isEmpty(this.bounds)) {
+    if (this.hasSweep(p)) {
+      this.showSweep(p)
+      meshes.push(this.sheet)
+    } else if (light.shadow > 0 && light.backdrop !== 'light' && !isEmpty(this.bounds)) {
       // So large that its far edge, a line that nobody wants to see, is nearly at the horizon
       const size = diagonal(this.bounds) * 200
       setMatrix(this.floor, [size, 0, 0, 0, 0, 1, 0, 0, 0, 0, size, 0, (this.bounds.min[0] + this.bounds.max[0]) / 2, this.floorHeight(p) - size * 2e-7, (this.bounds.min[2] + this.bounds.max[2]) / 2, 1])
@@ -258,6 +312,39 @@ export class Stage {
     }
     const now = this.scene.meshes
     if (now.length !== meshes.length || meshes.some((m, i) => m !== now[i])) this.scene.meshes = meshes
+  }
+
+  /** From below one would only see the back of the paper, and a picture that can be seen through has none. */
+  private hasSweep(p: Project): boolean {
+    return lightOf(p).backdrop === 'sweep' && !this.passing.clear && !isEmpty(this.bounds) && !isUnder(p.camera, this.floorHeight(p))
+  }
+
+  private showSweep(p: Project): void {
+    const light = lightOf(p)
+    const gloss = light.gloss ?? 0
+    const o = this.paper
+    o.baseColor = linear(light.backdropColor)
+    o.specularRoughness = gloss > 0 ? 0.5 * (1 - gloss) ** 1.5 + 0.02 : 0.9
+    o.specularWeight = gloss > 0 ? 1 : 0.4
+    setMatrix(this.sheet, this.paperAt(p)!)
+  }
+
+  /** Where the sheet of paper lies, or nothing when there is none. Lamps that hang further away push its wall back, so that they stay in front of it. */
+  paperAt(p: Project): Mat4 | null {
+    if (!this.hasSweep(p)) return null
+    const { middle, size } = this.room(p)
+    return sheetMatrix([middle[0], this.floorHeight(p) - size * 2e-6, middle[2]], size * Math.max(1, (lightOf(p).near ?? 0) / NEAR), sideOf(p.camera))
+  }
+
+  /** Where lamps hang that are in the room. It is the product as it stands when nothing moves and nothing is hidden, so that they stay where they are. */
+  room(p: Project): Room & { size: number } {
+    let all = emptyBox()
+    for (const part of Object.values(p.parts)) {
+      const s = this.library.shape(part.shape)
+      if (s) all = union(all, transformBox(part.matrix, s.box))
+    }
+    const size = isEmpty(all) ? 1 : diagonal(all)
+    return { middle: isEmpty(all) ? [0, 0, 0] : middleOf(all), size, away: size * (lightOf(p).near ?? 0) }
   }
 
   /** The product stands still while its parts move in the film, so the floor doesn't follow them. */
@@ -280,7 +367,10 @@ export class Stage {
     return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })
   }
 
-  private showLight(light: Light, quick: boolean, bloom: number): void {
+  private showLight(p: Project, quick: boolean): void {
+    const light = lightOf(p)
+    // Lamps in the room are things of their own, and make no difference to what is painted
+    const shine = light.near ? { ...light, lamps: [] } : light
     const under = light.image ? this.library.lightPicture(light.image) : undefined
     const size = quick ? 512 : this.pictureWidth
     const last = this.lit
@@ -289,15 +379,17 @@ export class Stage {
       last.quick === quick &&
       last.size === size &&
       last.under === under &&
-      sameShine(last.light, light)
+      sameShine(last.light, shine)
     if (!same) {
-      const painted = forRenderer(paintedLight(light, size, size / 2, under))
+      const painted = forRenderer(paintedLight(shine, size, size / 2, under))
       const map = new Texture({ data: painted.data, width: painted.width, height: painted.height })
-      if (this.scene.lights[0]) this.scene.lights[0].map = map
-      else this.scene.lights = [new EnvironmentLight({ map })]
+      if (this.surroundings) this.surroundings.map = map
+      else this.surroundings = new EnvironmentLight({ map })
     }
-    setMatrix(this.scene.lights[0]!, rotation([0, 1, 0], this.passing.turned ?? 0))
-    this.lit = { light, quick, size, under }
+    setMatrix(this.surroundings!, rotation([0, 1, 0], this.passing.turned ?? 0))
+    const lights = [this.surroundings!, ...this.showPanels(p)]
+    if (lights.length !== this.scene.lights.length || lights.some((l, i) => l !== this.scene.lights[i])) this.scene.lights = lights
+    this.lit = { light: shine, quick, size, under }
     const display = this.engine.display
     const tone = TONES[light.tone]
     display.toneMapping = tone.curve
@@ -311,19 +403,71 @@ export class Stage {
     }
     // A new list with the same numbers would begin the picture again
     if (behind?.join() !== this.scene.background?.join()) this.scene.background = behind
-    this.showFinish(light, bloom)
+    this.showFinish(p)
   }
 
+  private surroundings: EnvironmentLight | null = null
+
+  private showPanels(p: Project): RectLight[] {
+    const light = lightOf(p)
+    if (!light.near) {
+      this.panels.clear()
+      this.places.clear()
+      return []
+    }
+    const room = this.room(p)
+    const turn = rotation([0, 1, 0], this.passing.turned ?? 0, room.middle)
+    const on = light.lamps.filter((l) => l.on && l.power > 0)
+    for (const id of this.panels.keys())
+      if (!on.some((l) => l.id === id)) {
+        this.panels.delete(id)
+        this.places.delete(id)
+      }
+    return on.map((l) => {
+      const key = JSON.stringify([{ ...l, name: '' }, room.middle, room.away])
+      let shown = this.panels.get(l.id)
+      if (shown?.key !== key) {
+        const panel = panelFor(l, room)
+        // How a lamp glows doesn't depend on its size, its place or its power. A new picture on the graphics card takes most of a
+        // second, so while somebody drags its softness it keeps the one it has
+        const like = [l.shape, l.softness, l.falloff].join()
+        const late = !!this.passing.quick && !!shown && !this.glows.has(like)
+        if (!late && !this.glows.has(like)) {
+          if (this.glows.size > 60) this.glows.clear()
+          this.glows.set(like, new Texture({ data: panel.glow, width: 64, height: 64 }))
+        }
+        const made = shown?.light ?? new RectLight()
+        made.size = panel.size
+        made.color = panel.color
+        if (!late) made.texture = this.glows.get(like)!
+        shown = { light: made, key: late ? '' : key }
+        this.panels.set(l.id, shown)
+        this.places.set(l.id, panel.matrix)
+      }
+      setMatrix(shown.light, multiply(turn, this.places.get(l.id)!))
+      return shown.light
+    })
+  }
+
+  private readonly places = new Map<string, Mat4>()
+  private readonly glows = new Map<string, Texture>()
+
   /** What only needs the picture put together again: the shadow, the bloom and how the backdrop fades. */
-  private showFinish(light: Light, bloom: number): void {
+  private showFinish(p: Project): void {
     const { display } = this.engine
+    const light = lightOf(p)
+    const { bloom } = p.grade
+    const { fringe = 0, grain = 0 } = p.camera.optics ?? {}
+    // Both in one number: the grain in thousandths, and the coloured edges behind the point
+    const film = this.engine.backend === 'webgpu' ? Math.round(grain * 1000) + (p.camera.parallel ? 0 : Math.min(0.999, fringe)) : 0
     const { x, y } = this.taking ? { x: this.around, y: this.around } : this.spread
     const fade = this.engine.backend === 'webgpu' && light.backdrop === 'color' ? light.fade : 0
-    if (display.shadowCatcherAlpha !== light.shadow || display.bloomIntensity !== bloom || display.tint !== fade || (fade > 0 && (display.contrast !== x || display.saturation !== y))) {
+    if (display.shadowCatcherAlpha !== light.shadow || display.bloomIntensity !== bloom || display.tint !== fade || display.temperature !== film || ((fade > 0 || film > 0) && (display.contrast !== x || display.saturation !== y))) {
       display.shadowCatcherAlpha = light.shadow
       display.bloomIntensity = bloom
       // Not what their names say: see build-patches.ts
       display.tint = fade
+      display.temperature = film
       if (this.engine.backend === 'webgpu') {
         display.contrast = x
         display.saturation = y
@@ -389,11 +533,15 @@ export class Stage {
       t.position = [...c.position]
       t.fov = degrees(2 * Math.atan(half))
       t.aspect = (aspect * x) / y
-      t.sensorHeight = sensorHeight(aspect) * y
+      t.sensorHeight = sensorHeight(aspect) * y * (c.optics?.sensor ?? 1)
       t.near = far / 1000
       t.far = far * 1000
-      t.lookAt([...c.target])
+      const { ahead, shift } = seeing(c)
+      t.shift = shift
+      t.lookAt(add(c.position, scale(ahead, far)))
     }
+    const glass = glassOf(c, aspect, { x, y }, lightOf(p).backdrop === 'sweep' || lightOf(p).backdrop === 'light')
+    if (glass.join() !== (t.glass ?? []).join()) t.glass = glass.length > 0 ? glass : undefined
     t.fStop = c.fstop
     t.focusDistance = focusDistance(c)
   }
@@ -407,10 +555,38 @@ export class Stage {
 
   /** Several pictures of the same size, one after the other: the frames of a film. */
   async takeMany(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (picture: Blob, index: number) => Promise<void>): Promise<void> {
+    await this.draw(job, count, at, async (render, project, i) => use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade, (project.camera.optics?.grain ?? 0) > 0), i))
+  }
+
+  /** How bright each point of small pictures is, as light and not as a colour on the screen: 1 is white paper in full light. */
+  async measure(job: Pick<PictureJob, 'width' | 'height' | 'samples' | 'signal'>, projects: Project[], use: (light: Float32Array, index: number) => void): Promise<void> {
+    // Many points are taken together later, so grain makes no difference
+    await this.draw({ ...job, transparent: false, type: 'image/png', more: 1 }, projects.length, (i) => ({ project: projects[i]!, passing: {} }), async (render, _, i) => {
+      const light = new Float32Array(job.width * job.height * 3)
+      // A picture has 256 steps. The dark one is for what is too bright in the other
+      for (const [level, dark] of [[1, false], [1 / 24, true]] as const) {
+        const display = this.engine.display
+        display.toneMapping = 'linear'
+        display.toneMappingExposure = level
+        const image = await createImageBitmap(await display.toBlob(render))
+        const g = new OffscreenCanvas(job.width, job.height).getContext('2d', { willReadFrequently: true })!
+        g.drawImage(image, 0, 0)
+        image.close()
+        const px = g.getImageData(0, 0, job.width, job.height).data
+        for (let k = 0; k < light.length; k++) {
+          const v = px[Math.floor(k / 3) * 4 + (k % 3)]! / 255
+          if (!dark || light[k]! > 0.9) light[k] = (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) / level
+        }
+      }
+      use(light, i)
+    })
+  }
+
+  private async draw(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (render: Render, project: Project, index: number) => Promise<void>): Promise<void> {
     if (this.taking) throw new Error('Another picture is being made.')
     this.taking = true
     this.loop.stop()
-    const samples = job.samples * (this.withoutFilter ? MORE : 1)
+    const samples = job.samples * (this.withoutFilter ? (job.more ?? MORE) : 1)
     const render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0 })
     this.pictureWidth = 2048
     this.around = job.around ?? 1
@@ -419,14 +595,20 @@ export class Stage {
       for (let i = 0; i < count; i++) {
         job.signal?.throwIfAborted()
         const { project, passing } = at(i)
-        this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
+        const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
+        put()
+        if (job.gathers && !this.withoutFilter) render.caustics = gathering(project)
+        // A photographed material that nothing has shown yet is only fetched now
+        await this.library.ready()
+        put()
         this.engine.update()
+        await this.patterns(render, job.signal)
         await render.converge({
           samples,
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })
-        await use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade), i)
+        await use(render, project, i)
       }
     } finally {
       render.dispose()
@@ -439,6 +621,20 @@ export class Stage {
       }
       if (this.keepsGoing) this.loop.start()
     }
+  }
+
+  /**
+   * Until a new pattern is ready the renderer shows one plain colour. It only looks whether one is ready when it draws,
+   * so while nothing else draws, waiting alone would never end.
+   */
+  private async patterns(render: Render, signal?: AbortSignal): Promise<void> {
+    let waiting = true
+    const ready = this.engine.waitForMaterialGraphs(signal ? { signal } : {}).then(() => void (waiting = false))
+    while (waiting) {
+      if (render.refine() === 'error') break
+      await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
+    }
+    signal?.throwIfAborted()
   }
 
   /** Off for a stage that only takes pictures and never shows one. */
@@ -456,8 +652,8 @@ export class Stage {
  * print, so those points get the exact colour back. Then come contrast, warmth and the rest of the grade. JPEG has no
  * see-through parts and gets white behind them.
  */
-async function finish(blob: Blob, job: PictureJob, light: Light, grade: Grade): Promise<Blob> {
-  const flat = light.backdrop === 'color' && light.fade === 0 && !job.transparent
+async function finish(blob: Blob, job: PictureJob, light: Light, grade: Grade, grain: boolean): Promise<Blob> {
+  const flat = light.backdrop === 'color' && light.fade === 0 && !job.transparent && !grain
   const plain = isNeutral(grade) && grade.vignette === 0
   if (!flat && plain && job.type === 'image/png') return blob
   const image = await createImageBitmap(blob)
@@ -482,6 +678,20 @@ async function finish(blob: Blob, job: PictureJob, light: Light, grade: Grade): 
   return canvas.convertToBlob({ type: job.type, quality: job.quality ?? 0.94 })
 }
 
+/**
+ * What follows light through clear glass, and off polished metal, to the bright lines on the table. Rays from the camera hardly
+ * ever find those ways. Only what is smooth makes such lines, and nothing is lost when a product has none of it.
+ */
+function gathering(p: Project): CausticSettings | undefined {
+  const look = lookOf(p)
+  const used = new Set(Object.keys(p.parts).filter((id) => !look.hidden.includes(id)).map((id) => look.assign[id]))
+  const clear = Object.values(p.materials).some((m) => used.has(m.id) && m.clear > 0.5 && m.rough <= 0.1 && !m.pattern)
+  if (!clear) return undefined
+  // The quicker way knows only a perfect lens
+  const o = p.camera.optics
+  return { photonMapping: true, lightTracing: !o || (o.bend === 0 && p.camera.fstop === 0) }
+}
+
 /** At the very edge of the picture the filter can be off by a few steps, so that row gets more leeway. */
 export function snap(px: Uint8ClampedArray, width: number, [r, g, b]: [number, number, number], isEdge: (row: number) => boolean): void {
   for (let i = 0, x = 0, row = 0; i < px.length; i += 4) {
@@ -498,12 +708,13 @@ export function snap(px: Uint8ClampedArray, width: number, [r, g, b]: [number, n
   }
 }
 
-function toGeometry(s: Shape): Geometry {
+function toGeometry(s: Shape, tangents?: Float32Array | null): Geometry {
   return new Geometry({
     position: new Attribute(s.positions, 3),
     normal: new Attribute(s.normals, 3),
     indices: new Attribute(s.indices, 1),
     ...(s.uvs ? { uv: new Attribute(s.uvs, 2) } : {}),
+    ...(tangents ? { tangent: new Attribute(tangents, 4) } : {}),
   })
 }
 
@@ -516,7 +727,7 @@ function plane(): Geometry {
   })
 }
 
-function setMatrix(it: Mesh | EnvironmentLight, m: Mat4): void {
+function setMatrix(it: Mesh | EnvironmentLight | RectLight, m: Mat4): void {
   const t = it.transform as unknown as number[]
   for (let i = 0; i < 16; i++) t[i] = m[i]!
 }

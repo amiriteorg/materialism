@@ -21,6 +21,7 @@ export const Bin = () => <Icon><path d="M3.5 5h11M7.3 5V3.4h3.4V5M5 5l.7 9.6h6.6
 export const Frame = () => <Icon><path d="M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5" /></Icon>
 export const Heart = () => <Icon size={16}><path d="M9 14.8S2.8 11.2 2.8 7a3.3 3.3 0 016.2-1.5A3.3 3.3 0 0115.2 7c0 4.2-6.2 7.8-6.2 7.8z" /></Icon>
 export const Search = () => <Icon size={16}><circle cx="7.8" cy="7.8" r="4.6" /><path d="M11.3 11.3L15 15" /></Icon>
+export const Dice = () => <Icon size={16}><rect x="3" y="3" width="12" height="12" rx="2.5" /><path d="M6.4 6.4h.01M11.6 6.4h.01M9 9h.01M6.4 11.6h.01M11.6 11.6h.01" stroke-width="2" /></Icon>
 export const Folder = () => <Icon><path d="M2.2 5.2a1.4 1.4 0 011.4-1.4h3l1.6 1.8h6.2a1.4 1.4 0 011.4 1.4v6a1.4 1.4 0 01-1.4 1.4H3.6a1.4 1.4 0 01-1.4-1.4z" /></Icon>
 export const Lock = () => <Icon><rect x="4" y="8" width="10" height="7" rx="1.5" /><path d="M6 8V6a3 3 0 016 0v2" /></Icon>
 export const Grid = () => <Icon><rect x="2.8" y="2.8" width="12.4" height="12.4" rx="1" /><path d="M7 2.8v12.4M11 2.8v12.4M2.8 7h12.4M2.8 11h12.4" /></Icon>

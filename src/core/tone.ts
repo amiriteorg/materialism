@@ -4,7 +4,7 @@ import { clamp } from './math.ts'
 import type { Tone } from './types.ts'
 
 /** How bright a grey of that light becomes, 0 to 1, before the sRGB curve. */
-function curve(tone: Tone, light: number): number {
+export function curve(tone: Tone, light: number): number {
   if (tone === 'true') return clamp(light, 0, 1)
   if (tone === 'film') {
     const v = light / 0.6
@@ -20,7 +20,8 @@ function curve(tone: Tone, light: number): number {
 /** The light behind a colour. Whites stop short of the brightest light, or tinted glass before them would lose its colour. */
 export function lightBehind(tone: Tone, color: readonly number[], exposure: number): [number, number, number] {
   const find = (c: number): number => {
-    const goal = Math.min(c, 0.8)
+    // A hair more for a brighter one, because equal light would mean that nothing has changed
+    const goal = Math.min(c, 0.8) + Math.max(0, c - 0.8) * 1e-3
     let lo = 0
     let hi = 16
     for (let i = 0; i < 40; i++) {

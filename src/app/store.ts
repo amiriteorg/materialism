@@ -1,6 +1,6 @@
 // The state of the program, and what the buttons do.
 import { batch, computed, effect, signal } from '@preact/signals'
-import { frame } from '../core/camera.ts'
+import { frame, rayAt, withLens } from '../core/camera.ts'
 import { cleanProject } from '../core/clean.ts'
 import { filmAt } from '../core/film.ts'
 import { History } from '../core/history.ts'
@@ -12,10 +12,13 @@ import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { diagonal, emptyBox, multiply, transformBox, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
+import { PERFECT, gradeOf } from '../core/optics.ts'
+import type { CameraStyle } from '../core/optics.ts'
 import { matchParts } from '../core/parts.ts'
+import { pick } from '../core/pick.ts'
 import type { Target } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
-import type { Label, Material, Part, Project, Vec3 } from '../core/types.ts'
+import type { Camera, Label, Light, Material, Part, Project, Vec3 } from '../core/types.ts'
 import { ENDING, imagesOf, noAssets, openProject, saveProject, usedImages, usedShapes } from '../io/file.ts'
 import type { Assets, Image } from '../io/file.ts'
 import { endingOf, openModel, MODELS } from '../io/open.ts'
@@ -92,6 +95,33 @@ export const shelf: Library = {
   shape: (id) => assets.shapes.get(id),
   image: (id) => bitmaps.get(id) ?? mineRead.get(id),
   lightPicture: (id) => lightPictures.get(id),
+  scan: (file) => {
+    if (!scans.has(file)) void fetchScan(file)
+    return scans.get(file) ?? undefined
+  },
+  ready: async () => void (await Promise.all(fetching)),
+}
+
+/** The photographed materials. They come from our own address, when somebody first uses them. Null is one that is on its way, or didn't come. */
+const scans = new Map<string, ImageBitmap | null>()
+const fetching = new Set<Promise<void>>()
+function fetchScan(file: string): Promise<void> {
+  scans.set(file, null)
+  const job = (async () => {
+    try {
+      const r = await fetch(`${import.meta.env.BASE_URL}scans/${file}.webp`)
+      if (!r.ok) throw new Error(`${r.status}`)
+      scans.set(file, await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))
+      arrived.value++
+    } catch {
+      say('The picture of a material could not be loaded. Check your connection, then choose the material again.', true)
+      // Asked for again the next time, but not at once
+      setTimeout(() => scans.delete(file), 5000)
+    }
+  })()
+  fetching.add(job)
+  void job.finally(() => fetching.delete(job))
+  return job
 }
 export const imageOf = (id: string): Image | undefined => assets.images.get(id)
 export const shapeOf = (id: string): Shape | undefined => assets.shapes.get(id)
@@ -204,20 +234,22 @@ export function boxOf(part: Part): Box | null {
   const s = assets.shapes.get(part.shape)
   return s ? transformBox(part.matrix, s.box) : null
 }
-export const boxes = computed<Map<string, Box>>(() => {
+/** The boxes of the parts that can be seen, for a project as it was when a longer job began. */
+export function boxesOf(p: Project): Map<string, Box> {
+  const { hidden } = edit.lookOf(p)
   const out = new Map<string, Box>()
-  for (const part of Object.values(project.value.parts)) {
-    const box = hiddenParts.value.has(part.id) ? null : boxOf(part)
+  for (const part of Object.values(p.parts)) {
+    const box = hidden.includes(part.id) ? null : boxOf(part)
     if (box) out.set(part.id, box)
   }
   return out
-})
+}
+export const boxes = computed<Map<string, Box>>(() => boxesOf(project.value))
 export const bounds = computed<Box>(() => [...boxes.value.values()].reduce(union, emptyBox()))
 
 /** What can be clicked, where it stands in the picture now. In the film that isn't where it stands in the product. */
-export function targets(): Target[] {
-  const { project: p, passing } = shown.value
-  return [...boxes.value.keys()].flatMap((id) => {
+export function targets({ project: p, passing }: { project: Project; passing: Passing } = shown.value): Target[] {
+  return [...boxesOf(p).keys()].flatMap((id) => {
     const part = p.parts[id]!
     const s = assets.shapes.get(part.shape)
     const moved = passing.moved?.get(id)
@@ -241,9 +273,28 @@ export function mayMove(): boolean {
   return !locked.value
 }
 
-export function setParallel(on: boolean): void {
-  const { parallel: _, ...camera } = project.value.camera
-  change({ ...project.value, camera: on ? { ...camera, parallel: true } : camera })
+export type HowItSees = 'perspective' | 'upright' | 'parallel'
+export const howItSees = (c: Camera): HowItSees => (c.parallel ? 'parallel' : c.upright ? 'upright' : 'perspective')
+export function setSeeing(how: HowItSees): void {
+  const { parallel: _, upright: __, ...camera } = project.value.camera
+  change({ ...project.value, camera: how === 'perspective' ? camera : { ...camera, [how]: true } })
+}
+
+/** What the row under the picture shows while one works with the camera. */
+export const cameraRow = signal<'views' | 'lenses'>('views')
+
+/** Another camera from the same side, sharp where the product is nearest in the middle of the picture. */
+export function useCamera(x: CameraStyle): void {
+  if (!mayMove()) return
+  const p = project.value
+  change({ ...p, camera: withStyle(p.camera, x), grade: gradeOf(x) })
+}
+export function withStyle(from: Camera, x: CameraStyle): Camera {
+  const { parallel: _, optics: __, ...plain } = from
+  const c = withLens(plain, x.lens ?? plain.lens, true)
+  if (x.id === 'perfect') return { ...c, fstop: 0 }
+  const seen = pick(rayAt(c, 0.5, 0.5, aspect.value), targets())
+  return { ...c, fstop: x.fstop ?? c.fstop, focus: c.focus ?? seen?.point ?? null, optics: { ...PERFECT, ...x.optics } }
 }
 
 export function frameAll(): void {
@@ -443,6 +494,11 @@ function reset(p: Project, a: Assets): void {
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
 async function mayLeave(): Promise<boolean> {
+  // The pictures that are being made still need its shapes
+  if (saving.value) {
+    say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
+    return false
+  }
   if (edits === filed || Object.keys(project.value.parts).length === 0) return true
   const answer = await new Promise<'save' | 'drop' | 'stay'>((done) => (leaving.value = done))
   leaving.value = null
@@ -706,7 +762,9 @@ export async function lightFrom(file: File): Promise<void> {
   const image = await addImage(file)
   const bitmap = bitmaps.get(image)
   if (bitmap && !lightPictures.has(image)) lightPictures.set(image, fromBitmap(bitmap))
-  change(edit.changeLight(project.value, { image, imageName: file.name, brightness: 1, ambient: 0, lamps: [], name: file.name.replace(/\.[^.]+$/, '') }))
+  // Paper would stand in front of everything behind the product, and a light picture shines from all sides
+  const backdrop = currentLight.value.backdrop === 'sweep' ? 'color' : currentLight.value.backdrop
+  change(edit.changeLight(project.value, { image, imageName: file.name, brightness: 1, ambient: 0, lamps: [], backdrop, near: undefined, name: file.name.replace(/\.[^.]+$/, '') }))
   mode.value = 'light'
   arrived.value++
 }
@@ -717,8 +775,10 @@ export async function openLight(file: File): Promise<void> {
 
 export function useStudio(id: string): void {
   const s = STUDIOS.find((x) => x.id === id)
-  if (!s) return
-  change(edit.useLight(project.value, s.make()))
+  if (s) takeLight(s.make())
+}
+export function takeLight(light: Light): void {
+  change(edit.useLight(project.value, { ...light, id: newId('light') }))
   picked.value = null
 }
 

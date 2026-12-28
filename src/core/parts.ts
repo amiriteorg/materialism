@@ -23,9 +23,10 @@ export interface Match {
   renamed: { id: string; from: string; to: string }[]
 }
 
-const tidy = (name: string): string => name.trim().toLowerCase().replace(/\s+/g, ' ')
+/** An underline counts as a space: some programs write it for one, and so did this one before it kept the names of a GLB file. */
+const tidy = (name: string): string => name.trim().toLowerCase().replace(/[\s_]+/g, ' ')
 /** CAD programs number copies and versions: "Screw.001", "Screw:2", "Screw (3)". */
-export const withoutNumber = (name: string): string => tidy(name).replace(/(?:[.:_-]\d+|\s*\(\d+\)|\s+v\d+)$/, '')
+export const withoutNumber = (name: string): string => tidy(name.trim().replace(/(?:[.:_-]\d+|\s*\(\d+\)|\s+v\d+)$/i, ''))
 
 function likeness(a: Incoming, b: Incoming): number {
   let apart = 0

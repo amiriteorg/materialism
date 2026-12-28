@@ -25,6 +25,8 @@ export interface Project {
   picture: Picture
   film: Film
   grade: Grade
+  /** What the last whole set of pictures was made of, when it isn't one of ours. */
+  flow?: Flow
 }
 
 /** A file that was opened. Its parts can be updated from a newer version of it. */
@@ -56,7 +58,25 @@ export interface Node {
   children: Node[]
 }
 
-export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'leather' | 'weave' | 'knit' | 'carbon' | 'hammered' | 'pores' | 'wood' | 'image' | 'skin'
+export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'scratched' | 'hammered' | 'ripple' | 'knurl' | 'ribs' | 'tread' | 'perforated' | 'honeycomb' | 'leather' | 'quilted' | 'weave' | 'linen' | 'twill' | 'corduroy' | 'knit' | 'felt' | 'carbon' | 'pores' | 'wood' | 'image' | 'skin' | 'scan'
+
+export type PatternKind = 'marble' | 'granite' | 'terrazzo' | 'concrete' | 'crackle' | 'speckle' | 'wood' | 'cork' | 'rust' | 'damascus' | 'spun' | 'flakes' | 'forged' | 'swirl' | 'patches' | 'gradient' | 'stripes' | 'checks' | 'print' | 'pearl' | 'handled'
+
+/** A pattern that goes through the whole material. */
+export interface Pattern {
+  kind: PatternKind
+  /** The colours after the material's own one. */
+  colors: string[]
+  /** In mm. */
+  size: number
+  /** Two settings from 0 to 1. What they do is different for each kind. */
+  amount: number
+  detail: number
+  /** Another number gives another piece of the same material. */
+  seed: number
+  /** The direction in the scene that it runs along. With 'auto' it is the one that suits the part. */
+  axis: 'auto' | 'x' | 'y' | 'z'
+}
 
 /** The pictures that came with a 3D file, laid on with the model's own map. The material's values are multiplied with them. */
 export interface Skin {
@@ -109,10 +129,18 @@ export interface Material {
   finishSize: number
   finishDepth: number
   finishAngle: number
+  /** The relief is really there, so that one sees it from the side and it throws shadows. Otherwise only the light on it is. */
+  raised: boolean
+  /** Fingerprints and fine scratches in the shine, 0 to 1. */
+  marks: number
+  /** Which photographed material the finish 'scan' is. */
+  scan?: string
   /** A picture for the finish 'image'. */
   image?: string
   /** The pictures for the finish 'skin'. */
   skin?: Skin
+  /** A pattern in the colour and the shine. The finish is the relief on top of it. */
+  pattern?: Pattern
   /** 'box' lays the pattern on from six sides at its real size. 'uv' uses the model's own map. */
   /** 'flat' is only for the ball that materials are shown on: its map is in mm. */
   mapping: 'box' | 'uv' | 'flat'
@@ -175,7 +203,8 @@ export interface Lamp {
 /** How bright parts are drawn: 'film' rolls them off, 'true' keeps every colour as it is, 'soft' is flat and gentle. */
 export type Tone = 'film' | 'true' | 'soft'
 
-export type Backdrop = 'color' | 'light' | 'none'
+/** 'sweep' is a real sheet of paper that stands behind the product and curves under it. The lamps shine on it. */
+export type Backdrop = 'sweep' | 'color' | 'light' | 'none'
 
 export interface Light {
   id: string
@@ -190,10 +219,14 @@ export interface Light {
   imageName: string
   brightness: number
   turn: number
+  /** How far away the lamps are, in sizes of the product. Without it they are as far away as the sun, and shine evenly on everything. */
+  near?: number
   backdrop: Backdrop
   backdropColor: string
-  /** How much darker the backdrop gets away from the product, 0 to 1. */
+  /** How much darker the backdrop gets away from the product, 0 to 1. A sweep does that by itself. */
   fade: number
+  /** How much a sweep shines, from paper at 0 to black glass at 1. */
+  gloss?: number
   shadow: number
   /** In stops: 1 is twice as bright. */
   exposure: number
@@ -211,6 +244,33 @@ export interface Camera {
   focus: Vec3 | null
   /** Without perspective: what is further away isn't smaller, as in a drawing. */
   parallel?: boolean
+  /** What stands up straight stays straight in the picture, as with the shift lens that houses are photographed with. */
+  upright?: boolean
+  /** What this lens and film do that a perfect one wouldn't. */
+  optics?: Optics
+}
+
+export interface Optics {
+  /** How large the sensor or the film is, where 1 is 36 x 24 mm. A larger one blurs more at the same f-number. */
+  sensor: number
+  /** How many blades the aperture has. They give blurred lights their shape. 0 makes them round. */
+  blades: number
+  /** How round the blades are, from straight at 0 to a circle at 1. */
+  round: number
+  /** How wide blurred lights are for their height. 1 is round, and cinema lenses have 0.5. */
+  squeeze: number
+  /** How much the tube of the lens hides of the aperture towards the corners, 0 to 1, and the f-number where it is all open. */
+  cat: number
+  wide: number
+  /** Blurred lights have a bright rim at 1 and a bright middle at -1. */
+  ring: number
+  /** Bends straight lines outwards. Below 0 it bends them inwards. */
+  bend: number
+  /** How much darker the corners get, by the law of cosines. 1 is what physics says. */
+  falloff: number
+  /** Coloured edges towards the corners, 0 to 1. */
+  fringe: number
+  grain: number
 }
 
 export interface Shot {
@@ -230,6 +290,21 @@ export interface Picture {
   samples: number
   format: 'png' | 'jpeg' | 'webp'
   transparent: boolean
+}
+
+/** A whole set of pictures: every side in every light, in every size. */
+export interface Flow {
+  views: string[]
+  /** 'now', or the moods of core/autolight.ts. */
+  lights: string[]
+  looks: 'now' | 'all'
+  sizes: string[]
+  /** Without a backdrop. */
+  clear: boolean
+  format: 'png' | 'jpeg'
+  /** Also the page that visitors turn, and also a film. */
+  turning: boolean
+  film: boolean
 }
 
 export interface Move {

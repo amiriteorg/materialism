@@ -52,7 +52,7 @@ interface SliderProps {
 export function Slider({ label, value, min, max, step, unit = '', curve = 1, hint, onInput, onStart, onEnd }: SliderProps) {
   const id = useId()
   const [typed, setTyped] = useState<string | null>(null)
-  const digits = step !== undefined ? Math.max(0, -Math.floor(Math.log10(step) + 1e-9)) : max - min > 50 ? (curve > 1 && value < 10 ? 1 : 0) : max - min > 5 ? 1 : 2
+  const digits = step !== undefined ? Math.max(0, -Math.floor(Math.log10(step) + 1e-9)) : max - min > 50 ? (curve > 1 && value < 10 ? (value < 1 ? 2 : 1) : 0) : max - min > 5 ? 1 : 2
   const place = (v: number): number => ((clamp(v, min, max) - min) / (max - min)) ** (1 / curve)
   const round = (v: number): number => (step ? Math.round(v / step) * step : v)
   const at = place(value)

@@ -5,7 +5,8 @@ import { studio } from './light.ts'
 import { cleanMaterial } from './materials.ts'
 import { clamp, distance, identity, length } from './math.ts'
 import { newProject } from './project.ts'
-import type { Camera, Film, Grade, Label, Lamp, Light, Look, Material, Move, Node, Part, Picture, Project, Shot, Vec3 } from './types.ts'
+import { cleanOptics } from './optics.ts'
+import type { Camera, Film, Flow, Grade, Label, Lamp, Light, Look, Material, Move, Node, Part, Picture, Project, Shot, Vec3 } from './types.ts'
 
 type Raw = Record<string, unknown>
 const has = (o: object, key: unknown): key is string => typeof key === 'string' && Object.hasOwn(o, key)
@@ -34,12 +35,15 @@ function camera(v: unknown, plain: Camera): Camera {
   const r = raw(v)
   const position = vec(r.position, plain.position)
   const target = vec(r.target, plain.target)
+  const optics = cleanOptics(r.optics)
   return {
     ...(distance(position, target) > 0 ? { position, target } : { position: plain.position, target: plain.target }),
     lens: num(r.lens, plain.lens, 5, 2000),
     fstop: num(r.fstop, plain.fstop, 0, 128),
     focus: vec(r.focus, null),
     ...(r.parallel === true ? { parallel: true } : {}),
+    ...(r.upright === true ? { upright: true } : {}),
+    ...(optics ? { optics } : {}),
   }
 }
 
@@ -75,8 +79,10 @@ function light(r: Raw, hasImage: (id: string) => boolean): Light {
     imageName: text(r.imageName, ''),
     brightness: num(r.brightness, 1, 0, 1000),
     turn: num(r.turn, 0, -3600, 3600),
-    backdrop: one(r.backdrop, ['color', 'light', 'none'], plain.backdrop),
+    backdrop: one(r.backdrop, ['sweep', 'color', 'light', 'none'], plain.backdrop),
+    ...(typeof r.near === 'number' && r.near > 0 ? { near: num(r.near, 2, 0.6, 50) } : {}),
     backdropColor: color(r.backdropColor, plain.backdropColor),
+    ...(typeof r.gloss === 'number' ? { gloss: num(r.gloss, 0, 0, 1) } : {}),
     // Projects from before there was one had an even backdrop
     fade: num(r.fade, 0, 0, 1),
     shadow: num(r.shadow, plain.shadow, 0, 1),
@@ -114,6 +120,14 @@ function picture(v: unknown, plain: Picture): Picture {
     format: one(r.format, ['png', 'jpeg', 'webp'], plain.format),
     transparent: yes(r.transparent, plain.transparent),
   }
+}
+
+/** Names that this version doesn't know do nothing, so they may stay. */
+function flow(v: unknown): Flow | undefined {
+  const r = raw(v)
+  const some = (x: unknown): string[] => [...new Set(names(x).filter((n) => /^[\w-]{1,40}$/.test(n)))].slice(0, 20)
+  if (some(r.views).length === 0 || some(r.sizes).length === 0) return undefined
+  return { views: some(r.views), lights: some(r.lights).length ? some(r.lights) : ['now'], looks: one(r.looks, ['now', 'all'], 'now'), sizes: some(r.sizes), clear: yes(r.clear, false), format: one(r.format, ['png', 'jpeg'], 'jpeg'), turning: yes(r.turning, false), film: yes(r.film, false) }
 }
 
 function film(v: unknown, plain: Film, parts: Record<string, Part>): Film {
@@ -228,6 +242,7 @@ export function cleanProject(v: unknown, hasShape: (id: string) => boolean, hasI
     shot: shots.find((x) => x.id === r.shot)?.id ?? null,
     picture: picture(r.picture, plain.picture),
     film: film(r.film, plain.film, parts),
+    ...(flow(r.flow) ? { flow: flow(r.flow)! } : {}),
     grade: grade(r.grade),
   }
 }

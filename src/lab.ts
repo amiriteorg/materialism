@@ -14,7 +14,21 @@ import { Stage } from './view/stage.ts'
 const shapes = new Map<string, Shape>()
 const images = new Map<string, Image>()
 const bitmaps = new Map<string, ImageBitmap>()
-const stage = new Stage(document.querySelector('canvas')!, { shape: (id) => shapes.get(id), image: (id) => bitmaps.get(id), lightPicture: () => undefined })
+const scans = new Map<string, ImageBitmap | null>()
+const fetching: Promise<void>[] = []
+const scan = (file: string): ImageBitmap | undefined => {
+  if (!scans.has(file)) {
+    scans.set(file, null)
+    fetching.push(
+      (async () => {
+        const r = await fetch(`${import.meta.env.BASE_URL}scans/${file}.webp`)
+        scans.set(file, await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))
+      })(),
+    )
+  }
+  return scans.get(file) ?? undefined
+}
+const stage = new Stage(document.querySelector('canvas')!, { shape: (id) => shapes.get(id), image: (id) => bitmaps.get(id), lightPicture: () => undefined, scan, ready: async () => void (await Promise.all(fetching)) })
 
 const asAddress = (blob: Blob): Promise<string> =>
   new Promise((done) => {

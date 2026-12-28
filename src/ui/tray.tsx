@@ -1,22 +1,24 @@
-import { useComputed, useSignal } from '@preact/signals'
+import { signal, useComputed, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
 import { frameCount } from '../core/film.ts'
 import { sameCamera } from '../core/camera.ts'
 import { STYLES, sameGrade } from '../core/grade.ts'
-import { STUDIOS } from '../core/light.ts'
+import { STUDIOS, sameShine } from '../core/light.ts'
+import { CAMERAS, styleOf } from '../core/optics.ts'
 import type { Place } from '../core/light.ts'
 import { FAMILIES, oftenFirst } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { clamp } from '../core/math.ts'
 import * as edit from '../core/project.ts'
-import type { Material } from '../core/types.ts'
+import type { Light as LightOf, Material } from '../core/types.ts'
 import { viewsOf } from '../core/views.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
+import { lightIt, own, suits, trying } from '../app/autolight.ts'
 import { scouted, views } from '../app/scout.ts'
 import { ACCENT, hitAt } from './viewport.tsx'
 import { filterOf, vignetteOf } from './grade.tsx'
-import { Close, Pause, Play, Search } from './icons.tsx'
+import { Close, Light, Pause, Play, Search } from './icons.tsx'
 
 // Materials
 
@@ -145,10 +147,10 @@ function Materials() {
 
 // Presets: pictures of what a click will do, on the person's own product
 
-function Tile({ name, on, image, filter, dark, onClick }: { name: string; on: boolean; image: string | undefined; filter?: string; dark?: number; onClick: () => void }) {
+function Tile({ name, hint, on, image, filter, dark, onClick }: { name: string; hint?: string; on: boolean; image: string | undefined; filter?: string; dark?: number; onClick: () => void }) {
   return (
     <li class="tile" data-on={on || undefined}>
-      <button type="button" aria-pressed={on} onClick={onClick} title={name}>
+      <button type="button" aria-pressed={on} onClick={onClick} title={hint ?? name}>
         <span class="shows" data-waits={!image || undefined}>
           {image && <img src={image} alt="" draggable={false} {...(filter ? { style: { filter } } : {})} />}
           {!!dark && <i style={{ background: vignetteOf(dark) }} />}
@@ -163,22 +165,37 @@ const sideways = (e: WheelEvent & { currentTarget: HTMLElement }): void => {
   if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
 }
 
-const place = { value: 'All' as 'All' | Place }
+/** Two found lights can have the names of studios, so what counts is how they shine. */
+const sameLight = (a: LightOf, b: LightOf): boolean => sameShine(a, b) && a.backdropColor === b.backdropColor
+const OWN = 'For this product'
+const place = signal<'All' | Place | typeof OWN>('All')
 
 function Lights() {
   const light = s.currentLight.value
-  const shown = useSignal(place.value)
-  const list = STUDIOS.filter((x) => shown.value === 'All' || x.place === shown.value)
+  const mine = own.value
+  const shown = place.value === OWN && !mine ? 'All' : place.value
+  const list = STUDIOS.filter((x) => shown === 'All' || x.place === shown)
+  const far = trying.value
+  const start = async (): Promise<void> => {
+    if (await lightIt()) place.value = OWN
+  }
   return (
     <div class="tray">
       <nav class="tabs" aria-label="Kinds of light">
         <h2>Lighting</h2>
-        {(['All', 'Studio', 'Indoors', 'Outdoors'] as const).map((n) => (
-          <button type="button" key={n} aria-pressed={shown.value === n} onClick={() => (shown.value = place.value = n)}>{n}</button>
+        {([...(mine ? [OWN] : []), 'All', 'Studio', 'Indoors', 'Outdoors'] as ('All' | Place | typeof OWN)[]).map((n) => (
+          <button type="button" key={n} aria-pressed={shown === n} onClick={() => (place.value = n)}>{n}</button>
         ))}
+        {/* It keeps the keyboard while it works, which a disabled button would lose */}
+        <button type="button" class="own" disabled={s.saving.value} aria-disabled={far !== null} onClick={() => void start()} title="Tries lamps around your product, and keeps the lights that suit it">
+          {far === null ? <Light /> : <progress value={far} aria-hidden="true" />}
+          {far !== null ? 'Trying lamps' : mine && suits() ? 'Use the best one' : mine ? 'Light it again' : 'Light it for me'}
+        </button>
+        <span class="unseen" role="status">{far !== null ? 'Trying lamps around your product' : shown === OWN ? `${mine!.length} lights for this product` : ''}</span>
       </nav>
       <ul class="tiles" onWheel={sideways}>
-        {list.map((x) => <Tile key={x.id} name={x.name} on={light.name === x.name} image={scouted.value.get(`light ${x.id}`)} onClick={() => s.useStudio(x.id)} />)}
+        {shown === OWN && mine!.map((x) => <Tile key={x.id} name={x.light.name} hint={x.hint} on={sameLight(light, x.light)} image={scouted.value.get(`light own ${x.id}`)} onClick={() => s.takeLight(x.light)} />)}
+        {shown !== OWN && list.map((x) => <Tile key={x.id} name={x.name} on={light.name === x.name} image={scouted.value.get(`light ${x.id}`)} onClick={() => s.useStudio(x.id)} />)}
       </ul>
     </div>
   )
@@ -190,9 +207,15 @@ function Views() {
   const real = useComputed(() => new Map(viewsOf(s.project.value, s.boxes.value, s.bounds.value, s.aspect.value).map((v) => [v.id, { ...v.camera, fstop: s.project.value.camera.fstop }])))
   return (
     <div class="tray">
-      <nav class="tabs" aria-label="Views"><h2>Views</h2></nav>
+      <nav class="tabs" aria-label="Views and cameras">
+        <h2>Camera</h2>
+        {([['views', 'Views'], ['lenses', 'Lenses and film']] as const).map(([id, n]) => (
+          <button type="button" key={id} aria-pressed={s.cameraRow.value === id} onClick={() => (s.cameraRow.value = id)}>{n}</button>
+        ))}
+      </nav>
       <ul class="tiles" onWheel={sideways}>
-        {views.value.map((v) => {
+        {s.cameraRow.value === 'lenses' && CAMERAS.map((x) => <Tile key={x.id} name={x.name} hint={x.hint} on={styleOf(p.camera)?.id === x.id} image={scouted.value.get(`lens ${x.id}`)} onClick={() => s.useCamera(x)} />)}
+        {s.cameraRow.value === 'views' && views.value.map((v) => {
           const c = real.value.get(v.id)
           return <Tile key={v.id} name={v.name} on={!!c && sameCamera({ ...c, focus: p.camera.focus }, p.camera)} image={scouted.value.get(`view ${v.id}`)} onClick={() => c && s.mayMove() && s.look({ ...p, camera: { ...c, focus: p.camera.focus } })} />
         })}
