@@ -1,5 +1,6 @@
 import { add, clamp, cross, degrees, diagonal, distance, dot, isEmpty, length, middle, normalize, radians, rotation, scale, sub, transform } from './math.ts'
 import type { Box } from './math.ts'
+import { bent, sameOptics, unbent } from './optics.ts'
 import type { Camera, Vec3 } from './types.ts'
 
 /** Lenses are named as on a camera with a 36 x 24 mm picture. The long side of ours sees what 36 mm would. */
@@ -51,7 +52,7 @@ export function focusDistance(c: Camera): number {
 /** The nearest and the farthest distance that still look sharp in a picture you see whole. All in mm. */
 export function sharpRange(c: Camera): { near: number; far: number } {
   if (c.fstop <= 0) return { near: 0, far: Infinity }
-  const blur = 0.03 // mm on the 36 x 24 mm picture
+  const blur = 0.03 / (c.optics?.sensor ?? 1) // mm on the 36 x 24 mm picture. A larger sensor has a wider aperture at the same f-number
   const s = focusDistance(c)
   const h = (c.lens * c.lens) / (c.fstop * blur) + c.lens
   const near = (s * (h - c.lens)) / (h + s - 2 * c.lens)
@@ -162,6 +163,7 @@ export interface Ray {
 
 /** The ray through a point of the picture. x and y go from 0 to 1, from the top left. */
 export function rayAt(c: Camera, x: number, y: number, aspect: number): Ray {
+  if (c.optics && !c.parallel) [x, y] = unbent(c.optics.bend, aspect, x, y)
   const { ahead, right, up, shift } = seeing(c)
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
   const aside = add(scale(right, (2 * x - 1) * t * aspect), scale(up, (1 - 2 * y) * t + shift))
@@ -178,8 +180,9 @@ export function project(c: Camera, p: Vec3, aspect: number): { x: number; y: num
   const depth = c.parallel ? distance(c.position, c.target) : dot(d, ahead)
   if (depth <= 0) return null
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2) * depth
-  return { x: 0.5 + dot(d, right) / (2 * t * aspect), y: 0.5 - (dot(d, up) - shift * depth) / (2 * t) }
+  const [x, y] = bent(c.parallel ? 0 : (c.optics?.bend ?? 0), aspect, 0.5 + dot(d, right) / (2 * t * aspect), 0.5 - (dot(d, up) - shift * depth) / (2 * t))
+  return { x, y }
 }
 
 export const sameCamera = (a: Camera, b: Camera): boolean =>
-  distance(a.position, b.position) < 1e-6 && distance(a.target, b.target) < 1e-6 && a.lens === b.lens && a.fstop === b.fstop && !!a.parallel === !!b.parallel && !!a.upright === !!b.upright && (a.focus === b.focus || (!!a.focus && !!b.focus && distance(a.focus, b.focus) < 1e-6))
+  distance(a.position, b.position) < 1e-6 && distance(a.target, b.target) < 1e-6 && a.lens === b.lens && a.fstop === b.fstop && !!a.parallel === !!b.parallel && !!a.upright === !!b.upright && sameOptics(a.optics, b.optics) && (a.focus === b.focus || (!!a.focus && !!b.focus && distance(a.focus, b.focus) < 1e-6))

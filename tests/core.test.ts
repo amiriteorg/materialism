@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { around, tilts } from '../src/core/around.ts'
 import { eyeFor, fieldOfView, focusAt, focusDistance, frame, lookAt, orbit, pan, project, rayAt, sharpRange, standBack, withLens, zoom } from '../src/core/camera.ts'
@@ -6,13 +7,16 @@ import { hex, linear, parseColor } from '../src/core/color.ts'
 import { decalFrame, makeDecal } from '../src/core/decal.ts'
 import { apartDirections, cameraAt, filmCamera, frameCount, partsAt, progress } from '../src/core/film.ts'
 import { FINISHES, PRESETS, cleanMaterial, preset } from '../src/core/materials.ts'
-import { makeTile } from '../src/core/finish.ts'
+import { isDrawn, makeTile } from '../src/core/finish.ts'
 import { History } from '../src/core/history.ts'
 import { studio, forRenderer, fromPicture, lampFor, newLamp, paintLight, paintedLight, toDirection, toPicture } from '../src/core/light.ts'
 import { add, cross, distance, dot, identity, invert, length, middle, multiply, normalize, rotation, scale, sub, transform, transformBox, translation } from '../src/core/math.ts'
 import type { Box } from '../src/core/math.ts'
 import { pick } from '../src/core/pick.ts'
+import { CAMERAS, PERFECT, bent, cleanOptics, glassOf, sameOptics, styleOf, unbent } from '../src/core/optics.ts'
 import { SIDES, newProject, sizeWith, whereverTheCameraIs } from '../src/core/project.ts'
+import { SCANNED } from '../src/core/scanned.ts'
+import { SCANS, SCAN_PICTURES, WEAR, hasHeights } from '../src/core/scans.ts'
 import { lightBehind } from '../src/core/tone.ts'
 import type { Camera, Film, Mat4, Move, Vec3 } from '../src/core/types.ts'
 
@@ -369,7 +373,7 @@ test('a broken material from a file becomes a sound one', () => {
 
 test('each pattern repeats without a seam, sideways and upwards', () => {
   for (const finish of FINISHES) {
-    if (finish === 'none' || finish === 'image' || finish === 'skin') continue
+    if (!isDrawn(finish)) continue
     const t = makeTile(finish)
     // The step across the edge of the tile is no larger than the steps inside it
     const at = (x: number, y: number, k: number): number => t.normal[(y * t.size + x) * 4 + k]!
@@ -594,4 +598,68 @@ test('a picture keeps its shape between the smallest and the largest size', () =
   assert.deepEqual(sizeWith(9 / 16, 8192), { width: 4608, height: 8192 })
   assert.deepEqual(sizeWith(16 / 9, 64), { width: 114, height: 64 })
   for (const ratio of [0.001, 1000]) for (const n of Object.values(sizeWith(ratio, 500))) assert.ok(n >= SIDES.least && n <= SIDES.most)
+})
+
+test('every photographed material has its pictures and what was measured in them', () => {
+  const file = (name: string): boolean => existsSync(new URL(`../public/scans/${name}.webp`, import.meta.url))
+  assert.deepEqual(Object.keys(SCANNED).sort(), Object.keys(SCANS).sort())
+  assert.ok(file(WEAR.file))
+  for (const [id, x] of Object.entries(SCANNED)) {
+    for (const k of SCAN_PICTURES) if (k !== 'height' || hasHeights(id)) assert.ok(file(`${id}-${k}`), `${id}-${k}`)
+    assert.match(x.color, /^#[0-9a-f]{6}$/)
+    assert.ok(x.rough > 0 && x.rough <= x.top && x.top <= 1, `${id}: ${x.rough} of ${x.top}`)
+    // Cloth, leather and veneer. More than this is a mistake in the units
+    assert.ok(x.deep > 0 && x.deep < 12, `${id} is ${x.deep} mm deep`)
+    assert.ok(x.level >= 0.5 && x.level <= 1, `${id}: ${x.level}`)
+    assert.ok(PRESETS.some((p) => p.scan === id), `nothing in the library uses ${id}`)
+  }
+  assert.equal(cleanMaterial({ finish: 'scan', scan: 'moon rock' }).finish, 'none')
+  assert.equal(cleanMaterial({ finish: 'scan', scan: 'oak' }).scan, 'oak')
+})
+
+test('a lens that bends lines can be calculated back', () => {
+  for (const bend of [-0.12, 0, 0.045, 0.12])
+    for (const [x, y] of [[0.5, 0.5], [0, 0], [1, 0.2], [0.3, 0.9]] as const) {
+      const there = unbent(bend, 1.5, x, y)
+      const [u, v] = bent(bend, 1.5, ...there)
+      near(u, x, 1e-6)
+      near(v, y, 1e-6)
+    }
+  // The middle stays, and a corner moves by exactly the bend
+  assert.deepEqual(unbent(0.1, 1.5, 0.5, 0.5), [0.5, 0.5])
+  near(unbent(0.1, 1.5, 1, 1)[0], 1.05)
+})
+
+test('what is clicked with a bent lens is what is drawn there', () => {
+  const c: Camera = { ...camera, optics: { ...PERFECT, bend: 0.08 } }
+  for (const [x, y] of [[0.1, 0.15], [0.5, 0.5], [0.95, 0.7]] as const) {
+    const r = rayAt(c, x, y, 1.5)
+    const at = project(c, add(r.from, scale(r.direction, 300)), 1.5)!
+    near(at.x, x, 1e-6)
+    near(at.y, y, 1e-6)
+  }
+  assert.notDeepEqual(rayAt(c, 0.1, 0.15, 1.5).direction, rayAt(camera, 0.1, 0.15, 1.5).direction)
+})
+
+test('a camera from a file is whole, and a perfect lens leaves nothing in it', () => {
+  assert.equal(cleanOptics(undefined), undefined)
+  assert.equal(cleanOptics({ ...PERFECT }), undefined)
+  const o = cleanOptics({ sensor: 1e9, blades: 6.4, bend: NaN, grain: '1', cat: 0.5 })!
+  assert.deepEqual(o, { ...PERFECT, sensor: 5, blades: 6, cat: 0.5 })
+  assert.equal(new Set(CAMERAS.map((x) => x.id)).size, CAMERAS.length)
+  for (const x of CAMERAS) {
+    const all = { ...PERFECT, ...x.optics }
+    // What a style asks for is within what a file may hold
+    assert.ok(sameOptics(cleanOptics(all) ?? PERFECT, all), x.id)
+    assert.equal(styleOf({ ...camera, optics: cleanOptics(all) })?.id, x.id)
+  }
+  assert.deepEqual(glassOf(camera, 1.5, { x: 1, y: 1 }, true), [])
+})
+
+test('a larger sensor blurs more', () => {
+  const at = (sensor: number): number => {
+    const { near: a, far: b } = sharpRange({ ...camera, fstop: 4, optics: { ...PERFECT, sensor } }) as { near: number; far: number }
+    return b - a
+  }
+  assert.ok(at(1.55) < at(1) && at(1) < at(0.27), `${at(1.55)}, ${at(1)}, ${at(0.27)}`)
 })

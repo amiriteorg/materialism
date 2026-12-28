@@ -18,19 +18,22 @@ import { lightOf, lookOf } from '../core/project.ts'
 import type { Grade, Label, Light, Mat4, Material, Part, Project, Vec3 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
+import { glassOf } from '../core/optics.ts'
 import { ShiftCamera } from './lens.ts'
 import { linesAlong, linesOf } from './lines.ts'
 import { Surface, labelSurface } from './surface.ts'
+import type { Pictures } from './surface.ts'
 
 declare global {
   /** Read by our patch for MuTracer, see build-patches.ts. */
   var exactBackdrops: Map<string, number[]> | undefined
 }
 
-export interface Library {
+export interface Library extends Pictures {
   shape(id: string): Shape | undefined
-  image(id: string): ImageBitmap | undefined
   lightPicture(id: string): LightPicture | undefined
+  /** Waits for the pictures that were asked for and are not there yet. */
+  ready(): Promise<void>
 }
 
 /** What is shown on top of the project for a moment, without being part of it. */
@@ -129,7 +132,7 @@ export class Stage {
     if (this.withoutFilter) this.loop.final.maxSamples *= MORE
     else void this.denoise(this.loop.final, 'progressive').then(() => this.denoise(this.loop.preview!, 'every-sample', 'small'))
     // Only now is it known what the graphics card can do
-    if (this.wanted) this.showFinish(lightOf(this.wanted.project), this.wanted.project.grade.bloom)
+    if (this.wanted) this.showFinish(this.wanted.project)
     this.loop.start()
   }
 
@@ -160,7 +163,7 @@ export class Stage {
     this.spread = spread
     if (!this.wanted || this.taking) return
     this.showCamera(this.wanted.project)
-    this.showFinish(lightOf(this.wanted.project), this.wanted.project.grade.bloom)
+    this.showFinish(this.wanted.project)
   }
 
   /** While pictures are being made this waits, so that nothing gets into them that came later. */
@@ -203,7 +206,7 @@ export class Stage {
       s = new Surface()
       this.surfaces.set(key, s)
     }
-    if (!used.has(key)) s.set(m, this.library.image, this.spot(m, part), size)
+    if (!used.has(key)) s.set(m, this.library, this.spot(m, part), size)
     used.add(key)
     return s
   }
@@ -218,7 +221,7 @@ export class Stage {
     const hidden = new Set(look.hidden)
     const tried = new Set(passing.trying?.parts)
     const first = p.parts[passing.trying?.parts[0] ?? '']
-    if (passing.trying) this.trying.set(passing.trying.material, this.library.image, this.spot(passing.trying.material, first), first ? unitOf(first) : 1)
+    if (passing.trying) this.trying.set(passing.trying.material, this.library, this.spot(passing.trying.material, first), first ? unitOf(first) : 1)
     const used = new Set<string>()
     const meshes: Mesh[] = []
     this.bounds = emptyBox()
@@ -349,7 +352,6 @@ export class Stage {
 
   private showLight(p: Project, quick: boolean): void {
     const light = lightOf(p)
-    const { bloom } = p.grade
     const under = light.image ? this.library.lightPicture(light.image) : undefined
     const size = quick ? 512 : this.pictureWidth
     const last = this.lit
@@ -382,7 +384,7 @@ export class Stage {
     }
     // A new list with the same numbers would begin the picture again
     if (behind?.join() !== this.scene.background?.join()) this.scene.background = behind
-    this.showFinish(light, bloom)
+    this.showFinish(p)
   }
 
   private surroundings: EnvironmentLight | null = null
@@ -419,15 +421,21 @@ export class Stage {
   private readonly places = new Map<string, Mat4>()
 
   /** What only needs the picture put together again: the shadow, the bloom and how the backdrop fades. */
-  private showFinish(light: Light, bloom: number): void {
+  private showFinish(p: Project): void {
     const { display } = this.engine
+    const light = lightOf(p)
+    const { bloom } = p.grade
+    const { fringe = 0, grain = 0 } = p.camera.optics ?? {}
+    // Both in one number: the grain in thousandths, and the coloured edges behind the point
+    const film = this.engine.backend === 'webgpu' ? Math.round(grain * 1000) + (p.camera.parallel ? 0 : Math.min(0.999, fringe)) : 0
     const { x, y } = this.taking ? { x: this.around, y: this.around } : this.spread
     const fade = this.engine.backend === 'webgpu' && light.backdrop === 'color' ? light.fade : 0
-    if (display.shadowCatcherAlpha !== light.shadow || display.bloomIntensity !== bloom || display.tint !== fade || (fade > 0 && (display.contrast !== x || display.saturation !== y))) {
+    if (display.shadowCatcherAlpha !== light.shadow || display.bloomIntensity !== bloom || display.tint !== fade || display.temperature !== film || ((fade > 0 || film > 0) && (display.contrast !== x || display.saturation !== y))) {
       display.shadowCatcherAlpha = light.shadow
       display.bloomIntensity = bloom
       // Not what their names say: see build-patches.ts
       display.tint = fade
+      display.temperature = film
       if (this.engine.backend === 'webgpu') {
         display.contrast = x
         display.saturation = y
@@ -493,13 +501,15 @@ export class Stage {
       t.position = [...c.position]
       t.fov = degrees(2 * Math.atan(half))
       t.aspect = (aspect * x) / y
-      t.sensorHeight = sensorHeight(aspect) * y
+      t.sensorHeight = sensorHeight(aspect) * y * (c.optics?.sensor ?? 1)
       t.near = far / 1000
       t.far = far * 1000
       const { ahead, shift } = seeing(c)
       t.shift = shift
       t.lookAt(add(c.position, scale(ahead, far)))
     }
+    const glass = glassOf(c, aspect, { x, y }, lightOf(p).backdrop === 'sweep' || lightOf(p).backdrop === 'light')
+    if (glass.join() !== (t.glass ?? []).join()) t.glass = glass.length > 0 ? glass : undefined
     t.fStop = c.fstop
     t.focusDistance = focusDistance(c)
   }
@@ -525,7 +535,11 @@ export class Stage {
       for (let i = 0; i < count; i++) {
         job.signal?.throwIfAborted()
         const { project, passing } = at(i)
-        this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
+        const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
+        put()
+        // A photographed material that nothing has shown yet is only fetched now
+        await this.library.ready()
+        put()
         this.engine.update()
         await this.patterns(render, job.signal)
         await render.converge({
@@ -533,7 +547,7 @@ export class Stage {
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })
-        await use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade), i)
+        await use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade, (project.camera.optics?.grain ?? 0) > 0), i)
       }
     } finally {
       render.dispose()
@@ -577,8 +591,8 @@ export class Stage {
  * print, so those points get the exact colour back. Then come contrast, warmth and the rest of the grade. JPEG has no
  * see-through parts and gets white behind them.
  */
-async function finish(blob: Blob, job: PictureJob, light: Light, grade: Grade): Promise<Blob> {
-  const flat = light.backdrop === 'color' && light.fade === 0 && !job.transparent
+async function finish(blob: Blob, job: PictureJob, light: Light, grade: Grade, grain: boolean): Promise<Blob> {
+  const flat = light.backdrop === 'color' && light.fade === 0 && !job.transparent && !grain
   const plain = isNeutral(grade) && grade.vignette === 0
   if (!flat && plain && job.type === 'image/png') return blob
   const image = await createImageBitmap(blob)

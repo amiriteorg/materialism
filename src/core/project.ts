@@ -7,6 +7,9 @@ import { cleanMaterial, fromColor, fromPreset, preset } from './materials.ts'
 import type { Preset } from './materials.ts'
 import type { Match } from './parts.ts'
 import { hintFor, withoutNumber } from './parts.ts'
+import { SCANNED } from './scanned.ts'
+import { SCANS } from './scans.ts'
+import type { ScanId } from './scans.ts'
 import type { Camera, Film, Grade, Label, Lamp, Light, Look, Material, ModelFile, Node, Part, Picture, Project, Shot } from './types.ts'
 
 export function newProject(name = 'Untitled'): Project {
@@ -72,6 +75,13 @@ export function sameMaterial(a: Material, b: Material): boolean {
   const { id: _b, ...y } = b
   const keys = new Set([...Object.keys(x), ...Object.keys(y)])
   return [...keys].every((k) => sameValue((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k]))
+}
+
+/** What makes a material the photographed one, in the colour that was measured. */
+export function scanned(m: Material, scan: string): Partial<Material> {
+  const last = m.finish === 'scan' && m.scan ? SCANNED[m.scan] : undefined
+  const next = SCANNED[scan]!
+  return { finish: 'scan', scan, finishSize: SCANS[scan as ScanId].size, finishDepth: 0.5, metal: 0, rough: next.rough, ...(!last || last.color === m.color ? { color: next.color } : {}) }
 }
 
 export function changeMaterial(p: Project, id: string, change: Partial<Material>): Project {

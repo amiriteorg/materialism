@@ -8,13 +8,61 @@ interface Patch {
   replace: [string, string][]
 }
 
+/**
+ * What a real lens does to a ray, see src/core/optics.ts. The numbers come from glassOf() there.
+ * glass0: how much it bends, blades, how round they are, how wide blurred lights are. glass1: from a place in the picture to
+ * one where a corner is 1, how much the tube hides, how wide it is. glass2: the rim of blurred lights, how much darker the
+ * corners get, and whether what the tube hides makes them darker too.
+ */
+const LENS = `fn lensBend(uv:vec2f)->vec2f{
+let p=(uv-vec2f(0.5))*cameraUniform.glass1.xy;
+return vec2f(0.5)+(uv-vec2f(0.5))*(1.0+cameraUniform.glass0.x*dot(p,p));
+}
+fn lensPoint(u:vec2f,uv:vec2f,weight:ptr<function,f32>)->vec2f{
+let hides=(uv-vec2f(0.5))*cameraUniform.glass1.xy*cameraUniform.glass1.z;
+let blades=cameraUniform.glass0.y;
+var at=vec2f(0.0);
+for(var i=0;i<6;i++){
+at=lc(fract(u+f32(i)*vec2f(0.754877666,0.569840291)));
+if(blades>2.5){
+let part=6.28318531/blades;
+let turn=atan2(at.y,at.x)+0.4;
+at*=mix(cos(0.5*part)/cos(turn-part*floor(turn/part)-0.5*part),1.0,cameraUniform.glass0.z);
+}
+if(length(at+hides)<=max(1.0,cameraUniform.glass1.w)||cameraUniform.glass1.z==0.0){break;}
+if(cameraUniform.glass2.z>0.5){*weight=0.0;break;}
+}
+*weight*=max(0.0,1.0+cameraUniform.glass2.x*(2.0*dot(at,at)-1.0));
+return at*vec2f(select(1.0,cameraUniform.glass0.w,cameraUniform.glass0.w>0.0),1.0);
+}
+`
+
+/** Grain as it is in film: soft little clouds, not single points. From -0.5 to 0.5. */
+const GRAIN = `
+fn filmHash(p:vec2f)->f32{
+var q=fract(p.xyx*vec3f(0.1031,0.1030,0.0973));
+q+=dot(q,q.yzx+33.33);
+return fract((q.x+q.y)*q.z);
+}
+fn filmCloud(p:vec2f)->f32{
+let c=floor(p);
+let f=p-c;
+let s=f*f*(3.0-2.0*f);
+return mix(mix(filmHash(c),filmHash(c+vec2f(1.0,0.0)),s.x),mix(filmHash(c+vec2f(0.0,1.0)),filmHash(c+vec2f(1.0,1.0)),s.x),s.y)-0.5;
+}
+fn filmGrain(p:vec2f)->f32{
+return 0.6*filmCloud(p)+0.6*filmCloud(vec2f(0.8*p.x-0.6*p.y,0.6*p.x+0.8*p.y)*1.7+vec2f(17.3,5.9));
+}
+`
+
 const PATCHES: Patch[] = [
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/rayTraceCore\.wgsl\.js$/,
-    why: 'Remembers that light has bounced off something since it left the camera. And lets it go further than 10 metres.',
+    why: 'Remembers that light has bounced off something since it left the camera. And lets it go further than 10 metres. And the camera has room for what its lens does.',
     replace: [
       ['\nisNextRefraction:bool,', '\nhasBounced:bool,\nisNextRefraction:bool,'],
       ['const RAY_MAX_DISTANCE=9999.0;', 'const RAY_MAX_DISTANCE=1e20;'],
+      ['projectionInv: mat4x4<f32>,', 'projectionInv: mat4x4<f32>, glass0: vec4f, glass1: vec4f, glass2: vec4f,'],
     ],
   },
   {
@@ -39,6 +87,18 @@ const PATCHES: Patch[] = [
       ['let hL=cm(3u)<(*ma).alpha;', 'let hL=true;'],
       ['*depth=*depth+1;\n}', 'if(!sampleIgnored){*depth=*depth+1;}\n}'],
       ['if((*path).isNextRefraction){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ=', 'if((*path).isNextRefraction&&!(*path).hasBounced){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ='],
+      ['fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv', `${LENS}fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv`],
+      ['var cam=cW(uv+jitter);', 'var cam=cW(lensBend(uv+jitter));\nvar lensWeight=mix(1.0,pow(max(0.0,-dot(cam.d,normalize(cameraUniform.viewInv[2].xyz))),4.0),cameraUniform.glass2.y);'],
+      ['let ud=cameraUniform.apertureRadius*lc(sample2D(CAMERA_LENS));', 'let ud=cameraUniform.apertureRadius*lensPoint(sample2D(CAMERA_LENS),uv+jitter,&lensWeight);'],
+      ['if(!(liAndAlpha.x<INF&&liAndAlpha.x>-EPS)){', 'liAndAlpha=vec4f(liAndAlpha.rgb*lensWeight,liAndAlpha.a);\nif(!(liAndAlpha.x<INF&&liAndAlpha.x>-EPS)){'],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/wgsl\/aovTrace\.wgsl\.js$/,
+    why: 'The noise filter and the quick picture look at what is where. A lens that bends lines puts it somewhere else.',
+    replace: [
+      ['var ray=cW(uv);', 'var ray=cW(lensBend(uv));'],
+      ['let ray=cW(uv);', 'let ray=cW(lensBend(uv));'],
     ],
   },
   {
@@ -66,14 +126,75 @@ for(var i=0;i<49&&even;i++){
 let near=clamp(vec2i(uv)+vec2i(i%7,i/7)-vec2i(3),vec2i(0),last);
 even=all(abs(load_composedTex(near,0)-raw)<=vec4f(0.004));
 }
-let linear=max(select(denoised.rgb,raw.rgb,even),vec3f(0.0));`,
+var linear=max(select(denoised.rgb,raw.rgb,even),vec3f(0.0));
+let whole=vec2f(composedTexRegion());
+let fringe=fract(lensParams.x);
+if(fringe>0.0&&!even){
+let off=vec2f(uv)+vec2f(0.5)-0.5*whole;
+let r=2.0*off/length(whole/lensParams.yz);
+let by=off*fringe*0.005*dot(r,r);
+for(var c=0;c<2;c++){
+let to=vec2f(uv)+select(-by,by,c==0);
+let base=vec2i(floor(to));
+let part=to-floor(to);
+var seen=vec3f(0.0);
+for(var i=0;i<4;i++){
+let corner=vec2i(i&1,i>>1);
+let share=mix(vec2f(1.0)-part,part,vec2f(corner));
+seen+=max(load_colorTex(clamp(base+corner,vec2i(0),last),0).rgb,vec3f(0.0))*share.x*share.y;
+}
+if(c==0){linear.r=seen.r;}else{linear.b=seen.b;}
+}
+}`,
+      ],
+      [
+        'output.color=vec4f(select(vec3f(0.0),encoded,alpha>0.0),alpha);',
+        `let grain=floor(lensParams.x)/1000.0;
+var film=encoded;
+if(grain>0.0){
+let at=vec2f(uv)/max(1.0,whole.y/lensParams.z/1100.0);
+let same=filmGrain(at);
+let own=vec3f(filmGrain(at+vec2f(91.7,13.1)),filmGrain(at+vec2f(37.3,71.9)),filmGrain(at+vec2f(53.9,29.3)));
+let bright=clamp(dot(encoded,vec3f(0.2126,0.7152,0.0722)),0.0,1.0);
+film=clamp(film+mix(vec3f(same),own,0.3)*grain*0.42*clamp(whole.y/lensParams.z/900.0,0.25,1.0)*(0.25+2.6*bright*(1.0-bright)),vec3f(0.0),vec3f(1.0));
+}
+output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
       ],
     ],
   },
   {
+    file: /mutracer\/lib\/renderer\/WGPURayTraceOutput\.js$/,
+    why: 'Where half of a point is backdrop, its light was counted for the other half too. Such points shone, so a blurred horizon became a bright line as soon as bright places had a glow.',
+    replace: ['r', 'g', 'b'].map((c) => [`fG(color.${c},normal.a,hit,1.0,true)`, `fG(color.${c},normal.a,\${catcher ? 'max(hit,color.a)' : 'hit'},1.0,true)`]),
+  },
+  {
     file: /mutracer\/lib\/renderer\/WGPURenderingPipeline\.js$/,
-    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through.',
-    replace: [['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrops?.get(flatColor.slice(0, 3).join()) ?? flatColor).slice(0, 3), 1]']],
+    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature.',
+    replace: [
+      ["{ label: 'denoisedAlpha', type: 'f32', data: 0 }", "{ label: 'denoisedAlpha', type: 'f32', data: 0 },\n{ label: 'lensParams', type: 'vec4f', data: [0, 1, 1, 0] }"],
+      ['fsDefine: linearToSrgbDefine,', `fsDefine: linearToSrgbDefine + \`${GRAIN}\`,`],
+      ["composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);", "composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);\ncompositeDenoiseDisplayPass.setUniform('lensParams', [Math.max(0, temperature), Math.max(1, contrast), Math.max(1, saturation), 0]);"],
+      ['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrops?.get(flatColor.slice(0, 3).join()) ?? flatColor).slice(0, 3), 1]'],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/cameraUniform\.js$/,
+    why: 'Room for what the lens does.',
+    replace: [
+      ['focusDistance, projectionInverse) {', 'focusDistance, projectionInverse, glass) {'],
+      ['projectionInverse ? 52 : 36', 'projectionInverse ? 64 : 36'],
+      ['values.set(projectionInverse, 36);', 'values.set(projectionInverse, 36), glass && values.set(glass, 52);'],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPURayTracePass\.js$/,
+    why: 'Hands on what the lens does.',
+    replace: [
+      ['cameraUniform: this._uniformBuffer(52 * 4)', 'cameraUniform: this._uniformBuffer(64 * 4)'],
+      ['this._focusDistance, this._projectionInv)', 'this._focusDistance, this._projectionInv, this._glass)'],
+      ['this._focusDistance = camera.focusDistance;', 'this._focusDistance = camera.focusDistance;\nthis._glass = camera.glass;'],
+      ['camera.focusDistance !== this._focusDistance)', 'camera.focusDistance !== this._focusDistance || camera.glass !== this._glass)'],
+    ],
   },
 ]
 

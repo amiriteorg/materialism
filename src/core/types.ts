@@ -56,7 +56,7 @@ export interface Node {
   children: Node[]
 }
 
-export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'scratched' | 'hammered' | 'ripple' | 'knurl' | 'ribs' | 'tread' | 'perforated' | 'honeycomb' | 'leather' | 'quilted' | 'weave' | 'linen' | 'twill' | 'corduroy' | 'knit' | 'felt' | 'carbon' | 'pores' | 'wood' | 'image' | 'skin'
+export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'scratched' | 'hammered' | 'ripple' | 'knurl' | 'ribs' | 'tread' | 'perforated' | 'honeycomb' | 'leather' | 'quilted' | 'weave' | 'linen' | 'twill' | 'corduroy' | 'knit' | 'felt' | 'carbon' | 'pores' | 'wood' | 'image' | 'skin' | 'scan'
 
 export type PatternKind = 'marble' | 'granite' | 'terrazzo' | 'concrete' | 'crackle' | 'speckle' | 'wood' | 'cork' | 'rust' | 'damascus' | 'spun' | 'flakes' | 'forged' | 'swirl' | 'patches' | 'gradient' | 'stripes' | 'checks' | 'print' | 'pearl' | 'handled'
 
@@ -127,6 +127,12 @@ export interface Material {
   finishSize: number
   finishDepth: number
   finishAngle: number
+  /** The relief is really there, so that one sees it from the side and it throws shadows. Otherwise only the light on it is. */
+  raised: boolean
+  /** Fingerprints and fine scratches in the shine, 0 to 1. */
+  marks: number
+  /** Which photographed material the finish 'scan' is. */
+  scan?: string
   /** A picture for the finish 'image'. */
   image?: string
   /** The pictures for the finish 'skin'. */
@@ -238,6 +244,31 @@ export interface Camera {
   parallel?: boolean
   /** What stands up straight stays straight in the picture, as with the shift lens that houses are photographed with. */
   upright?: boolean
+  /** What this lens and film do that a perfect one wouldn't. */
+  optics?: Optics
+}
+
+export interface Optics {
+  /** How large the sensor or the film is, where 1 is 36 x 24 mm. A larger one blurs more at the same f-number. */
+  sensor: number
+  /** How many blades the aperture has. They give blurred lights their shape. 0 makes them round. */
+  blades: number
+  /** How round the blades are, from straight at 0 to a circle at 1. */
+  round: number
+  /** How wide blurred lights are for their height. 1 is round, and cinema lenses have 0.5. */
+  squeeze: number
+  /** How much the tube of the lens hides of the aperture towards the corners, 0 to 1, and the f-number where it is all open. */
+  cat: number
+  wide: number
+  /** Blurred lights have a bright rim at 1 and a bright middle at -1. */
+  ring: number
+  /** Bends straight lines outwards. Below 0 it bends them inwards. */
+  bend: number
+  /** How much darker the corners get, by the law of cosines. 1 is what physics says. */
+  falloff: number
+  /** Coloured edges towards the corners, 0 to 1. */
+  fringe: number
+  grain: number
 }
 
 export interface Shot {

@@ -5,6 +5,7 @@ import { studio } from './light.ts'
 import { cleanMaterial } from './materials.ts'
 import { clamp, distance, identity, length } from './math.ts'
 import { newProject } from './project.ts'
+import { cleanOptics } from './optics.ts'
 import type { Camera, Film, Grade, Label, Lamp, Light, Look, Material, Move, Node, Part, Picture, Project, Shot, Vec3 } from './types.ts'
 
 type Raw = Record<string, unknown>
@@ -34,6 +35,7 @@ function camera(v: unknown, plain: Camera): Camera {
   const r = raw(v)
   const position = vec(r.position, plain.position)
   const target = vec(r.target, plain.target)
+  const optics = cleanOptics(r.optics)
   return {
     ...(distance(position, target) > 0 ? { position, target } : { position: plain.position, target: plain.target }),
     lens: num(r.lens, plain.lens, 5, 2000),
@@ -41,6 +43,7 @@ function camera(v: unknown, plain: Camera): Camera {
     focus: vec(r.focus, null),
     ...(r.parallel === true ? { parallel: true } : {}),
     ...(r.upright === true ? { upright: true } : {}),
+    ...(optics ? { optics } : {}),
   }
 }
 

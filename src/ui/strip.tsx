@@ -1,6 +1,8 @@
 // A flat piece of a material, so that its pattern can be seen while it is changed.
 import { useEffect, useRef } from 'preact/hooks'
-import type { Finish, Material } from '../core/types.ts'
+import { isDrawn } from '../core/finish.ts'
+import type { Drawn } from '../core/finish.ts'
+import type { Material } from '../core/types.ts'
 import * as s from '../app/store.ts'
 import { tileFor } from '../view/surface.ts'
 
@@ -10,7 +12,7 @@ const [W, H] = [564, 92]
 
 const reliefs = new Map<string, HTMLCanvasElement>()
 /** The relief of a pattern as light and shade around a middle grey, with light from the top left. */
-function reliefOf(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): HTMLCanvasElement {
+function reliefOf(finish: Drawn, across: boolean): HTMLCanvasElement {
   const key = `${finish} ${across}`
   let found = reliefs.get(key)
   if (!found) {
@@ -42,17 +44,17 @@ function lay(g: CanvasRenderingContext2D, image: CanvasImageSource & { width: nu
 
 export function Strip({ m }: { m: Material }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const image = m.finish === 'image' && m.image && s.arrived.value >= 0 ? s.shelf.image(m.image) : undefined
-  const shown = m.finish !== 'none' && m.finish !== 'skin' && (m.finish !== 'image' || !!image)
+  const image = s.arrived.value < 0 ? undefined : m.finish === 'image' && m.image ? s.shelf.image(m.image) : m.finish === 'scan' ? s.shelf.scan(`${m.scan}-color`) : undefined
+  const shown = isDrawn(m.finish) || !!image
   const across = Math.abs(m.finishAngle % 180) === 90
   useEffect(() => {
     const g = canvas.current?.getContext('2d')
-    if (!g || m.finish === 'none' || m.finish === 'skin') return
+    if (!g || !shown) return
     g.globalAlpha = 1
     g.globalCompositeOperation = 'source-over'
     g.fillStyle = m.color
     g.fillRect(0, 0, W, H)
-    if (m.finish === 'image') {
+    if (!isDrawn(m.finish)) {
       g.globalCompositeOperation = 'multiply'
       if (image) lay(g, image, m.finishSize)
       return

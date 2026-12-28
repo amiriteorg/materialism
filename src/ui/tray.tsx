@@ -4,6 +4,7 @@ import { frameCount } from '../core/film.ts'
 import { sameCamera } from '../core/camera.ts'
 import { STYLES, sameGrade } from '../core/grade.ts'
 import { STUDIOS } from '../core/light.ts'
+import { CAMERAS, styleOf } from '../core/optics.ts'
 import type { Place } from '../core/light.ts'
 import { FAMILIES, oftenFirst } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
@@ -145,10 +146,10 @@ function Materials() {
 
 // Presets: pictures of what a click will do, on the person's own product
 
-function Tile({ name, on, image, filter, dark, onClick }: { name: string; on: boolean; image: string | undefined; filter?: string; dark?: number; onClick: () => void }) {
+function Tile({ name, hint, on, image, filter, dark, onClick }: { name: string; hint?: string; on: boolean; image: string | undefined; filter?: string; dark?: number; onClick: () => void }) {
   return (
     <li class="tile" data-on={on || undefined}>
-      <button type="button" aria-pressed={on} onClick={onClick} title={name}>
+      <button type="button" aria-pressed={on} onClick={onClick} title={hint ?? name}>
         <span class="shows" data-waits={!image || undefined}>
           {image && <img src={image} alt="" draggable={false} {...(filter ? { style: { filter } } : {})} />}
           {!!dark && <i style={{ background: vignetteOf(dark) }} />}
@@ -190,9 +191,15 @@ function Views() {
   const real = useComputed(() => new Map(viewsOf(s.project.value, s.boxes.value, s.bounds.value, s.aspect.value).map((v) => [v.id, { ...v.camera, fstop: s.project.value.camera.fstop }])))
   return (
     <div class="tray">
-      <nav class="tabs" aria-label="Views"><h2>Views</h2></nav>
+      <nav class="tabs" aria-label="Views and cameras">
+        <h2>Camera</h2>
+        {([['views', 'Views'], ['lenses', 'Lenses and film']] as const).map(([id, n]) => (
+          <button type="button" key={id} aria-pressed={s.cameraRow.value === id} onClick={() => (s.cameraRow.value = id)}>{n}</button>
+        ))}
+      </nav>
       <ul class="tiles" onWheel={sideways}>
-        {views.value.map((v) => {
+        {s.cameraRow.value === 'lenses' && CAMERAS.map((x) => <Tile key={x.id} name={x.name} hint={x.hint} on={styleOf(p.camera)?.id === x.id} image={scouted.value.get(`lens ${x.id}`)} onClick={() => s.useCamera(x)} />)}
+        {s.cameraRow.value === 'views' && views.value.map((v) => {
           const c = real.value.get(v.id)
           return <Tile key={v.id} name={v.name} on={!!c && sameCamera({ ...c, focus: p.camera.focus }, p.camera)} image={scouted.value.get(`view ${v.id}`)} onClick={() => c && s.mayMove() && s.look({ ...p, camera: { ...c, focus: p.camera.focus } })} />
         })}

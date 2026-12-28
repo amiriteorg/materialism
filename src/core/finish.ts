@@ -3,6 +3,10 @@
 import { clamp, mix, smooth } from './math.ts'
 import type { Finish } from './types.ts'
 
+/** The finishes that are calculated here. */
+export type Drawn = Exclude<Finish, 'none' | 'image' | 'skin' | 'scan'>
+export const isDrawn = (f: Finish): f is Drawn => f !== 'none' && f !== 'image' && f !== 'skin' && f !== 'scan'
+
 export interface Tile {
   size: number
   /** RGBA, one byte each. */
@@ -11,6 +15,9 @@ export interface Tile {
   color?: Uint8ClampedArray
   /** The colour has holes in it. */
   holes?: boolean
+  /** How high each point is, and the height of white as a share of the tile's width. */
+  height: Uint8ClampedArray
+  relief: number
 }
 
 const wrap = (n: number, period: number): number => ((n % period) + period) % period
@@ -107,7 +114,7 @@ function scratched(size: number): Float32Array {
   return (scratches = out)
 }
 
-const PATTERNS: Record<Exclude<Finish, 'none' | 'image' | 'skin'>, Pattern> = {
+const PATTERNS: Record<Drawn, Pattern> = {
   brushed: {
     size: 1024,
     relief: 0.0015,
@@ -406,7 +413,7 @@ function threads(u: number, v: number, n: number, over: (x: number, y: number) =
 }
 
 /** Calculates a tile. `across` turns the pattern by a quarter. */
-export function makeTile(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across = false): Tile {
+export function makeTile(finish: Drawn, across = false): Tile {
   const { size, relief, at } = PATTERNS[finish]
   const heights = new Float32Array(size * size)
   const rough = new Uint8ClampedArray(size * size * 4)
@@ -427,6 +434,8 @@ export function makeTile(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, acr
         holes ||= p.a === 0
       }
     }
+  const height = new Uint8ClampedArray(size * size * 4)
+  heights.forEach((h, i) => height.set([h * 255, h * 255, h * 255, 255], i * 4))
   const normal = new Uint8ClampedArray(size * size * 4)
   const k = (relief * size) / 2
   for (let y = 0; y < size; y++)
@@ -436,5 +445,5 @@ export function makeTile(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, acr
       const l = 1 / Math.hypot(dx, dy, 1)
       normal.set([(-dx * l * 0.5 + 0.5) * 255, (-dy * l * 0.5 + 0.5) * 255, (l * 0.5 + 0.5) * 255, 255], (y * size + x) * 4)
     }
-  return { size, normal, rough, ...(color ? { color } : {}), ...(holes ? { holes } : {}) }
+  return { size, normal, rough, height, relief, ...(color ? { color } : {}), ...(holes ? { holes } : {}) }
 }

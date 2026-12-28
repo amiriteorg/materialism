@@ -1,6 +1,6 @@
 // The state of the program, and what the buttons do.
 import { batch, computed, effect, signal } from '@preact/signals'
-import { frame } from '../core/camera.ts'
+import { frame, rayAt, withLens } from '../core/camera.ts'
 import { cleanProject } from '../core/clean.ts'
 import { filmAt } from '../core/film.ts'
 import { History } from '../core/history.ts'
@@ -12,7 +12,10 @@ import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { diagonal, emptyBox, multiply, transformBox, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
+import { PERFECT, gradeOf } from '../core/optics.ts'
+import type { CameraStyle } from '../core/optics.ts'
 import { matchParts } from '../core/parts.ts'
+import { pick } from '../core/pick.ts'
 import type { Target } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
 import type { Camera, Label, Material, Part, Project, Vec3 } from '../core/types.ts'
@@ -92,6 +95,33 @@ export const shelf: Library = {
   shape: (id) => assets.shapes.get(id),
   image: (id) => bitmaps.get(id) ?? mineRead.get(id),
   lightPicture: (id) => lightPictures.get(id),
+  scan: (file) => {
+    if (!scans.has(file)) void fetchScan(file)
+    return scans.get(file) ?? undefined
+  },
+  ready: async () => void (await Promise.all(fetching)),
+}
+
+/** The photographed materials. They come from our own address, when somebody first uses them. Null is one that is on its way, or didn't come. */
+const scans = new Map<string, ImageBitmap | null>()
+const fetching = new Set<Promise<void>>()
+function fetchScan(file: string): Promise<void> {
+  scans.set(file, null)
+  const job = (async () => {
+    try {
+      const r = await fetch(`${import.meta.env.BASE_URL}scans/${file}.webp`)
+      if (!r.ok) throw new Error(`${r.status}`)
+      scans.set(file, await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))
+      arrived.value++
+    } catch {
+      say('The picture of a material could not be loaded. Check your connection, then choose the material again.', true)
+      // Asked for again the next time, but not at once
+      setTimeout(() => scans.delete(file), 5000)
+    }
+  })()
+  fetching.add(job)
+  void job.finally(() => fetching.delete(job))
+  return job
 }
 export const imageOf = (id: string): Image | undefined => assets.images.get(id)
 export const shapeOf = (id: string): Shape | undefined => assets.shapes.get(id)
@@ -246,6 +276,23 @@ export const howItSees = (c: Camera): HowItSees => (c.parallel ? 'parallel' : c.
 export function setSeeing(how: HowItSees): void {
   const { parallel: _, upright: __, ...camera } = project.value.camera
   change({ ...project.value, camera: how === 'perspective' ? camera : { ...camera, [how]: true } })
+}
+
+/** What the row under the picture shows while one works with the camera. */
+export const cameraRow = signal<'views' | 'lenses'>('views')
+
+/** Another camera from the same side, sharp where the product is nearest in the middle of the picture. */
+export function useCamera(x: CameraStyle): void {
+  if (!mayMove()) return
+  const p = project.value
+  change({ ...p, camera: withStyle(p.camera, x), grade: gradeOf(x) })
+}
+export function withStyle(from: Camera, x: CameraStyle): Camera {
+  const { parallel: _, optics: __, ...plain } = from
+  const c = withLens(plain, x.lens ?? plain.lens, true)
+  if (x.id === 'perfect') return { ...c, fstop: 0 }
+  const seen = pick(rayAt(c, 0.5, 0.5, aspect.value), targets())
+  return { ...c, fstop: x.fstop ?? c.fstop, focus: c.focus ?? seen?.point ?? null, optics: { ...PERFECT, ...x.optics } }
 }
 
 export function frameAll(): void {

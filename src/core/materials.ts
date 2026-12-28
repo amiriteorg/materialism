@@ -1,6 +1,9 @@
 import { hex } from './color.ts'
 import { newId } from './id.ts'
 import { cleanPattern, newPattern } from './pattern.ts'
+import { SCANNED } from './scanned.ts'
+import { isScan, SCANS } from './scans.ts'
+import type { ScanId } from './scans.ts'
 import type { Material, Pattern, Skin } from './types.ts'
 
 export const PLAIN: Omit<Material, 'id' | 'name' | 'family'> = {
@@ -24,6 +27,8 @@ export const PLAIN: Omit<Material, 'id' | 'name' | 'family'> = {
   finishSize: 20,
   finishDepth: 0.5,
   finishAngle: 0,
+  raised: false,
+  marks: 0,
   mapping: 'box',
 }
 
@@ -33,6 +38,7 @@ export interface Preset extends Values {
   name: string
   family: string
   pattern?: Pattern
+  scan?: string
 }
 
 /** What people reach for most, as different as can be. They come right after one's own when all materials are shown. */
@@ -66,6 +72,9 @@ const glass = (id: string, name: string, color: string, more: Values = {}): Pres
 const soft = (id: string, name: string, color: string, more: Values = {}): Preset => ({ id, name, family: 'Leather and cloth', color, rough: 0.6, ...more })
 const wood = (id: string, name: string, color: string, more: Values = {}): Preset => ({ id, name, family: 'Wood and paper', color, rough: 0.45, finish: 'wood', finishSize: 90, finishDepth: 0.5, edge: 0.3, ...more })
 const stone = (id: string, name: string, color: string, rough: number, more: Values = {}): Preset => ({ id, name, family: 'Stone and ceramic', color, rough, edge: 0.3, ...more })
+
+/** A photographed material, with the colour and the roughness that were measured. */
+const scan = (id: string, family: string, which: ScanId, more: Values & { name?: string } = {}): Preset => ({ id, name: SCANS[which].name, family, color: SCANNED[which]?.color ?? '#808080', rough: SCANNED[which]?.rough ?? 0.6, finish: 'scan', scan: which, finishSize: SCANS[which].size, ...more })
 
 export const PRESETS: Preset[] = [
   metal('aluminium-blasted', 'Aluminium, blasted', ALUMINIUM, 0.36, { finish: 'blasted', finishSize: 6, finishDepth: 0.4 }),
@@ -182,6 +191,21 @@ export const PRESETS: Preset[] = [
   glass('crystal', 'Cut crystal', '#ffffff', { ior: 1.7, dispersion: 0.6 }),
   glass('water', 'Water', hex([0.969, 0.996, 0.997]), { ior: 1.3325, depth: 60 }),
 
+  scan('leather-fine', 'Leather and cloth', 'leather', { name: 'Leather, fine grain, tan', color: '#a0683c', rough: 0.5 }),
+  scan('leather-fine-black', 'Leather and cloth', 'leather', { name: 'Leather, fine grain, black', color: '#262322', rough: 0.46 }),
+  scan('leather-fine-cream', 'Leather and cloth', 'leather', { name: 'Leather, fine grain, cream', color: '#d9cdb8' }),
+  scan('leather-worn', 'Leather and cloth', 'leather-worn'),
+  scan('leather-pebbled', 'Leather and cloth', 'leather-pebbled'),
+  scan('linen-rough', 'Leather and cloth', 'linen', { name: 'Rough linen, natural', color: '#cdbfa6', fuzz: 0.25, fuzzColor: '#f1e8d8' }),
+  scan('linen-rough-blue', 'Leather and cloth', 'linen', { name: 'Rough linen, blue', fuzz: 0.25, fuzzColor: '#cbd8e8' }),
+  scan('tweed', 'Leather and cloth', 'tweed', { fuzz: 0.3, fuzzColor: '#e8e3da' }),
+  scan('teddy', 'Leather and cloth', 'teddy', { fuzz: 0.5, fuzzColor: '#fbf0e2' }),
+  scan('herringbone', 'Leather and cloth', 'herringbone', { fuzz: 0.35, fuzzColor: '#cfcac2' }),
+  scan('melange', 'Leather and cloth', 'melange', { fuzz: 0.3, fuzzColor: '#e4e1dc' }),
+  scan('velour', 'Leather and cloth', 'velvet', { fuzz: 0.7, fuzzColor: '#e58a9c' }),
+  scan('corduroy-ribbed', 'Leather and cloth', 'corduroy', { fuzz: 0.4, fuzzColor: '#c9cfbd' }),
+  scan('denim-dark', 'Leather and cloth', 'denim', { fuzz: 0.15, fuzzColor: '#8fa0bb' }),
+  scan('jute', 'Leather and cloth', 'jute', { fuzz: 0.2, fuzzColor: '#e2cba8' }),
   soft('leather-tan', 'Leather, tan', '#9a5b30', { rough: 0.48, finish: 'leather', finishSize: 26, finishDepth: 0.55, coat: 0.15, coatRough: 0.4 }),
   soft('leather-brown', 'Leather, brown', '#4a2a1a', { rough: 0.45, finish: 'leather', finishSize: 26, finishDepth: 0.55, coat: 0.2, coatRough: 0.35 }),
   soft('leather-black', 'Leather, black', '#1d1b1a', { rough: 0.42, finish: 'leather', finishSize: 26, finishDepth: 0.55, coat: 0.2, coatRough: 0.35 }),
@@ -201,6 +225,15 @@ export const PRESETS: Preset[] = [
   soft('felt-red', 'Felt, red', '#a3302b', { rough: 0.95, finish: 'felt', finishSize: 34, finishDepth: 0.7, fuzz: 0.6, fuzzColor: '#e08a83' }),
   soft('knit-cream', 'Knit, cream', '#d8cbb3', { rough: 0.9, finish: 'knit', finishSize: 14, finishDepth: 0.9, fuzz: 0.7, fuzzColor: '#f4ead6' }),
 
+  scan('oak-veneer', 'Wood and paper', 'oak', { name: 'Oak veneer, oiled', color: '#b08a5e', rough: 0.45, edge: 0.3 }),
+  scan('walnut-veneer', 'Wood and paper', 'walnut', { name: 'Walnut veneer, oiled', color: '#7a5740', rough: 0.42, edge: 0.3 }),
+  scan('walnut-veneer-raw', 'Wood and paper', 'walnut', { name: 'Walnut veneer, raw', edge: 0.3 }),
+  scan('walnut-smoked', 'Wood and paper', 'walnut-smoked', { edge: 0.3 }),
+  scan('teak-veneer', 'Wood and paper', 'teak', { rough: 0.45, edge: 0.3 }),
+  scan('maple-veneer', 'Wood and paper', 'maple', { edge: 0.3 }),
+  scan('cherry-veneer', 'Wood and paper', 'cherry', { edge: 0.3 }),
+  scan('rosewood-veneer', 'Wood and paper', 'rosewood', { color: '#8c5238', rough: 0.35, edge: 0.3 }),
+  scan('black-veneer', 'Wood and paper', 'black-wood', { color: '#322d2b', rough: 0.4, edge: 0.3 }),
   wood('oak-natural', 'Oak, natural', '#d3a976'),
   wood('oak', 'Oak, oiled', '#b98d5b'),
   wood('walnut', 'Walnut, oiled', '#6a4530'),
@@ -219,6 +252,9 @@ export const PRESETS: Preset[] = [
   wood('paper-white', 'White paper', hex([0.794, 0.82, 0.84]), { finish: 'none', rough: 0.85, edge: 0 }),
   wood('card-kraft', 'Brown card', hex([0.351, 0.208, 0.11]), { finish: 'grain', finishSize: 12, finishDepth: 0.25, rough: 0.85, edge: 0 }),
 
+  scan('marble-real', 'Stone and ceramic', 'marble', { rough: 0.12, finishDepth: 0.1, edge: 0.3 }),
+  scan('marble-real-black', 'Stone and ceramic', 'marble-black', { name: 'Marble, black with white veins', rough: 0.12, finishDepth: 0.1, edge: 0.3 }),
+  scan('travertine', 'Stone and ceramic', 'travertine', { rough: 0.35, edge: 0.3 }),
   stone('porcelain', 'Porcelain', hex([0.745, 0.745, 0.723]), 0.06, { soft: 0.3, softDepth: 1.5 }),
   stone('ceramic-matt', 'Matt glaze', '#d8cfc0', 0.42, { coat: 0.25, coatRough: 0.3, finish: 'grain', finishSize: 60, finishDepth: 0.06 }),
   stone('terracotta', 'Terracotta', hex([0.555, 0.212, 0.11]), 0.95, { finish: 'pores', finishSize: 60, finishDepth: 0.3 }),
@@ -286,6 +322,7 @@ const LIMITS: Partial<Record<keyof Material, [number, number]>> = {
   finishSize: [0.1, 5000],
   finishDepth: [0, 1],
   finishAngle: [-360, 360],
+  marks: [0, 1],
 }
 
 /** Makes sure that a material from a file has every value, and only values that make sense. */
@@ -305,6 +342,8 @@ export function cleanMaterial(raw: unknown): Material {
   if (typeof r.image === 'string') out.image = r.image
   if (r.skin && typeof r.skin === 'object') out.skin = cleanSkin(r.skin as Record<string, unknown>)
   else if (out.finish === 'skin') out.finish = 'none'
+  if (isScan(r.scan)) out.scan = r.scan
+  else if (out.finish === 'scan') out.finish = 'none'
   const pattern = cleanPattern(r.pattern)
   if (pattern) out.pattern = pattern
   if (!FINISHES.includes(out.finish as (typeof FINISHES)[number])) out.finish = 'none'
@@ -313,7 +352,7 @@ export function cleanMaterial(raw: unknown): Material {
   return out as unknown as Material
 }
 
-export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'scratched', 'hammered', 'ripple', 'knurl', 'ribs', 'tread', 'perforated', 'honeycomb', 'leather', 'quilted', 'weave', 'linen', 'twill', 'corduroy', 'knit', 'felt', 'carbon', 'pores', 'wood', 'image', 'skin'] as const
+export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'scratched', 'hammered', 'ripple', 'knurl', 'ribs', 'tread', 'perforated', 'honeycomb', 'leather', 'quilted', 'weave', 'linen', 'twill', 'corduroy', 'knit', 'felt', 'carbon', 'pores', 'wood', 'image', 'skin', 'scan'] as const
 
 export const SKIN_PICTURES = ['color', 'rough', 'metal', 'relief', 'glow'] as const
 

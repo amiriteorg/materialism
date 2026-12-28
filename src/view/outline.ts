@@ -1,8 +1,9 @@
 // Draws a line around chosen parts, over the picture. It is an ordinary quick drawing, so it follows the pointer while
 // the picture behind it is still being calculated.
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderTarget, WebGLRenderer, Vector2 } from 'three'
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderTarget, WebGLRenderer, Vector2, Vector4 } from 'three'
 import { fieldOfView, seeing } from '../core/camera.ts'
 import { add, degrees, distance, radians } from '../core/math.ts'
+import { halves } from '../core/optics.ts'
 import type { Camera, Mat4 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 
@@ -17,8 +18,11 @@ const EDGE = `
 uniform sampler2D mask;
 uniform vec2 step;
 uniform vec3 accent;
-varying vec2 at;
+uniform vec4 lens;
+varying vec2 place;
 void main() {
+  // The lens bends lines. This is where they would be without it
+  vec2 at = 0.5 + (place - 0.5) * (1.0 + lens.z * dot((place - 0.5) * lens.xy, (place - 0.5) * lens.xy));
   vec2 here = texture2D(mask, at).rg;
   vec2 most = here;
   for (int i = 0; i < 12; i++) {
@@ -56,8 +60,8 @@ export class Outline {
     this.edges = new Mesh(
       new PlaneGeometry(2, 2),
       new ShaderMaterial({
-        uniforms: { mask: { value: this.target.texture }, step: { value: new Vector2() }, accent: { value: new Color(accent).convertLinearToSRGB() } },
-        vertexShader: 'varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        uniforms: { mask: { value: this.target.texture }, step: { value: new Vector2() }, lens: { value: new Vector4() }, accent: { value: new Color(accent).convertLinearToSRGB() } },
+        vertexShader: 'varying vec2 place; void main() { place = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
         fragmentShader: EDGE,
         transparent: true,
         depthTest: false,
@@ -102,6 +106,8 @@ export class Outline {
     camera.updateProjectionMatrix()
     if (shift !== 0) camera.projectionMatrix.elements[9] = shift * camera.projectionMatrix.elements[5]!
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+    const [a, b] = halves(aspect)
+    this.edges.material.uniforms.lens!.value.set(2 * a * spread.x, 2 * b * spread.y, c.parallel ? 0 : (c.optics?.bend ?? 0), 0)
     this.renderer.setRenderTarget(this.target)
     this.renderer.clear()
     if (list.length > 0) this.renderer.render(this.scene, camera)
