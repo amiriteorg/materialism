@@ -82,6 +82,17 @@ test('every mood gets the paper it asks for, with few lamps', () => {
   }
 })
 
+test('light from everywhere only helps out, because it draws no shape', () => {
+  // Also for a mood that would like it best to see no shape at all
+  const flat = { ...MOODS[0]!, form: 0, outline: 0 }
+  for (const id of ['plastic-white', 'plastic-black', 'plastic-red', 'concrete']) {
+    const { points, list, pictures } = setUp(id)
+    const { powers } = mix(flat, points, list, pictures)
+    assert.ok(powers[list.findIndex((x) => x.around)]! <= 0.5, `${id}: ${powers.at(-1)}`)
+    assert.ok(powers.some((w, k) => w > 0 && !list[k]!.around), `${id} has no lamp`)
+  }
+})
+
 test('white things get darker paper, so that they can be seen on it', () => {
   const clean = MOODS.find((x) => x.id === 'clean')!
   const paperFor = (id: string): number => { const { points, list, pictures } = setUp(id); const f = mix(clean, points, list, pictures); const l = lightFor(clean, f, list, points); const seen = draw(points, l).filter((_, i) => !points[i]!.material); return seen.reduce((s, v) => s + v, 0) / seen.length }

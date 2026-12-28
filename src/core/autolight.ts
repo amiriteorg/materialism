@@ -45,12 +45,14 @@ export interface Mood {
   lamps: number
   /** How much an outline counts that is lost in the backdrop. */
   outline: number
+  /** How much it counts that the paper isn't the same everywhere. */
+  even?: number
   tint?: 'warm' | 'other'
 }
 
 export const MOODS: Mood[] = [
   { id: 'clean', name: 'Clean', hint: 'Soft light on light grey paper, for most products', paper: 0.8, form: 0.55, level: 1, lamps: 4, outline: 1 },
-  { id: 'white', name: 'White', hint: 'As shops want it: bright, even, on white', paper: 0.96, form: 0.35, level: 1.06, lamps: 5, outline: 1.4 },
+  { id: 'white', name: 'White', hint: 'As shops want it: bright, even, on white', paper: 0.96, form: 0.35, level: 1.06, lamps: 5, outline: 1.4, even: 2.5 },
   { id: 'shape', name: 'Strong shape', hint: 'Light from one side, so that the shape is easy to read', paper: 0.5, form: 1.15, level: 0.95, lamps: 3, outline: 1 },
   { id: 'dark', name: 'Dark', hint: 'A dark room, with light along the edges', paper: 0.13, form: 1.3, level: 0.82, lamps: 4, outline: 2.2 },
   { id: 'warm', name: 'Warm', hint: 'As in the evening sun, on warm paper', paper: 0.66, form: 0.9, level: 0.95, lamps: 3, outline: 1, tint: 'warm' },
@@ -220,11 +222,13 @@ export function mix(mood: Mood, points: Point[], list: Candidate[], pictures: Fl
     }
     if (paperAt.length > 0) {
       mean /= paperAt.length
-      bad += 12 * (mean - goalOfPaper) ** 2 + 0.6 * Math.sqrt(Math.max(0, square / paperAt.length - mean * mean))
+      bad += 12 * (mean - goalOfPaper) ** 2 + (mood.even ?? 0.6) * Math.sqrt(Math.max(0, square / paperAt.length - mean * mean))
     }
     const on = powers.filter((w) => w > 0).length
     return bad + 0.008 * on + 0.08 * Math.max(0, on - mood.lamps)
   }
+  // Light from everywhere draws no shape, so it only helps out
+  const most = list.map((x) => (x.around ? 0.5 : 6))
   let best: Mixture = { powers: list.map(() => 0), paper: 0.5, score: Infinity }
   // Downhill from the light on the left, and from the one on the right. The better end wins
   for (const first of [0, 1]) {
@@ -239,14 +243,13 @@ export function mix(mood: Mood, points: Point[], list: Candidate[], pictures: Fl
         if (s < score - 1e-6) [powers, paper, score] = [now, sheet, s]
       }
       for (let k = 0; k < list.length; k++) {
-        const most = list[k]!.around ? 0.5 : 6
         const now = powers[k]!
-        for (const next of now === 0 ? [0.08, 0.3, 0.9] : [0, now * 2 ** -fine, now * 2 ** (-fine / 3), now * 2 ** (fine / 3), now * 2 ** fine]) attempt(powers.map((w, i) => (i === k ? Math.min(most, next) : w)), paper)
+        for (const next of now === 0 ? [0.08, 0.3, 0.9] : [0, now * 2 ** -fine, now * 2 ** (-fine / 3), now * 2 ** (fine / 3), now * 2 ** fine]) attempt(powers.map((w, i) => (i === k ? Math.min(most[k]!, next) : w)), paper)
         // Another lamp in its place
-        if (now > 0) for (let i = 0; i < list.length; i++) if (powers[i] === 0 && powers[k] === now) attempt(powers.map((w, j) => (j === k ? 0 : j === i ? now : w)), paper)
+        if (now > 0) for (let i = 0; i < list.length; i++) if (powers[i] === 0 && powers[k] === now) attempt(powers.map((w, j) => (j === k ? 0 : j === i ? Math.min(most[i]!, now) : w)), paper)
       }
       for (const f of [2 ** -fine, 2 ** (-fine / 4), 2 ** (fine / 4), 2 ** fine]) attempt(powers, clamp(paper * f, 0.015, 0.88))
-      for (const f of [2 ** -fine, 2 ** (-fine / 4), 2 ** (fine / 4), 2 ** fine]) attempt(powers.map((w, k) => Math.min(list[k]!.around ? 0.5 : 6, w * f)), paper)
+      for (const f of [2 ** -fine, 2 ** (-fine / 4), 2 ** (fine / 4), 2 ** fine]) attempt(powers.map((w, k) => Math.min(most[k]!, w * f)), paper)
     }
     if (score < best.score) best = { powers, paper, score }
   }

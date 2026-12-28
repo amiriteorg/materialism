@@ -17,17 +17,21 @@ It is free and open source, and it is made to be an alternative to KeyShot. It i
 | --- | --- |
 | Open a file with its parts and names | STEP, IGES, BREP, GLB, glTF, OBJ, STL, PLY, 3MF, FBX, USDZ, DAE |
 | Update it when the CAD file changes | Parts keep their materials, labels and movements, also when some have new names |
-| Put a material on a part | Drag one of 171 onto it. Parts that share a material change together. A flat piece of the surface shows how large its grain is |
+| Put a material on a part | Drag one of 200 onto it. Parts that share a material change together. A flat piece of the surface shows how large its grain is |
+| Use photographed materials | 29 of them come from photographs of real veneer, leather, cloth and stone, in their real size. Coarse cloth and leather have real depth, which you see along the edges |
+| Make it look used | Fingerprints, fine scratches and worn edges, as much or as little as you like |
 | Change what it is made of | 21 patterns are calculated right through the part, so they have no seams and never repeat: marble, terrazzo, solid wood, forged carbon, turned metal, rust. On top of it comes one of 22 surfaces, from brushed to quilted |
 | See the result right away | The picture is calculated ray by ray on your graphics card and gets cleaner while you leave it alone |
-| Light it | Choose one of ten lights from small pictures of your own product, then click the place where a highlight should be, or drag the lamps on a map. HDR and EXR pictures work too |
-| Use a real lens | 12 to 300 mm, with blur in front of and behind the part you click. Upright lines for houses and tall products, parallel lines for drawings and icons |
+| Light it | Choose one of twelve lights from small pictures of your own product, then click the place where a highlight should be, or drag the lamps on a map. Lamps hang in the room, over a sheet of paper, or far away. HDR and EXR pictures work too |
+| Let the program light it | "Light it for me" tries about 19 lamps on your own product and works out six lights from them: clean, white, with a strong shape, dark, warm and on a colour. The lamps stay yours to move |
+| Use a real lens | 12 to 300 mm, with blur in front of and behind the part you click. Upright lines for houses and tall products, parallel lines for drawings and icons. Ten cameras, such as 35 mm film, macro and an old lens, bend, darken and blur as theirs do |
 | Find the view | Small pictures of the product from every side. Click one to go there |
 | Measure it | Click two points of the product and read the distance |
 | Save a picture | PNG, JPEG or WebP, up to 8,192 points wide. PNG and JPEG files know their print size, PNG and WebP can have a see-through background |
 | Put a logo on it | PNG, JPEG, WebP or SVG, as print, foil or lacquer |
 | Set the colours | Eight styles, or your own contrast, shadows, highlights, warmth, vignette and glow |
 | Keep looks and cameras | Every look from every camera, saved at once |
+| Make a whole set | For a web shop, a website, social media or a catalogue: you say which sides, lights and sizes, and get all pictures in one file. The lamps go around the product with the camera |
 | Make a film | A turntable, parts that slide or spin, a product that comes apart. MP4 or single pictures |
 | Show it on a website | One HTML file with the product, which visitors turn with a finger or the mouse. It needs no other files and no graphics card |
 | Go on later | The browser keeps the project of every tab. Save it as one file to take it somewhere else |
@@ -91,7 +95,7 @@ npm run build    # the finished files, in dist/
 ## Test it
 
 ```sh
-npm run check        # types and 99 tests, without a browser
+npm run check        # types and 117 tests, without a browser
 npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
 npm run test:build   # tries the finished files with their real security policy
 ```
@@ -108,7 +112,9 @@ that shows it helps, if you may share it. Report a security hole
 [MuTracer](https://github.com/pissang/mutracer) (MIT) for the light, [Open CASCADE](https://dev.opencascade.org) through
 [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL 2.1) for CAD files, [three.js](https://threejs.org) (MIT) for
 3D files, [Preact](https://preactjs.com) (MIT), Intel's Open Image Denoise weights (Apache 2.0) and the typeface Instrument Sans
-(OFL 1.1). The colours of metals and glass come from [Physically Based](https://physicallybased.info) (CC0). Every build has a
+(OFL 1.1). The colours of metals and glass come from [Physically Based](https://physicallybased.info) (CC0), and the
+photographs of materials from [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com) (CC0). The colour of
+cumaru is our own, on a photograph of sapele. Every build has a
 `licences.txt` with all of them.
 
 KeyShot is a trademark of its owner, who has nothing to do with this project. Nothing here comes from KeyShot's program.

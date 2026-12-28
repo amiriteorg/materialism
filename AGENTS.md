@@ -21,6 +21,9 @@ the program does and what it can't do.
 - **The renderer only gets something ready while it draws.** Waiting for a shader without drawing never ends: see `patterns` in
   `src/view/stage.ts`.
 - **Only a change of the picture begins the picture again.** Moving the mouse, choosing a part or a new name don't.
+- **Automatic light adds up pictures.** Light is additive, so `src/core/autolight.ts` takes one picture for each lamp and mixes them as sums.
+  What a mood wants is written in `MOODS`. Look at the pictures of a few very different products before you change a number there.
+- Photographed materials only come from sources under CC0, and `src/core/scans.ts` names each one. We changed the colours of one: `scripts/cumaru.ts`.
 - `README.md` says what is measured, when and on what. Measure again before you change a number.
 
 ## Where things are
@@ -29,7 +32,8 @@ the program does and what it can't do.
   Lengths are mm, angles degrees, colours sRGB as `#rrggbb`, and Y points up.
 - `src/io/`: reading and writing files. CAD files are read in a worker.
 - `src/view/`: from the project to MuTracer's scene.
-- `src/app/`: the state of the window (`store.ts`) and everything that takes time.
+- `src/app/`: the state of the window (`store.ts`) and everything that takes time, such as trying lamps (`autolight.ts`) and making a
+  whole set (`flow.ts`, planned in `src/core/flow.ts`).
 - `src/ui/`: what one sees, in Preact.
 - `samples/`: the radio as a CAD file, with the program that makes it (CadQuery).
 - `public/`: finished files that go out as they are. `scripts/chips.ts`, `scripts/sample.ts` and

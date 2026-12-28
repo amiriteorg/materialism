@@ -594,6 +594,58 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'own light: the program hangs the lamps for this product, and measures its brightness',
+    async () => {
+      await sampleAgain()
+      await mode('Light')
+      await button('Rim light').click()
+      const before = await store<string>('return JSON.stringify(s.currentLight.value)')
+      const t0 = Date.now()
+      await button('Light it for me').click()
+      await page.waitForFunction(() => document.querySelectorAll('.tiles .tile').length === 6, undefined, { timeout: 120000 })
+      const took = ((Date.now() - t0) / 1000).toFixed(1)
+      assert.equal(await store('return s.currentLight.value.name'), 'Clean')
+      await button('Undo').click()
+      assert.equal(await store<string>('return JSON.stringify(s.currentLight.value)'), before, 'one step back is the light from before')
+      const region: Region = [0.2, 0.2, 0.8, 0.85]
+      /** How light the product and the far corners are. */
+      const of = async (name: string): Promise<{ product: number; corner: number; bytes: Buffer }> => {
+        await page.locator('.tiles').getByRole('button', { name, exact: true }).click()
+        await settle(60)
+        await shot(`4-own-${name.toLowerCase().replaceAll(' ', '-')}`)
+        const bytes = await seen()
+        const mean = async (r: Region): Promise<number> => (await measure(bytes, r)).color.reduce((n, x) => n + x / 3, 0)
+        return { product: await mean(region), corner: await mean([0.01, 0.01, 0.1, 0.1]), bytes }
+      }
+      const said: string[] = []
+      const all = new Map<string, Awaited<ReturnType<typeof of>>>()
+      for (const name of ['Clean', 'White', 'Strong shape', 'Dark', 'Warm', 'On a colour']) {
+        const x = await of(name)
+        const lamps = await store<number>('return s.currentLight.value.lamps.length')
+        assert.ok(lamps >= 1 && lamps <= 7, `${name} has ${lamps} lamps`)
+        assert.ok(x.product > 25, `the product can hardly be seen in "${name}": ${x.product}`)
+        for (const [other, y] of all) assert.ok((await measure(x.bytes, undefined, y.bytes)).change > 3, `${name} looks like ${other}`)
+        all.set(name, x)
+        said.push(`${name} ${lamps} lamps, product ${x.product.toFixed(0)}, corner ${x.corner.toFixed(0)}`)
+      }
+      console.log(`    ${took} s. ${said.join('; ')}`)
+      assert.ok(all.get('White')!.corner > 225, `"White" has to stand on white, ${all.get('White')!.corner}`)
+      assert.ok(all.get('Dark')!.corner < 60, `"Dark" has to be dark behind the product, ${all.get('Dark')!.corner}`)
+      // The same product needs no new trial
+      await button('Use the best one').click()
+      assert.equal(await store('return s.currentLight.value.name'), 'Clean')
+      // Measured from both sides, the brightness comes out the same
+      const bright: number[] = []
+      for (const wrong of ['3', '-2']) {
+        await slide('Exposure', wrong)
+        await page.getByRole('button', { name: 'Measure', exact: true }).last().click()
+        for (let i = 0; i < 100 && Math.abs((await store<number>('return s.currentLight.value.exposure')) - Number(wrong)) < 0.05; i++) await page.waitForTimeout(100)
+        bright.push(await store<number>('return s.currentLight.value.exposure'))
+      }
+      assert.ok(Math.abs(bright[0]! - bright[1]!) < 0.15 && Math.abs(bright[0]!) < 1, `measured from +3 and from -2 stops: ${bright.join(' and ')}`)
+    },
+  ],
+  [
     'camera: a lens, a sharp spot, and a kept view',
     async () => {
       await sampleAgain()
@@ -1319,6 +1371,51 @@ const jobs: [string, () => Promise<void>][] = [
         for (const other of pictures.slice(0, i)) assert.ok((await measure(one, undefined, other)).change > 1, `${names[i]} is there twice`)
       }
       console.log(`    12 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+    },
+  ],
+  [
+    'set: every view, light and size in one file',
+    async () => {
+      await sampleAgain()
+      await settle(8)
+      await button('Render').click()
+      await page.getByRole('radio', { name: 'A whole set' }).click()
+      await page.getByRole('radio', { name: 'Draft' }).click()
+      const kind = (name: string) => page.locator('.sets').getByRole('button', { name: new RegExp(`^${name}`) })
+      const pick = (label: string, name: string) => page.getByRole('group', { name: label }).getByRole('button', { name, exact: true })
+      await kind('Website').click()
+      assert.equal(await kind('Website').getAttribute('aria-pressed'), 'true')
+      await shot('9-set')
+      // Two views in two lights and two sizes
+      await pick('From', 'Back').click()
+      await pick('Light', 'As it is now').click()
+      await pick('Size', 'Wide').click()
+      await page.getByRole('switch', { name: 'Also a page that visitors turn' }).uncheck()
+      assert.equal(await kind('Website').getAttribute('aria-pressed'), 'false')
+      assert.match((await page.locator('dialog.save').textContent()) ?? '', /8 pictures in one zip file\./)
+      const t0 = Date.now()
+      const zip = await saved(() => button('Make the set').click(), 400000)
+      assert.equal(zip.name, 'Table radio - pictures.zip')
+      const files = unzipSync(zip.bytes)
+      const want = ['View', 'Back'].flatMap((v) => ['Light', 'Clean'].flatMap((l) => ['Banner', 'Link preview'].map((x) => `${v} - ${l} - ${x}.jpg`)))
+      assert.deepEqual(Object.keys(files).sort(), want.sort())
+      const pictures = new Map(Object.entries(files).map(([n, x]) => [n, Buffer.from(x)]))
+      for (const [n, bytes] of pictures) {
+        const a = await look(bytes, [[0, 0]])
+        assert.deepEqual([a.width, a.height], n.includes('Banner') ? [2400, 1000] : [1200, 630], n)
+        assert.ok((await measure(bytes)).spread > 8, `${n} is empty`)
+        writeFileSync(join(folder, `9-set ${n}`), bytes)
+      }
+      // The same product from the same side in the same light looks the same in both shapes: as light, in the middle
+      const middle = async (n: string): Promise<number> => (await measure(pictures.get(n)!, [0.45, 0.4, 0.55, 0.6])).color.reduce((n, x) => n + x / 3, 0)
+      const back = [await middle('Back - Clean - Banner.jpg'), await middle('Back - Clean - Link preview.jpg')]
+      assert.ok(Math.abs(back[0]! - back[1]!) < 12, `the back is ${back.join(' and ')}`)
+      // The lamps went around with the camera, so the back isn't in the dark
+      assert.ok(back[0]! > (await middle('View - Clean - Banner.jpg')) * 0.25, `the back is dark: ${back[0]}`)
+      console.log(`    8 pictures in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+      // The picture on the screen goes on afterwards, and the choice is still there
+      await settle(20)
+      assert.equal(await store('return s.project.value.flow.views.join()'), 'now,back')
     },
   ],
   [
