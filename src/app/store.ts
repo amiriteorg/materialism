@@ -5,6 +5,7 @@ import { cleanProject } from '../core/clean.ts'
 import { filmAt } from '../core/film.ts'
 import { History } from '../core/history.ts'
 import { newId } from '../core/id.ts'
+import { applyGrade } from '../core/grade.ts'
 import { STUDIOS } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
 import { PRESETS } from '../core/materials.ts'
@@ -49,6 +50,33 @@ export const library = signal<Material[]>([])
 /** Counts up when a picture that belongs to the project has been read. */
 export const arrived = signal(0)
 export const pointing = signal({ samples: 0, status: 'preparing' as string })
+
+// How one works with the picture. None of it is part of the project
+
+/** What the mouse does in the picture. */
+export type Tool = 'select' | 'move' | 'turn' | 'zoom' | 'measure'
+export const tool = signal<Tool>('select')
+/** The two ends of a measured distance, or the first of them. */
+export const measured = signal<Vec3[]>([])
+export function useTool(t: Tool): void {
+  tool.value = t
+  measured.value = []
+  aim.value = null
+}
+export const guides = signal(false)
+/** Shows only what will be in the picture. */
+export const framed = signal(false)
+export const locked = signal(false)
+
+export type Output = 'still' | 'turntable' | 'animation'
+export const output = signal<Output>('still')
+export function setOutput(o: Output): void {
+  output.value = o
+  playing.value = false
+  time.value = o === 'still' ? null : (time.value ?? 0)
+  if (o !== 'animation' && picked.value?.kind === 'move') picked.value = null
+  if (o === 'turntable' && project.value.film.turns === 0) change(edit.setFilm(project.value, { turns: 1 }))
+}
 
 let assets: Assets = noAssets()
 /** The pictures of the materials in the own library. They stay when another project is opened. */
@@ -162,7 +190,9 @@ export function setMode(m: Mode): void {
   if (m !== 'film') {
     playing.value = false
     time.value = null
-  } else time.value ??= 0
+  } else if (output.value !== 'still') time.value ??= 0
+  measured.value = []
+  if (tool.value === 'measure') tool.value = 'select'
   const k = picked.value?.kind
   if (k === 'lamp' && m !== 'light') picked.value = null
   if (k === 'move' && m !== 'film') picked.value = null
@@ -205,7 +235,19 @@ export const shown = computed<{ project: Project; passing: Passing }>(() => {
   return { project: { ...p, camera: now.camera }, passing: { ...passing, ...now.passing } }
 })
 
+/** Says so when the camera is locked. */
+export function mayMove(): boolean {
+  if (locked.value) say('The camera is locked', false, { name: 'Unlock', run: () => (locked.value = false) })
+  return !locked.value
+}
+
+export function setParallel(on: boolean): void {
+  const { parallel: _, ...camera } = project.value.camera
+  change({ ...project.value, camera: on ? { ...camera, parallel: true } : camera })
+}
+
 export function frameAll(): void {
+  if (!mayMove()) return
   const p = project.value
   look({ ...p, camera: { ...frame(p.camera, bounds.value, aspect.value), focus: p.camera.focus } })
 }
@@ -388,6 +430,10 @@ function reset(p: Project, a: Assets): void {
     mode.value = 'materials'
     aim.value = null
     waitingLabel.value = null
+    plain.value = null
+    measured.value = []
+    locked.value = false
+    output.value = 'still'
     history.reset(p)
     show(p)
   })
@@ -678,25 +724,50 @@ export function useStudio(id: string): void {
 
 // Shots
 
-/** The picture as it is now, small. The canvas itself is empty again as soon as it has been shown. */
-async function thumbnail(width = 168): Promise<string | undefined> {
-  if (!stage) return undefined
+/** The picture as it is now, small, and without what lies around it. The canvas itself is empty again as soon as it has been shown. */
+async function smallPicture(width: number, behind: string | null): Promise<HTMLCanvasElement | undefined> {
+  // A picture that is being made has the renderer to itself
+  if (!stage || saving.value) return undefined
   try {
+    const { x, y } = stage.spread
     const image = await createImageBitmap(await stage.engine.display.toBlob(stage.loop.final))
+    const [w, h] = [image.width / x, image.height / y]
     const c = document.createElement('canvas')
     c.width = width
-    c.height = Math.round(width / (image.width / image.height))
-    const g = c.getContext('2d')!
-    const light = currentLight.value
-    g.fillStyle = light.backdrop === 'color' ? light.backdropColor : '#222222'
-    g.fillRect(0, 0, c.width, c.height)
-    g.drawImage(image, 0, 0, c.width, c.height)
+    c.height = Math.round(width / (w / h))
+    const g = c.getContext('2d', { willReadFrequently: true })!
+    if (behind) {
+      g.fillStyle = behind
+      g.fillRect(0, 0, c.width, c.height)
+    }
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(image, (image.width - w) / 2, (image.height - h) / 2, w, h, 0, 0, c.width, c.height)
     image.close()
-    return c.toDataURL('image/jpeg', 0.8)
+    return c
   } catch {
     // There is no picture yet
     return undefined
   }
+}
+
+async function thumbnail(): Promise<string | undefined> {
+  const light = currentLight.value
+  const c = await smallPicture(168, light.backdrop === 'color' ? light.backdropColor : '#222222')
+  if (!c) return undefined
+  const g = c.getContext('2d')!
+  const px = g.getImageData(0, 0, c.width, c.height)
+  applyGrade(px.data, c.width, c.height, project.value.grade)
+  g.putImageData(px, 0, 0)
+  return c.toDataURL('image/jpeg', 0.8)
+}
+
+/** The picture before contrast, warmth and the rest, small: for the styles and the curve of its brightness. */
+export const plain = signal<{ url: string; px: ImageData } | null>(null)
+export async function readPlain(): Promise<void> {
+  const light = currentLight.value
+  const c = await smallPicture(256, light.backdrop === 'color' ? light.backdropColor : null)
+  // What nothing stands on has no brightness, and a WebP picture can say so
+  if (c) plain.value = { url: c.toDataURL('image/webp', 0.85), px: c.getContext('2d')!.getImageData(0, 0, c.width, c.height) }
 }
 
 const withThumb = (p: Project, id: string, thumb: string | undefined): Project => (thumb ? { ...p, shots: p.shots.map((s) => (s.id === id ? { ...s, thumb } : s)) } : p)
@@ -710,6 +781,7 @@ export async function updateShot(id: string): Promise<void> {
   change(withThumb(edit.updateShot(project.value, id), id, thumb))
 }
 export function openShot(id: string): void {
+  if (!mayMove()) return
   change(edit.openShot(project.value, id))
 }
 

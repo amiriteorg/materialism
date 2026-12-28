@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { STUDIOS, newLamp } from '../src/core/light.ts'
+import { studio, newLamp } from '../src/core/light.ts'
 import { identity, transformBox } from '../src/core/math.ts'
 import { preset } from '../src/core/materials.ts'
 import { hintFor, matchParts } from '../src/core/parts.ts'
@@ -96,7 +96,7 @@ test('a look has its own materials and its own hidden parts', () => {
 
 test('a shot keeps its camera, look and light, whatever happens afterwards', () => {
   let { p } = start()
-  p = edit.useLight(p, STUDIOS[2]!.make())
+  p = edit.useLight(p, studio('rim').make())
   const camera = p.camera
   p = edit.addShot(p, 'Front')
   p = edit.addLook(p)
@@ -107,7 +107,7 @@ test('a shot keeps its camera, look and light, whatever happens afterwards', () 
   assert.equal(back.camera, camera)
   assert.equal(back.look, p.shots[0]!.look)
   assert.equal(edit.lightOf(back).exposure, 0)
-  assert.equal(edit.lightOf(back).lamps.length, STUDIOS[2]!.make().lamps.length)
+  assert.equal(edit.lightOf(back).lamps.length, studio('rim').make().lamps.length)
   // Lights that no shot needs don't pile up
   let q = back
   for (let i = 0; i < 20; i++) q = edit.openShot(q, q.shots[0]!.id)

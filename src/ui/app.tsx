@@ -3,41 +3,45 @@ import { useEffect, useRef } from 'preact/hooks'
 import * as edit from '../core/project.ts'
 import * as s from '../app/store.ts'
 import type { Mode } from '../app/store.ts'
-import { ACCEPT, Name, pickFile } from './controls.tsx'
-import { Close, Down, Frame, Redo, Undo } from './icons.tsx'
-import { Parts } from './parts.tsx'
+import { ACCEPT, pickFile } from './controls.tsx'
+import { Filters } from './grade.tsx'
+import * as icon from './icons.tsx'
+import { Close, Down, Folder, Mark, Redo, Undo } from './icons.tsx'
+import { Left } from './left.tsx'
 import { SaveDialog, Working } from './save.tsx'
 import { Settings } from './settings.tsx'
 import { Tray } from './tray.tsx'
 import { Viewport } from './viewport.tsx'
 
-const MODES: [Mode, string][] = [['materials', 'Materials'], ['light', 'Light'], ['camera', 'Camera'], ['film', 'Film']]
+const MODES: [Mode, string, () => preact.JSX.Element][] = [
+  ['materials', 'Materials', icon.Materials],
+  ['light', 'Light', icon.Light],
+  ['camera', 'Camera', icon.Camera],
+  ['film', 'Film', icon.Film],
+]
 
 function Top({ onSave }: { onSave: () => void }) {
   const p = s.project.value
   return (
     <header class="top">
       <div class="left">
-        <button type="button" class="mark" popovertarget="menu" aria-haspopup="menu">Materialism<Down /></button>
+        <a class="mark" href="./about.html" target="_blank" rel="noopener" title="About Materialism"><Mark /><span>Materialism</span></a>
+        <button type="button" class="file" popovertarget="menu" aria-haspopup="menu" aria-label={`Project: ${p.name}`}>
+          <Folder /><span>{p.name}</span><Down />
+        </button>
         <Menu />
-        <span class="project">
-          <Name value={p.name} label="Name of the project" onChange={(name) => s.change({ ...p, name })} />
-        </span>
-        <button type="button" class="button quiet" onClick={() => pickFile(ACCEPT, (f) => void s.openFiles(f), true)}>Open</button>
-        <button type="button" class="button quiet" onClick={() => void s.download()} title="One file with everything in it. Open it again here, on any computer.">Save project</button>
       </div>
       <nav class="modes" aria-label="What you work on">
-        {MODES.map(([m, name], i) => (
+        {MODES.map(([m, name, Icon], i) => (
           <button type="button" key={m} aria-pressed={s.mode.value === m} onClick={() => s.setMode(m)} title={`${name} (${i + 1})`}>
-            {name}
+            <Icon /><span>{name}</span>
           </button>
         ))}
       </nav>
       <div class="right">
         <button type="button" class="icon" aria-label="Undo" title="Undo" disabled={!s.steps.value.undo} onClick={s.undo}><Undo /></button>
         <button type="button" class="icon" aria-label="Redo" title="Redo" disabled={!s.steps.value.redo} onClick={s.redo}><Redo /></button>
-        <button type="button" class="icon" aria-label="Show all of the product" title="Show all of the product (F)" onClick={s.frameAll}><Frame /></button>
-        <button type="button" class="button main" disabled={s.saving.value} onClick={onSave}>{s.mode.value === 'film' ? 'Save film' : 'Save picture'}</button>
+        <button type="button" class="button main" disabled={s.saving.value} onClick={onSave} aria-haspopup="dialog">Render<Down /></button>
       </div>
     </header>
   )
@@ -45,8 +49,8 @@ function Top({ onSave }: { onSave: () => void }) {
 
 function Menu() {
   const menu = useRef<HTMLDivElement>(null)
-  const item = (name: string, run: () => void) => (
-    <button type="button" role="menuitem" onClick={() => { menu.current?.hidePopover(); run() }}>{name}</button>
+  const item = (name: string, run: () => void, title?: string) => (
+    <button type="button" role="menuitem" title={title} onClick={() => { menu.current?.hidePopover(); run() }}>{name}</button>
   )
   const step = (e: KeyboardEvent): void => {
     const way = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
@@ -57,9 +61,13 @@ function Menu() {
   }
   return (
     <div popover="auto" id="menu" class="menu" role="menu" aria-label="Project" ref={menu} onKeyDown={step} onToggle={(e) => (e as unknown as ToggleEvent).newState === 'open' && menu.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus()}>
+      <label class="rename">
+        <span>Name</span>
+        <input aria-label="Name of the project" value={s.project.value.name} onKeyDown={(e) => e.key === 'Enter' && menu.current?.hidePopover()} onChange={(e) => { const name = e.currentTarget.value.trim(); if (name) s.change({ ...s.project.value, name }) }} />
+      </label>
       {item('New project', () => void s.startNew())}
       {item('Open a file', () => pickFile(ACCEPT, (f) => void s.openFiles(f), true))}
-      {item('Save project', () => void s.download())}
+      {item('Save project', () => void s.download(), 'One file with everything in it. Open it again here, on any computer')}
       {item('Open the sample', () => void s.openSample())}
       <a role="menuitem" href="./about.html" target="_blank" rel="noopener">About Materialism</a>
     </div>
@@ -114,14 +122,17 @@ export function App() {
       } else if (command) return
       else if (e.key >= '1' && e.key <= '4') s.setMode(MODES[Number(e.key) - 1]![0])
       else if (e.key === 'f') s.frameAll()
+      else if (e.key === 'v') s.useTool('select')
+      else if (e.key === 'm') s.useTool(s.tool.value === 'measure' ? 'select' : 'measure')
       else if (e.key === 'h' && s.chosenParts.value.length > 0) {
         const ids = s.chosenParts.value
         s.change(edit.hideParts(s.project.value, ids, !ids.every((id) => s.hiddenParts.value.has(id))))
-      } else if (e.key === ' ' && s.mode.value === 'film' && !(e.target as HTMLElement).closest('button')) {
+      } else if (e.key === ' ' && s.mode.value === 'film' && s.output.value !== 'still' && !(e.target as HTMLElement).closest('button, summary, input[type=checkbox]')) {
         e.preventDefault()
         s.playing.value = !s.playing.value
       } else if (e.key === 'Escape') {
-        if (s.aim.value && s.aim.value !== 'lamp') s.aim.value = null
+        if (s.tool.value !== 'select') s.useTool('select')
+        else if (s.aim.value && s.aim.value !== 'lamp') s.aim.value = null
         else {
           s.picked.value = null
           s.aim.value = null
@@ -159,7 +170,7 @@ export function App() {
     <>
       <Top onSave={() => (saveOpen.value = true)} />
       <main data-mode={s.mode.value} data-nothing={nothing || undefined}>
-        <Parts />
+        <Left />
         <Viewport />
         <Settings />
         <Tray />
@@ -182,6 +193,7 @@ export function App() {
       {over.value && <div class="drop"><p>Let go to open it</p></div>}
       <SaveDialog open={saveOpen.value} onClose={() => (saveOpen.value = false)} />
       <Leaving />
+      <Filters />
       <Working />
     </>
   )

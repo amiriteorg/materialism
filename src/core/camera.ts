@@ -1,4 +1,4 @@
-import { add, clamp, cross, degrees, diagonal, distance, dot, length, middle, normalize, radians, rotation, scale, sub, transform } from './math.ts'
+import { add, clamp, cross, degrees, diagonal, distance, dot, isEmpty, length, middle, normalize, radians, rotation, scale, sub, transform } from './math.ts'
 import type { Box } from './math.ts'
 import type { Camera, Vec3 } from './types.ts'
 
@@ -32,6 +32,11 @@ export function sharpRange(c: Camera): { near: number; far: number } {
   return { near, far }
 }
 
+/** Puts the sharp spot at a distance, straight ahead. */
+export function focusAt(c: Camera, far: number): Camera {
+  return { ...c, focus: add(c.position, scale(normalize(sub(c.target, c.position)), Math.max(0.1, far))) }
+}
+
 /** The line that points to the right of the picture, for a camera that looks from `back`. Straight from above there is none, so it is x. */
 export function levelOf(back: Vec3): Vec3 {
   const side = cross([0, 1, 0], back)
@@ -53,7 +58,8 @@ export function frame(c: Camera, box: Box, aspect: number, space = 1.12): Camera
   for (let i = 0; i < 8; i++) {
     const p = sub([i & 1 ? box.max[0] : box.min[0], i & 2 ? box.max[1] : box.min[1], i & 4 ? box.max[2] : box.min[2]], target)
     const near = dot(p, back)
-    away = Math.max(away, near + (Math.abs(dot(p, level)) * space) / tanH, near + (Math.abs(dot(p, up)) * space) / tanV)
+    const ahead = c.parallel ? 0 : near
+    away = Math.max(away, ahead + (Math.abs(dot(p, level)) * space) / tanH, ahead + (Math.abs(dot(p, up)) * space) / tanV)
   }
   return { ...c, target, position: add(target, scale(back, away)) }
 }
@@ -98,6 +104,26 @@ export function turnAround(c: Camera, angle: number, middleOf: Vec3 = c.target):
   return { ...c, position: transform(m, c.position), target: transform(m, c.target), focus: c.focus ? transform(m, c.focus) : null }
 }
 
+/**
+ * Where a camera with parallel lines stands so that nothing of the box is behind it, however close it seems and wherever
+ * it looks. Not further away: a ray that comes from far meets thin parts less exactly. `room` is what it has before the box.
+ */
+export function standBack(c: Camera, box: Box): { position: Vec3; room: number } {
+  const back = normalize(sub(c.position, c.target))
+  if (isEmpty(box)) return { position: c.position, room: distance(c.position, c.target) }
+  const room = 1.5 * diagonal(box)
+  const nearest = back.reduce((sum, d, i) => sum + Math.max(d * (box.min[i]! - c.target[i]!), d * (box.max[i]! - c.target[i]!)), 0)
+  return { position: add(c.target, scale(back, nearest + room)), room }
+}
+
+/** From where the camera sees a point. Parallel lines all come from the same direction. */
+export const eyeFor = (c: Camera, spot: Vec3): Vec3 => (c.parallel ? add(spot, sub(c.position, c.target)) : c.position)
+
+/** Looks at a point of the product. The camera goes half of the way along, and with parallel lines all of it, or it would look from another side. */
+export function lookAt(c: Camera, spot: Vec3): Camera {
+  return { ...c, target: spot, position: add(c.position, scale(sub(spot, c.target), c.parallel ? 1 : 0.5)) }
+}
+
 export interface Ray {
   from: Vec3
   direction: Vec3
@@ -109,7 +135,11 @@ export function rayAt(c: Camera, x: number, y: number, aspect: number): Ray {
   const right = levelOf(scale(forward, -1))
   const up = cross(right, forward)
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2)
-  return { from: c.position, direction: normalize(add(forward, add(scale(right, (2 * x - 1) * t * aspect), scale(up, (1 - 2 * y) * t)))) }
+  const aside = add(scale(right, (2 * x - 1) * t * aspect), scale(up, (1 - 2 * y) * t))
+  if (!c.parallel) return { from: c.position, direction: normalize(add(forward, aside)) }
+  // Parallel lines see everything, also what is beside or behind the place where the camera would stand
+  const far = distance(c.position, c.target)
+  return { from: add(c.target, add(scale(aside, far), scale(forward, -1000 * far))), direction: forward }
 }
 
 /** Where a point of the scene lands in the picture, or null when it is behind the camera. */
@@ -118,11 +148,11 @@ export function project(c: Camera, p: Vec3, aspect: number): { x: number; y: num
   const right = levelOf(scale(forward, -1))
   const up = cross(right, forward)
   const d = sub(p, c.position)
-  const ahead = dot(d, forward)
+  const ahead = c.parallel ? distance(c.position, c.target) : dot(d, forward)
   if (ahead <= 0) return null
   const t = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2) * ahead
   return { x: 0.5 + dot(d, right) / (2 * t * aspect), y: 0.5 - dot(d, up) / (2 * t) }
 }
 
 export const sameCamera = (a: Camera, b: Camera): boolean =>
-  distance(a.position, b.position) < 1e-6 && distance(a.target, b.target) < 1e-6 && a.lens === b.lens && a.fstop === b.fstop && (a.focus === b.focus || (!!a.focus && !!b.focus && distance(a.focus, b.focus) < 1e-6))
+  distance(a.position, b.position) < 1e-6 && distance(a.target, b.target) < 1e-6 && a.lens === b.lens && a.fstop === b.fstop && !!a.parallel === !!b.parallel && (a.focus === b.focus || (!!a.focus && !!b.focus && distance(a.focus, b.focus) < 1e-6))

@@ -98,6 +98,7 @@ const POLICY = [
   "img-src 'self' blob: data:",
   "connect-src 'self' blob: data:",
   "worker-src 'self' blob:",
+  "frame-src 'self'",
   "form-action 'none'",
   "base-uri 'none'",
 ].join('; ')

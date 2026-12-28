@@ -29,6 +29,19 @@ function noise(x: number, y: number, px: number, py: number, seed: number): numb
   return mix(mix(at(0, 0), at(1, 0), u), mix(at(0, 1), at(1, 1), u), v)
 }
 
+/** Long lines along u, `rows` of them across v and each with a start of its own, from 0 to 1. */
+function lines(u: number, v: number, rows: number, bits: number, seed: number): number {
+  const y = v * rows - 0.5
+  const row = Math.floor(y)
+  const at = (i: number): number => {
+    const own = wrap(row + i, rows)
+    const x = u * bits + random(own, 1, seed) * bits
+    const x0 = Math.floor(x)
+    return mix(random(wrap(x0, bits), own, seed + 100), random(wrap(x0 + 1, bits), own, seed + 100), smooth(x - x0))
+  }
+  return mix(at(0), at(1), smooth(y - row))
+}
+
 /** Distances to the nearest and second nearest of points strewn over a grid of `n` cells. */
 function cells(x: number, y: number, n: number, seed: number): [number, number, number] {
   const cx = Math.floor(x)
@@ -69,13 +82,15 @@ interface Pattern {
 
 const PATTERNS: Record<Exclude<Finish, 'none' | 'image' | 'skin'>, Pattern> = {
   brushed: {
-    size: 512,
-    relief: 0.0045,
+    size: 1024,
+    relief: 0.0015,
     at: (u, v) => {
-      const fine = noise(u * 5, v * 256, 5, 256, 1)
-      const wide = noise(u * 3, v * 70, 3, 70, 2)
-      const scratch = noise(u * 7, v * 170, 7, 170, 3)
-      return { h: fine * 0.5 + wide * 0.3 + (scratch > 0.82 ? -(scratch - 0.82) * 2.5 : 0), r: 0.78 + 0.22 * wide }
+      // Every line starts at a place of its own, or the ends of them would stand in columns
+      const fine = lines(u, v, 1024, 5, 1)
+      const wide = lines(u, v, 256, 3, 2)
+      const broad = lines(u, v, 44, 2, 3)
+      const scratch = lines(u, v, 512, 9, 4)
+      return { h: fine * 0.45 + wide * 0.4 + broad * 0.15 - (scratch > 0.86 ? (scratch - 0.86) * 1.3 : 0), r: 0.74 + 0.14 * wide + 0.12 * broad }
     },
   },
   blasted: {
@@ -173,21 +188,40 @@ const PATTERNS: Record<Exclude<Finish, 'none' | 'image' | 'skin'>, Pattern> = {
       return { h: clamp(a * a * 0.9, 0, 1), r: 1 }
     },
   },
+  pores: {
+    size: 1024,
+    relief: 0.006,
+    at: (u, v) => {
+      // Cement or clay: cloudy, a little rough, and here and there a small hole where a bubble was
+      const cloud = noise(u * 3, v * 3, 3, 3, 60) * 0.5 + noise(u * 8, v * 8, 8, 8, 61) * 0.3 + noise(u * 24, v * 24, 24, 24, 62) * 0.2
+      const [far, , id] = cells(u * 22, v * 22, 22, 63)
+      const wide = id > 0.72 ? 0.05 + (id - 0.72) * 0.75 : 0
+      const hole = wide > 0 ? 1 - smooth(clamp(far / wide, 0, 1)) : 0
+      const sand = noise(u * 180, v * 180, 180, 180, 64)
+      const c = (0.8 + 0.34 * cloud) * (1 - 0.45 * hole) * (0.97 + 0.06 * sand)
+      return { h: clamp(0.9 - hole * 0.9 + sand * 0.1, 0, 1), c: [c, c, c] }
+    },
+  },
   wood: {
     size: 1024,
-    relief: 0.0035,
+    relief: 0.003,
     at: (u, v) => {
-      // The grain runs along u. The rings are lines across v that wander a little
-      const wander = (noise(u * 3, v * 5, 3, 5, 40) - 0.5) * 1.5 + (noise(u * 7, v * 12, 7, 12, 41) - 0.5) * 0.35
-      const ring = v * 15 + wander
+      // The grain runs along u. The rings are long lines, wide and narrow ones, that wander a little
+      const wander = (noise(u * 2, v * 4, 2, 4, 40) - 0.5) * 1.9 + (noise(u * 5, v * 9, 5, 9, 41) - 0.5) * 0.3 + (noise(0, v * 13, 1, 13, 45) - 0.5) * 1.1
+      const ring = v * 17 + wander
       const t = ring - Math.floor(ring)
-      const late = smooth((t - 0.45) / 0.5) * (1 - smooth((t - 0.95) / 0.05))
-      const streak = noise(u * 6, v * 300, 6, 300, 42)
-      const pores = noise(u * 26, v * 380, 26, 380, 43)
-      const pore = pores > 0.74 ? (pores - 0.74) * 3 * (1 - late * 0.6) : 0
-      const cloud = noise(u * 4, v * 3, 4, 3, 44)
-      const s = clamp(1 - late * 0.3 - (streak - 0.5) * 0.14 - pore * 0.55 - (cloud - 0.5) * 0.12, 0, 1)
-      return { h: 0.6 - pore + streak * 0.2 + late * 0.15, r: 0.9 + 0.1 * streak, c: [s, clamp(s * 0.985, 0, 1), clamp(s * 0.96, 0, 1)] }
+      const year = random(wrap(Math.floor(ring), 17), 0, 46)
+      const late = smooth((t - 0.2) / 0.72) * (1 - smooth((t - 0.93) / 0.07)) * (0.35 + 0.65 * year)
+      const fibre = lines(u, v, 1024, 4, 42)
+      const band = lines(u, v, 120, 2, 47)
+      // The pores of a year stand in its first half, as short dark dashes
+      const dash = lines(u, v, 512, 34, 43)
+      const pore = clamp((dash - 0.8 + 0.1 * (1 - late)) * 5, 0, 1) * (t < 0.55 ? 1 : 0.35)
+      const cloud = noise(u * 3, v * 3, 3, 3, 44)
+      const s = clamp(1.04 - late * 0.25 - (fibre - 0.5) * 0.12 - (band - 0.5) * 0.12 - pore * 0.2 - (cloud - 0.5) * 0.14, 0, 1)
+      // What is darker is browner too
+      const dark = 1 - s
+      return { h: 0.6 - pore * 0.32 + fibre * 0.2 + late * 0.1, r: 0.88 + 0.12 * fibre, c: [clamp(s + dark * 0.12, 0, 1), s, clamp(s - dark * 0.22, 0, 1)] }
     },
   },
 }

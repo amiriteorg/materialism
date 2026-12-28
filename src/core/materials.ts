@@ -33,6 +33,13 @@ export interface Preset extends Values {
   family: string
 }
 
+/** What people reach for most, as different as can be. They come right after one's own when all materials are shown. */
+const OFTEN = ['oak-natural', 'walnut', 'ash', 'aluminium-brushed', 'steel-satin', 'chrome', 'anodised-graphite', 'rubber-black', 'anodised-orange', 'copper', 'glass-clear', 'ceramic-matt', 'leather-tan', 'plastic-white', 'plastic-black']
+export const oftenFirst = (list: Preset[]): Preset[] => {
+  const place = (m: Preset): number => (m.family === 'Mine' ? -1 : OFTEN.includes(m.id) ? OFTEN.indexOf(m.id) : OFTEN.length)
+  return [...list].sort((a, b) => place(a) - place(b))
+}
+
 export const FAMILIES = ['Metal', 'Plastic', 'Paint', 'Rubber', 'Glass', 'Leather and cloth', 'Wood and paper', 'Stone and ceramic', 'Light'] as const
 
 // The reflections of bare metals, the colours of clear plastics and the refraction of glass, amber and plastics are
@@ -60,7 +67,7 @@ const stone = (id: string, name: string, color: string, rough: number, more: Val
 
 export const PRESETS: Preset[] = [
   metal('aluminium-blasted', 'Aluminium, blasted', ALUMINIUM, 0.36, { finish: 'blasted', finishSize: 6, finishDepth: 0.4 }),
-  metal('aluminium-brushed', 'Aluminium, brushed', ALUMINIUM, 0.28, { finish: 'brushed', finishSize: 14 }),
+  metal('aluminium-brushed', 'Aluminium, brushed', ALUMINIUM, 0.28, { finish: 'brushed', finishSize: 40 }),
   metal('aluminium-polished', 'Aluminium, polished', ALUMINIUM, 0.05),
   anodised('anodised-graphite', 'Anodised graphite', '#4b4d50'),
   anodised('anodised-black', 'Anodised black', '#2a2b2d'),
@@ -68,13 +75,13 @@ export const PRESETS: Preset[] = [
   anodised('anodised-green', 'Anodised green', '#7c9a80'),
   anodised('anodised-orange', 'Anodised orange', '#e0703a'),
   anodised('anodised-rose', 'Anodised rose', '#d9a7a0'),
-  metal('steel-brushed', 'Steel, brushed', STEEL, 0.3, { finish: 'brushed', finishSize: 12, finishDepth: 0.6 }),
+  metal('steel-brushed', 'Steel, brushed', STEEL, 0.3, { finish: 'brushed', finishSize: 36, finishDepth: 0.65 }),
   metal('steel-satin', 'Steel, satin', STEEL, 0.3),
   metal('steel-polished', 'Steel, polished', STEEL, 0.06),
   metal('steel-blued', 'Steel, heat-blued', '#8d8f98', 0.14, { film: 230 }),
   metal('chrome', 'Chrome', CHROMIUM, 0.01),
   metal('titanium', 'Titanium', TITANIUM, 0.34, { finish: 'blasted', finishSize: 5, finishDepth: 0.3 }),
-  metal('brass', 'Brass, satin', BRASS, 0.22, { finish: 'brushed', finishSize: 16, finishDepth: 0.35 }),
+  metal('brass', 'Brass, satin', BRASS, 0.22, { finish: 'brushed', finishSize: 34, finishDepth: 0.35 }),
   metal('brass-polished', 'Brass, polished', BRASS, 0.05),
   metal('copper', 'Copper', COPPER, 0.18),
   metal('gold', 'Gold', GOLD, 0.08),
@@ -125,17 +132,19 @@ export const PRESETS: Preset[] = [
   soft('knit-green', 'Knit, green', '#4d5f49', { rough: 0.9, finish: 'knit', finishSize: 14, finishDepth: 0.9, fuzz: 0.7, fuzzColor: '#9fb096' }),
   soft('velvet', 'Velvet, plum', '#3c1730', { rough: 0.9, fuzz: 1, fuzzColor: '#a5648f' }),
 
+  wood('oak-natural', 'Oak, natural', '#d3a976'),
   wood('oak', 'Oak, oiled', '#b98d5b'),
   wood('walnut', 'Walnut, oiled', '#6a4530'),
+  wood('ash', 'Ash', '#dcc09a'),
   wood('beech', 'Beech, lacquered', '#cfa577', { coat: 0.8, coatRough: 0.08, rough: 0.35 }),
   wood('ebony', 'Black ash', '#2b2624', { finishDepth: 0.8 }),
   wood('paper-white', 'White paper', hex([0.794, 0.82, 0.84]), { finish: 'none', rough: 0.85, edge: 0 }),
   wood('card-kraft', 'Brown card', hex([0.351, 0.208, 0.11]), { finish: 'grain', finishSize: 12, finishDepth: 0.25, rough: 0.85, edge: 0 }),
 
   stone('porcelain', 'Porcelain', hex([0.745, 0.745, 0.723]), 0.06, { soft: 0.3, softDepth: 1.5 }),
-  stone('ceramic-matt', 'Matt glaze', '#d8cfc0', 0.55, { finish: 'hammered', finishSize: 34, finishDepth: 0.15 }),
-  stone('terracotta', 'Terracotta', hex([0.555, 0.212, 0.11]), 0.95, { finish: 'grain', finishSize: 16, finishDepth: 0.35 }),
-  stone('concrete', 'Concrete', '#a3a29e', 0.85, { finish: 'grain', finishSize: 40, finishDepth: 0.6 }),
+  stone('ceramic-matt', 'Matt glaze', '#d8cfc0', 0.42, { coat: 0.25, coatRough: 0.3, finish: 'grain', finishSize: 60, finishDepth: 0.06 }),
+  stone('terracotta', 'Terracotta', hex([0.555, 0.212, 0.11]), 0.95, { finish: 'pores', finishSize: 60, finishDepth: 0.3 }),
+  stone('concrete', 'Concrete', '#a3a29e', 0.85, { finish: 'pores', finishSize: 110, finishDepth: 0.5 }),
   stone('black-stone', 'Black stone, polished', '#141416', 0.08),
 
   { id: 'glow-white', name: 'White light', family: 'Light', color: '#ffffff', rough: 0.5, glow: 6 },
@@ -205,7 +214,7 @@ export function cleanMaterial(raw: unknown): Material {
   return out as unknown as Material
 }
 
-export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'leather', 'weave', 'knit', 'carbon', 'hammered', 'wood', 'image', 'skin'] as const
+export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'leather', 'weave', 'knit', 'carbon', 'hammered', 'pores', 'wood', 'image', 'skin'] as const
 
 export const SKIN_PICTURES = ['color', 'rough', 'metal', 'relief', 'glow'] as const
 

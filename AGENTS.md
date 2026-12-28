@@ -27,8 +27,9 @@ the program does and what it can't do.
 - `src/view/`: from the project to MuTracer's scene.
 - `src/app/`: the state of the window (`store.ts`) and everything that takes time.
 - `src/ui/`: what one sees, in Preact.
-- `samples/`: the radio and the chip as CAD files, with the programs that make them (CadQuery).
-- `public/`: finished files that go out as they are. `scripts/chips.ts` and `scripts/sample.ts` make the ones in `chips/` and `samples/`.
+- `samples/`: the radio as a CAD file, with the program that makes it (CadQuery).
+- `public/`: finished files that go out as they are. `scripts/chips.ts`, `scripts/sample.ts` and
+  `scripts/pictures.ts` make the ones in `chips/`, `samples/` and `about/`.
 - `lab.html` and `src/lab.ts`: a page for scripts. It isn't in the build.
 
 ## Checks

@@ -24,7 +24,7 @@ function canvasOf(pixels: Uint8ClampedArray, size: number): Drawn {
 
 const tiles = new Map<string, { normal: Drawn; rough: Drawn; color?: Drawn }>()
 
-function tileFor(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): { normal: Drawn; rough: Drawn; color?: Drawn } {
+export function tileFor(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): { normal: Drawn; rough: Drawn; color?: Drawn } {
   const key = `${finish} ${across}`
   let found = tiles.get(key)
   if (!found) {
@@ -116,7 +116,7 @@ export class Surface {
     // A picture that begins at the top has its map upside down, and the relief leans the other way
     o.normalScale = [k, skin && !skin.bottomUp ? -k : k]
     const ownMap = Boolean(skin || (image && m.mapping === 'uv'))
-    o.uvProjection = ownMap ? 'none' : 'triplanar'
+    o.uvProjection = ownMap || m.mapping === 'flat' ? 'none' : 'triplanar'
     const s = 1 / m.finishSize
     // The renderer counts the height of a picture upwards. The model's own map is multiplied with these numbers too
     o.uvProjectionScale = ownMap ? [1, 1] : [s, image ? (-s * image.width) / image.height : s]

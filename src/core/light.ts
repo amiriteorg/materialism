@@ -199,63 +199,112 @@ const base = (name: string, lamps: Lamp[], more: Partial<Light> = {}): Light => 
   turn: 0,
   backdrop: 'color',
   backdropColor: '#c9c8c5',
+  fade: 0.3,
   shadow: 0.8,
   exposure: 0,
   tone: 'film',
   ...more,
 })
 
-/** Four studios to start from. */
-export const STUDIOS: { id: string; name: string; make: () => Light }[] = [
-  {
-    id: 'daylight',
-    name: 'Big window',
-    make: () =>
-      base('Big window', [
-        lamp('Window', -58, 34, 78, 62, 5.5, { color: '#f4f8ff', falloff: 0.35, softness: 0.15 }),
-        lamp('Ceiling', 20, 82, 70, 60, 2.6, { softness: 0.6 }),
-        lamp('White card', 40, 0, 100, 70, 1.1, { softness: 0.9, falloff: 0.4, color: '#fff6ea' }),
-      ]),
-  },
-  {
-    id: 'softboxes',
-    name: 'Two softboxes',
-    make: () =>
-      base(
-        'Two softboxes',
-        [
-          lamp('Key', -46, 38, 36, 58, 11, { falloff: 0.3, softness: 0.12 }),
-          lamp('Strip', 82, 16, 9, 84, 15, { softness: 0.12 }),
-          lamp('Overhead', 5, 78, 84, 26, 5.5, { softness: 0.3 }),
-          // Metal that faces the camera shows what is behind the camera. Without this it is black
-          lamp('White card', 26, -4, 96, 64, 1.5, { softness: 0.9, falloff: 0.5 }),
-        ],
-        { ambient: 0.12, backdropColor: '#8d8f92' },
-      ),
-  },
-  {
-    id: 'rim',
-    name: 'Dark with edges of light',
-    make: () =>
-      base(
-        'Dark with edges of light',
-        [
-          lamp('Left edge', -112, 14, 14, 92, 26, { softness: 0.15 }),
-          lamp('Right edge', 112, 14, 14, 92, 26, { softness: 0.15 }),
-          lamp('Top', 0, 86, 96, 14, 11, { softness: 0.3 }),
-          lamp('Front', 30, 4, 50, 34, 0.5, { softness: 1, falloff: 0.8 }),
-        ],
-        { ambient: 0.02, backdropColor: '#17181a', shadow: 0.9 },
-      ),
-  },
-  {
-    id: 'tent',
-    name: 'Light tent',
-    make: () =>
-      base(
-        'Light tent',
-        [lamp('Above', 0, 80, 120, 110, 2.4, { softness: 0.8 }), lamp('Left', -80, 12, 70, 90, 1.8, { softness: 0.7 }), lamp('Right', 80, 12, 70, 90, 1.5, { softness: 0.7 })],
-        { ambient: 0.75, sky: '#ffffff', ground: '#e9e8e5', backdropColor: '#ffffff', shadow: 0.55 },
-      ),
-  },
+export type Place = 'Studio' | 'Indoors' | 'Outdoors'
+export interface Studio {
+  id: string
+  name: string
+  place: Place
+  make: () => Light
+}
+
+const studioOf = (id: string, name: string, place: Place, lamps: () => Lamp[], more: Partial<Light> = {}): Studio => ({ id, name, place, make: () => base(name, lamps(), more) })
+
+/** Lights to start from. */
+export const STUDIOS: Studio[] = [
+  studioOf(
+    'soft',
+    'Soft studio',
+    'Studio',
+    () => [
+      lamp('Key softbox', -44, 42, 72, 64, 4.6, { falloff: 0.35, softness: 0.3, color: '#fffaf4' }),
+      lamp('Fill', 66, 18, 54, 76, 1.7, { softness: 0.6, falloff: 0.3 }),
+      lamp('Overhead', 0, 82, 90, 56, 3, { softness: 0.6 }),
+      lamp('White card', 14, -8, 96, 50, 0.9, { softness: 0.9, falloff: 0.5 }),
+    ],
+    { ambient: 0.3, sky: '#f1ece6', ground: '#a99f95', backdropColor: '#c9c1ba', fade: 0.35, shadow: 0.75 },
+  ),
+  studioOf(
+    'softboxes',
+    'Two softboxes',
+    'Studio',
+    () => [
+      lamp('Key', -46, 38, 36, 58, 11, { falloff: 0.3, softness: 0.12 }),
+      lamp('Strip', 82, 16, 9, 84, 15, { softness: 0.12 }),
+      lamp('Overhead', 5, 78, 84, 26, 5.5, { softness: 0.3 }),
+      // Metal that faces the camera shows what is behind the camera. Without this it is black
+      lamp('White card', 26, -4, 96, 64, 1.5, { softness: 0.9, falloff: 0.5 }),
+    ],
+    { ambient: 0.12, backdropColor: '#8d8f92', fade: 0.4 },
+  ),
+  studioOf(
+    'tent',
+    'Light tent',
+    'Studio',
+    () => [lamp('Above', 0, 80, 120, 110, 2.4, { softness: 0.8 }), lamp('Left', -80, 12, 70, 90, 1.8, { softness: 0.7 }), lamp('Right', 80, 12, 70, 90, 1.5, { softness: 0.7 })],
+    { ambient: 0.75, sky: '#ffffff', ground: '#e9e8e5', backdropColor: '#ffffff', fade: 0, shadow: 0.55 },
+  ),
+  studioOf(
+    'rim',
+    'Rim light',
+    'Studio',
+    () => [
+      lamp('Left edge', -112, 14, 14, 92, 26, { softness: 0.15 }),
+      lamp('Right edge', 112, 14, 14, 92, 26, { softness: 0.15 }),
+      lamp('Top', 0, 86, 96, 14, 11, { softness: 0.3 }),
+      lamp('Front', 30, 4, 50, 34, 0.5, { softness: 1, falloff: 0.8 }),
+    ],
+    { ambient: 0.02, backdropColor: '#17181a', fade: 0.6, shadow: 0.9 },
+  ),
+  studioOf(
+    'noir',
+    'Noir',
+    'Studio',
+    () => [lamp('Spot', -66, 46, 20, 20, 46, { shape: 'round', softness: 0.35 }), lamp('Edge', 128, 22, 10, 80, 14, { softness: 0.2 })],
+    { ambient: 0.015, backdropColor: '#0d0d0e', fade: 0.6, shadow: 0.95 },
+  ),
+  studioOf(
+    'daylight',
+    'Big window',
+    'Indoors',
+    () => [
+      lamp('Window', -58, 34, 78, 62, 5.5, { color: '#f4f8ff', falloff: 0.35, softness: 0.15 }),
+      lamp('Ceiling', 20, 82, 70, 60, 2.6, { softness: 0.6 }),
+      lamp('White card', 40, 0, 100, 70, 1.1, { softness: 0.9, falloff: 0.4, color: '#fff6ea' }),
+    ],
+  ),
+  studioOf(
+    'evening',
+    'Warm evening',
+    'Indoors',
+    () => [
+      lamp('Floor lamp', -52, 36, 34, 34, 15, { shape: 'round', softness: 0.7, color: '#ffc98f' }),
+      lamp('Ceiling', 24, 76, 80, 50, 2.6, { softness: 0.8, color: '#ffdcb5' }),
+      lamp('Wall', 74, 6, 80, 70, 1.1, { softness: 0.9, falloff: 0.4, color: '#ffcf9d' }),
+    ],
+    { ambient: 0.2, sky: '#ffdfbd', ground: '#7d5c3f', backdropColor: '#b98f68', fade: 0.55, shadow: 0.8 },
+  ),
+  studioOf(
+    'sun',
+    'Daylight',
+    'Outdoors',
+    () => [lamp('Sun', -38, 44, 5, 5, 420, { shape: 'round', softness: 0.3, color: '#fff2dc' }), lamp('Bright cloud', 48, 34, 80, 50, 1.6, { softness: 1, color: '#f3f8ff' })],
+    { ambient: 1, sky: '#a9c8ee', ground: '#b8b2a6', backdropColor: '#b9cbdc', fade: 0.2, shadow: 0.85 },
+  ),
+  studioOf('overcast', 'Overcast', 'Outdoors', () => [lamp('Clouds', 0, 74, 150, 110, 2.1, { softness: 1, color: '#eef3f8' })], { ambient: 0.9, sky: '#dfe6ec', ground: '#8c8b88', backdropColor: '#a9adb1', fade: 0.3, shadow: 0.6 }),
+  studioOf(
+    'sunset',
+    'Sunset',
+    'Outdoors',
+    () => [lamp('Low sun', -64, 11, 9, 9, 130, { shape: 'round', softness: 0.4, color: '#ff9d4f' }), lamp('Glow', -70, 8, 120, 34, 2.4, { softness: 1, color: '#ffab73' }), lamp('Evening sky', 60, 50, 110, 80, 0.9, { softness: 1, color: '#b9c4ef' })],
+    { ambient: 0.45, sky: '#c7a6b8', ground: '#8a5f4a', backdropColor: '#d99a70', fade: 0.45, shadow: 0.85 },
+  ),
 ]
+
+export const studio = (id: string): Studio => STUDIOS.find((x) => x.id === id) ?? STUDIOS[0]!

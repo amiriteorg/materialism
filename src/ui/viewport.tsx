@@ -1,20 +1,41 @@
 import { effect, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
-import { focusDistance, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
+import { eyeFor, focusDistance, lookAt, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
 import { lampFor } from '../core/light.ts'
-import { diagonal, multiply } from '../core/math.ts'
+import { diagonal, distance, multiply, transform } from '../core/math.ts'
 import { pick } from '../core/pick.ts'
 import type { Hit } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
+import type { Vec3 } from '../core/types.ts'
 import * as s from '../app/store.ts'
+import type { Tool } from '../app/store.ts'
 import { Outline } from '../view/outline.ts'
 import type { Outlined } from '../view/outline.ts'
 import { Stage } from '../view/stage.ts'
-import { Close } from './icons.tsx'
+import { gradeColor } from '../core/grade.ts'
+import { filterOf, vignetteOf } from './grade.tsx'
+import { Arrow, Close, Closer, Frame, Hand, Ruler, Search, Turn } from './icons.tsx'
 
-export const ACCENT = '#f2c230'
+export const ACCENT = '#ff6a00'
 /** After this many samples nobody sees a difference to a finished picture. */
 const CLEAN = 64
+/** More points than this only make a large window slow. */
+const MOST = 3.2e6
+
+const TOOLS: [Tool, string, () => preact.JSX.Element][] = [
+  ['select', 'Choose parts, and drag to turn (V)', Arrow],
+  ['move', 'Move the picture', Hand],
+  ['turn', 'Turn around the product', Turn],
+  ['zoom', 'Drag up to come closer', Search],
+  ['measure', 'Measure from one point to another (M)', Ruler],
+]
+
+export function closer(by: number): void {
+  if (!s.mayMove()) return
+  const size = diagonal(s.bounds.value) || 100
+  const p = s.project.value
+  s.look({ ...p, camera: zoom(p.camera, by, size * 0.05, size * 60) })
+}
 
 /** What lies under a point of the window, or null. */
 export let hitAt: (x: number, y: number) => Hit | null = () => null
@@ -24,11 +45,14 @@ export let overPicture: (x: number, y: number) => boolean = () => false
 export function Viewport() {
   const frame = useRef<HTMLDivElement>(null)
   const picture = useRef<HTMLCanvasElement>(null)
+  const sheet = useRef<HTMLDivElement>(null)
   const lines = useRef<HTMLCanvasElement>(null)
   const size = useSignal({ width: 0, height: 0 })
   const failed = useSignal<string | null>(null)
   const goal = useSignal({ samples: 400, slow: false })
   const label = useSignal<{ x: number; y: number; name: string } | null>(null)
+  /** The point that a click would measure from or to. */
+  const spot = useSignal<Vec3 | null>(null)
 
   useEffect(() => {
     const canvas = picture.current!
@@ -37,17 +61,26 @@ export function Viewport() {
     s.useStage(stage)
     const off: (() => void)[] = []
 
+    let fitted = ''
+    let spread = { x: 1, y: 1 }
     const fit = (): void => {
       const box = frame.current!.getBoundingClientRect()
       const a = s.aspect.value
-      const room = { width: Math.max(80, box.width - 32), height: Math.max(80, box.height - 32) }
-      const width = Math.max(1, Math.round(Math.min(room.width, room.height * a)))
-      const height = Math.max(1, Math.round(width / a))
-      if (width === size.value.width && height === size.value.height) return
+      const edge = box.width < 600 ? 10 : 26
+      const room = { width: Math.max(80, box.width - 2 * edge), height: Math.max(80, box.height - 2 * edge) }
+      const all = { width: Math.max(1, Math.round(box.width)), height: Math.max(1, Math.round(box.height)) }
+      // As much room on one side as on the other, in whole points, or what lies on top is half a point beside the picture
+      const middled = (v: number, of: number): number => Math.max(1, Math.round((of - v) / 2) * -2 + of)
+      const width = middled(Math.min(room.width, room.height * a), all.width)
+      const height = middled(width / a, all.height)
+      const key = [width, height, all.width, all.height].join()
+      if (key === fitted) return
+      fitted = key
       size.value = { width, height }
-      const ratio = Math.min(window.devicePixelRatio, 2)
-      stage.setSize(Math.round(width * ratio), Math.round(height * ratio))
-      outline.setSize(width, height, ratio)
+      spread = { x: all.width / width, y: all.height / height }
+      const ratio = Math.min(window.devicePixelRatio, 2, Math.sqrt(MOST / (all.width * all.height)))
+      stage.setSize(Math.round(all.width * ratio), Math.round(all.height * ratio), spread)
+      outline.setSize(all.width, all.height, Math.min(window.devicePixelRatio, 2))
       draw()
     }
 
@@ -72,7 +105,7 @@ export function Viewport() {
           const h = s.hovered.value
           if (h && !s.chosenParts.value.includes(h)) put(h, false)
         }
-        outline.draw(list, project.camera, s.aspect.value)
+        outline.draw(list, project.camera, s.aspect.value, spread)
       })
     }
 
@@ -127,17 +160,35 @@ export function Viewport() {
     // The pointer
 
     const at = (x: number, y: number): { x: number; y: number } => {
-      const b = canvas.getBoundingClientRect()
+      const b = sheet.current!.getBoundingClientRect()
       return { x: (x - b.left) / b.width, y: (y - b.top) / b.height }
     }
     overPicture = (x, y) => {
-      const p = at(x, y)
-      return p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1
+      const b = canvas.getBoundingClientRect()
+      return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom
     }
     hitAt = (x, y) => {
       if (!overPicture(x, y)) return null
       const p = at(x, y)
       return pick(rayAt(s.shown.value.project.camera, p.x, p.y, s.aspect.value), s.targets())
+    }
+    /** The place under the pointer, or a corner of the shape when one is very near. */
+    const placeAt = (x: number, y: number): Vec3 | null => {
+      const hit = hitAt(x, y)
+      const target = hit && s.targets().find((q) => q.id === hit.id)
+      if (!hit || !target) return null
+      const b = sheet.current!.getBoundingClientRect()
+      const here = at(x, y)
+      let best: Vec3 = hit.point
+      let near = 9
+      for (let k = 0; k < 3; k++) {
+        const i = target.indices[hit.triangle * 3 + k]! * 3
+        const corner = transform(target.matrix, [target.positions[i]!, target.positions[i + 1]!, target.positions[i + 2]!])
+        const q = toScreen(s.shown.value.project.camera, corner, s.aspect.value)
+        const far = q ? Math.hypot((q.x - here.x) * b.width, (q.y - here.y) * b.height) : Infinity
+        if (far < near) [best, near] = [corner, far]
+      }
+      return best
     }
 
     let down: { x: number; y: number; moved: boolean; pan: boolean; id: number } | null = null
@@ -154,12 +205,14 @@ export function Viewport() {
     const lampDrag = (hit: Hit): void => {
       const lamp = s.picked.value
       const camera = s.project.value.camera
-      if (lamp?.kind === 'lamp') s.change(edit.changeLamp(s.project.value, lamp.id, lampFor(camera.position, hit.point, hit.normal)), 'lamp')
+      if (lamp?.kind === 'lamp') s.change(edit.changeLamp(s.project.value, lamp.id, lampFor(eyeFor(camera, hit.point), hit.point, hit.normal)), 'lamp')
     }
     let lampMove = false
     const move = (e: PointerEvent): void => {
       if (!down) {
         if (e.pointerType === 'touch') return
+        if (s.tool.value === 'measure') return void (spot.value = placeAt(e.clientX, e.clientY))
+        if (s.tool.value !== 'select' && !s.aim.value) return
         const hit = hitAt(e.clientX, e.clientY)
         s.hovered.value = hit?.id ?? null
         const part = hit ? s.project.value.parts[hit.id] : undefined
@@ -170,10 +223,11 @@ export function Viewport() {
       const before = touches.get(e.pointerId)
       if (!before) return
       if (touches.size === 2) {
+        if (s.locked.value) return
         const [a, b] = [...touches.entries()].map(([id, p]) => (id === e.pointerId ? { was: p, is: { x: e.clientX, y: e.clientY } } : { was: p, is: p })) as [{ was: { x: number; y: number }; is: { x: number; y: number } }, { was: { x: number; y: number }; is: { x: number; y: number } }]
         const span = (p: { x: number; y: number }, q: { x: number; y: number }): number => Math.hypot(p.x - q.x, p.y - q.y)
         const p = s.project.value
-        const h = canvas.clientHeight
+        const h = size.value.height
         let c = zoom(p.camera, span(a.was, b.was) / Math.max(1, span(a.is, b.is)), ...limits())
         c = pan(c, (a.is.x - a.was.x + b.is.x - b.was.x) / 2 / h, (a.is.y - a.was.y + b.is.y - b.was.y) / 2 / h, s.aspect.value)
         s.look({ ...p, camera: c })
@@ -187,6 +241,7 @@ export function Viewport() {
         lampMove = s.aim.value === 'lamp' && !!hitAt(down.x, down.y) && !down.pan
         label.value = null
         s.hovered.value = null
+        if (!lampMove) s.mayMove()
       }
       if (lampMove) {
         s.quick.value = true
@@ -197,8 +252,10 @@ export function Viewport() {
       const dx = e.clientX - last.x
       const dy = e.clientY - last.y
       last = { x: e.clientX, y: e.clientY }
+      if (s.locked.value) return
       const p = s.project.value
-      const c = down.pan ? pan(p.camera, dx / canvas.clientHeight, dy / canvas.clientHeight, s.aspect.value) : orbit(p.camera, -dx * 0.35, dy * 0.35)
+      const h = size.value.height
+      const c = down.pan || s.tool.value === 'move' ? pan(p.camera, dx / h, dy / h, s.aspect.value) : s.tool.value === 'zoom' ? zoom(p.camera, Math.exp(dy * 0.006), ...limits()) : orbit(p.camera, -dx * 0.35, dy * 0.35)
       s.look({ ...p, camera: c })
     }
     const release = (e: PointerEvent): void => {
@@ -213,6 +270,12 @@ export function Viewport() {
         return
       }
       if (!was || was.moved || e.type === 'pointercancel' || e.button !== 0) return
+      if (s.tool.value === 'measure') {
+        const to = placeAt(e.clientX, e.clientY)
+        if (to) s.measured.value = s.measured.value.length === 1 ? [s.measured.value[0]!, to] : [to]
+        return
+      }
+      if (s.tool.value === 'zoom' && !s.aim.value) return closer(e.altKey ? 1.3 : 1 / 1.3)
       const hit = hitAt(e.clientX, e.clientY)
       const p = s.project.value
       if (s.aim.value === 'lamp' && hit) {
@@ -231,6 +294,7 @@ export function Viewport() {
         if (hit) s.placeLabel(hit.id, hit.localPoint, hit.localNormal)
         return
       }
+      if (s.tool.value !== 'select') return
       if (!hit) return s.choose([])
       s.choose([hit.id], e.shiftKey || e.metaKey || e.ctrlKey)
     }
@@ -240,20 +304,22 @@ export function Viewport() {
     }
     const wheel = (e: WheelEvent): void => {
       e.preventDefault()
+      if (s.locked.value) return
       const p = s.project.value
       s.look({ ...p, camera: zoom(p.camera, Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0012)), ...limits()) })
     }
     const double = (e: MouseEvent): void => {
+      if (s.locked.value || s.tool.value !== 'select') return
       const hit = hitAt(e.clientX, e.clientY)
       if (!hit) return s.frameAll()
       const p = s.project.value
-      const by = hit.point.map((x, i) => x - p.camera.target[i]!) as [number, number, number]
-      s.look({ ...p, camera: { ...p.camera, target: hit.point, position: p.camera.position.map((x, i) => x + by[i]! * 0.5) as [number, number, number] } })
+      s.look({ ...p, camera: lookAt(p.camera, hit.point) })
     }
     const leave = (): void => {
       if (down) return
       s.hovered.value = null
       label.value = null
+      spot.value = null
     }
     const noMenu = (e: Event): void => e.preventDefault()
     canvas.addEventListener('pointerdown', press)
@@ -272,19 +338,68 @@ export function Viewport() {
     }
   }, [])
 
+  // The curve and the styles need the picture as it is, small. Reading it back takes a moment, so not while it changes
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const off = effect(() => {
+      const now = s.mode.value === 'film' && !s.saving.value && !s.playing.value && s.pointing.value.samples >= 24
+      void [s.project.value.camera, s.project.value.materials, s.currentLight.value, s.currentLook.value]
+      clearTimeout(timer)
+      if (now) timer = setTimeout(() => void s.readPlain(), s.plain.value ? 350 : 0)
+    })
+    return () => { off(); clearTimeout(timer) }
+  }, [])
+
   const light = s.currentLight.value
-  const camera = s.shown.value.project.camera
-  const focus = s.mode.value === 'camera' && camera.fstop > 0 && camera.focus ? toScreen(camera, camera.focus, s.aspect.value) : null
+  const { camera, grade } = s.shown.value.project
+  const on = (p: Vec3 | null | undefined) => (p ? toScreen(camera, p, s.aspect.value) : null)
+  const focus = s.mode.value === 'camera' && !camera.parallel && camera.fstop > 0 && camera.focus ? on(camera.focus) : null
   const { samples, status } = s.pointing.value
   const waiting = status === 'preparing' || status === 'compiling'
+  const filter = filterOf('now', grade)
+  const measuring = s.tool.value === 'measure'
+  const [from, to] = measuring ? [s.measured.value[0], s.measured.value[1] ?? spot.value] : []
+  const ends = [on(from), on(to)]
+  const long = from && to ? distance(from, to) : 0
+  const outside = s.framed.value || grade.vignette > 0
+  const back = light.backdrop === 'color' ? gradeColor(light.backdropColor, grade) : undefined
   return (
-    <div class="viewport" ref={frame} data-aim={s.aim.value ?? undefined} data-waits={s.saving.value || undefined}>
-      <div class="sheet" style={{ width: `${size.value.width}px`, height: `${size.value.height}px`, background: light.backdrop === 'color' ? light.backdropColor : undefined }} data-clear={light.backdrop === 'none' || undefined}>
-        <canvas ref={picture} class="picture" aria-label="The picture. Drag to look around, scroll to come closer, click a part to choose it." tabIndex={0} />
-        {s.poster.value !== 'off' && <img class="poster" src="samples/radio.webp" alt="" fetchpriority="high" data-fading={s.poster.value === 'fading' || undefined} onTransitionEnd={() => (s.poster.value = 'off')} />}
-        <canvas ref={lines} class="lines" aria-hidden="true" />
+    <div class="viewport" ref={frame} data-aim={s.aim.value ?? undefined} data-tool={s.tool.value} data-waits={s.saving.value || undefined} data-clear={light.backdrop === 'none' || undefined} style={{ background: back }}>
+      <canvas ref={picture} class="picture" style={{ filter }} aria-label="The picture. Drag to look around, scroll to come closer, click a part to choose it." tabIndex={0} />
+      <div class="sheet" ref={sheet} style={{ width: `${size.value.width}px`, height: `${size.value.height}px` }} data-outside={outside || undefined}>
+        {s.poster.value !== 'off' && <img class="poster" src="samples/radio.webp" alt="" style={{ filter }} fetchpriority="high" data-fading={s.poster.value === 'fading' || undefined} onTransitionEnd={() => (s.poster.value = 'off')} />}
+        {grade.vignette > 0 && <i class="vignette" style={{ background: vignetteOf(grade.vignette) }} />}
+        <i class="corners" aria-hidden="true" />
+        {s.guides.value && <i class="guides" aria-hidden="true" />}
         {focus && <i class="focus-mark" style={{ left: `${focus.x * 100}%`, top: `${focus.y * 100}%` }} title={`Sharp at ${Math.round(focusDistance(camera))} mm`} />}
         {waiting && !failed.value && s.poster.value === 'off' && <p class="starting">Preparing the picture. The first time takes a few seconds.</p>}
+      </div>
+      <canvas ref={lines} class="lines" aria-hidden="true" />
+      {measuring && (
+        <div class="sheet measure" style={{ width: `${size.value.width}px`, height: `${size.value.height}px` }}>
+          <svg aria-hidden="true">
+            {ends[0] && ends[1] && <line x1={`${ends[0].x * 100}%`} y1={`${ends[0].y * 100}%`} x2={`${ends[1].x * 100}%`} y2={`${ends[1].y * 100}%`} />}
+            {ends.map((p, i) => p && <circle key={i} cx={`${p.x * 100}%`} cy={`${p.y * 100}%`} r="4" />)}
+          </svg>
+          {ends[0] && ends[1] && <output style={{ left: `${50 * (ends[0].x + ends[1].x)}%`, top: `${50 * (ends[0].y + ends[1].y)}%` }}>{long < 10 ? long.toFixed(2) : long.toFixed(1)} mm</output>}
+        </div>
+      )}
+      <div class="corner left">
+        <label class="lens">
+          <select aria-label="How the camera sees" value={camera.parallel ? 'parallel' : 'perspective'} onChange={(e) => s.setParallel(e.currentTarget.value === 'parallel')}>
+            <option value="perspective">Perspective</option>
+            <option value="parallel">Parallel</option>
+          </select>
+        </label>
+      </div>
+      <div class="corner right">
+        <button type="button" class="icon" aria-label="Show all of the product" title="Show all of the product (F)" onClick={s.frameAll}><Frame /></button>
+        <button type="button" class="icon" aria-label="Come closer" title="Come closer. The mouse wheel does it too" onClick={() => closer(1 / 1.25)}><Closer /></button>
+      </div>
+      <div class="tools" role="toolbar" aria-label="What the mouse does">
+        {TOOLS.map(([t, name, Icon]) => (
+          <button type="button" key={t} class="icon" aria-pressed={s.tool.value === t} aria-label={name.replace(/ \(.\)$/, '')} title={name} onClick={() => s.useTool(t)}><Icon /></button>
+        ))}
       </div>
       {label.value && !s.trying.value && <span class="part-name" style={{ left: `${label.value.x}px`, top: `${label.value.y}px` }}>{label.value.name}</span>}
       {s.aim.value && s.aim.value !== 'lamp' && (
@@ -295,6 +410,7 @@ export function Viewport() {
           </button>
         </p>
       )}
+      {measuring && s.measured.value.length === 0 && <p class="aim">Click two points of the product</p>}
       {s.aim.value === 'lamp' && <p class="aim">Click the product where this lamp should shine back at you</p>}
       {failed.value && (
         <div class="failed" role="alert">

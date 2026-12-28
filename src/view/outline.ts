@@ -2,6 +2,7 @@
 // the picture behind it is still being calculated.
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, WebGLRenderTarget, WebGLRenderer, Vector2 } from 'three'
 import { fieldOfView } from '../core/camera.ts'
+import { degrees, distance, radians } from '../core/math.ts'
 import type { Camera, Mat4 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 
@@ -42,6 +43,7 @@ export class Outline {
   private readonly target = new WebGLRenderTarget(1, 1, { samples: 4 })
   private readonly scene = new Scene()
   private readonly camera = new PerspectiveCamera()
+  private readonly parallel = new OrthographicCamera()
   private readonly edges: Mesh<PlaneGeometry, ShaderMaterial>
   private readonly flat = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private readonly shapes = new WeakMap<Shape, BufferGeometry>()
@@ -71,7 +73,8 @@ export class Outline {
     this.edges.material.uniforms.step!.value.set(ratio / (width * ratio), ratio / (height * ratio))
   }
 
-  draw(list: Outlined[], c: Camera, aspect: number): void {
+  /** `spread` says how much wider and higher the canvas is than the picture. */
+  draw(list: Outlined[], c: Camera, aspect: number, spread = { x: 1, y: 1 }): void {
     this.scene.clear()
     for (const { shape, matrix, chosen } of list) {
       const mesh = new Mesh(this.geometry(shape), chosen ? this.chosen : this.under)
@@ -81,17 +84,24 @@ export class Outline {
       this.scene.add(mesh)
     }
     this.chosen.depthTest = this.under.depthTest = false
-    const far = Math.hypot(...c.position.map((x, i) => x - c.target[i]!))
-    this.camera.fov = fieldOfView(c.lens, aspect)
-    this.camera.aspect = aspect
-    this.camera.near = far / 200
-    this.camera.far = far * 200
-    this.camera.position.set(...c.position)
-    this.camera.lookAt(...c.target)
-    this.camera.updateProjectionMatrix()
+    const far = distance(c.position, c.target)
+    const half = Math.tan(radians(fieldOfView(c.lens, aspect)) / 2) * spread.y
+    const camera = c.parallel ? this.parallel : this.camera
+    this.camera.fov = degrees(2 * Math.atan(half))
+    this.camera.aspect = (aspect * spread.x) / spread.y
+    this.parallel.top = half * far
+    this.parallel.bottom = -this.parallel.top
+    this.parallel.right = this.parallel.top * this.camera.aspect
+    this.parallel.left = -this.parallel.right
+    // Nothing hides anything here, so a parallel camera may also look backwards
+    camera.near = c.parallel ? -far * 200 : far / 200
+    camera.far = far * 200
+    camera.position.set(...c.position)
+    camera.lookAt(...c.target)
+    camera.updateProjectionMatrix()
     this.renderer.setRenderTarget(this.target)
     this.renderer.clear()
-    if (list.length > 0) this.renderer.render(this.scene, this.camera)
+    if (list.length > 0) this.renderer.render(this.scene, camera)
     this.renderer.setRenderTarget(null)
     this.renderer.clear()
     if (list.length > 0) this.renderer.render(this.edges, this.flat)

@@ -17,13 +17,16 @@ It is free and open source, and it is made to be an alternative to KeyShot. It i
 | --- | --- |
 | Open a file with its parts and names | STEP, IGES, BREP, GLB, glTF, OBJ, STL, PLY, 3MF, FBX, USDZ, DAE |
 | Update it when the CAD file changes | Parts keep their materials, labels and movements, also when some have new names |
-| Put a material on a part | Drag one of 74 onto it. Parts that share a material change together |
+| Put a material on a part | Drag one of 76 onto it. Parts that share a material change together. A flat piece of the pattern shows how large its grain is |
 | See the result right away | The picture is calculated ray by ray on your graphics card and gets cleaner while you leave it alone |
-| Light it | Start from a studio, then click the place where a highlight should be. HDR and EXR pictures work too |
-| Use a real lens | 24 to 135 mm, with blur in front of and behind the part you click |
+| Light it | Choose one of ten lights from small pictures of your own product, then click the place where a highlight should be, or drag the lamps on a map. HDR and EXR pictures work too |
+| Use a real lens | 12 to 300 mm, with blur in front of and behind the part you click. Parallel lines for drawings and icons |
+| Find the view | Small pictures of the product from every side. Click one to go there |
+| Measure it | Click two points of the product and read the distance |
 | Save a picture | PNG, JPEG or WebP, up to 8,192 points wide. PNG and JPEG files know their print size, PNG and WebP can have a see-through background |
 | Put a logo on it | PNG, JPEG, WebP or SVG, as print, foil or lacquer |
-| Keep looks and shots | Every look in every shot, saved at once |
+| Set the colours | Eight styles, or your own contrast, shadows, highlights, warmth, vignette and glow |
+| Keep looks and cameras | Every look from every camera, saved at once |
 | Make a film | A turntable, parts that slide or spin, a product that comes apart. MP4 or single pictures |
 | Show it on a website | One HTML file with the product, which visitors turn with a finger or the mouse. It needs no other files and no graphics card |
 | Go on later | The browser keeps the project of every tab. Save it as one file to take it somewhere else |
@@ -39,8 +42,9 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - A material has one pattern. There are no layers and no node graph.
 - It renders on one computer. There is no farm and no queue.
 - The page for a website shows finished pictures. Visitors can't come closer or see the product in their own room (AR), and there is no VR.
+- The backdrop only gets darker towards its edges with WebGPU.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
-- Without WebGPU it uses WebGL 2. The same draft took 13 times as long there, 235 seconds instead of 18.
+- Without WebGPU it uses WebGL 2. The same draft took 17 times as long there, 232 seconds instead of 13.5.
 
 ## How fast it is
 
@@ -84,7 +88,7 @@ npm run build    # the finished files, in dist/
 ## Test it
 
 ```sh
-npm run check        # types and 70 tests, without a browser
+npm run check        # types and 83 tests, without a browser
 npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
 npm run test:build   # tries the finished files with their real security policy
 ```

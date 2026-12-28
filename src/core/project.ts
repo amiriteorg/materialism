@@ -1,15 +1,17 @@
 // Everything a person can do to a project. Each function takes a project and gives back a new one.
+import { NEUTRAL } from './grade.ts'
 import { newId } from './id.ts'
-import { STUDIOS } from './light.ts'
+import { studio } from './light.ts'
+import { clamp } from './math.ts'
 import { cleanMaterial, fromColor, fromPreset, preset } from './materials.ts'
 import type { Preset } from './materials.ts'
 import type { Match } from './parts.ts'
 import { hintFor, withoutNumber } from './parts.ts'
-import type { Camera, Film, Label, Lamp, Light, Look, Material, ModelFile, Node, Part, Picture, Project, Shot } from './types.ts'
+import type { Camera, Film, Grade, Label, Lamp, Light, Look, Material, ModelFile, Node, Part, Picture, Project, Shot } from './types.ts'
 
 export function newProject(name = 'Untitled'): Project {
   const look: Look = { id: newId('look'), name: 'First look', assign: {}, hidden: [] }
-  const light = STUDIOS[1]!.make()
+  const light = studio('softboxes').make()
   return {
     format: 1,
     name,
@@ -27,6 +29,7 @@ export function newProject(name = 'Untitled'): Project {
     shot: null,
     picture: { width: 2400, height: 1600, dpi: 300, samples: 256, format: 'png', transparent: false },
     film: { seconds: 6, fps: 30, turns: 1, apart: 0, moves: [] },
+    grade: NEUTRAL,
   }
 }
 
@@ -247,10 +250,18 @@ export const removeLabel = (p: Project, id: string): Project => ({ ...p, labels:
 // Camera and shots
 
 export const setCamera = (p: Project, camera: Camera): Project => ({ ...p, camera })
+export const setGrade = (p: Project, change: Partial<Grade>): Project => ({ ...p, grade: { ...p.grade, ...change } })
 export const setPicture = (p: Project, change: Partial<Picture>): Project => ({ ...p, picture: { ...p.picture, ...change } })
+/** The smallest and the largest side of a picture, in points. Graphics cards promise no more. */
+export const SIDES = { least: 64, most: 8192 }
+/** A size with this shape, as near to the wanted width as the largest and the smallest side allow. */
+export function sizeWith(ratio: number, width: number): { width: number; height: number } {
+  const w = clamp(width, SIDES.least * Math.max(1, ratio), SIDES.most * Math.min(1, ratio))
+  return { width: clamp(Math.round(w), SIDES.least, SIDES.most), height: clamp(Math.round(w / ratio), SIDES.least, SIDES.most) }
+}
 export const setFilm = (p: Project, change: Partial<Film>): Project => ({ ...p, film: { ...p.film, ...change } })
 
-export function addShot(p: Project, name = 'Shot 1'): Project {
+export function addShot(p: Project, name = 'Camera 1'): Project {
   // The shot keeps the light as it is now, so that later changes for another shot don't touch it
   const light = { ...lightOf(p), id: newId('light') }
   const shot: Shot = { id: newId('shot'), name: nextName(name, p.shots.map((s) => s.name)), camera: p.camera, look: p.look, light: p.light }

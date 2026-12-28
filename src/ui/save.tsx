@@ -4,41 +4,19 @@ import { tilts } from '../core/around.ts'
 import { frameCount } from '../core/film.ts'
 import * as edit from '../core/project.ts'
 import type { Picture } from '../core/types.ts'
-import { canFilm, filmSize, job, QUALITY, saveAll, saveFilm, savePicture, saveTurning, turningName, turningSize } from '../app/output.ts'
+import { canFilm, filmAsPictures as asPictures, filmHeight, filmSize, job, QUALITY, saveAll, saveFilm, savePicture, saveTurning, turningName, turningSize } from '../app/output.ts'
 import type { Quality } from '../app/output.ts'
 import * as s from '../app/store.ts'
-import { mmFor, pixelsFor } from '../io/png.ts'
 import { frameCode } from '../io/turning.ts'
 import { Choice, Tick } from './controls.tsx'
 import { Close } from './icons.tsx'
+import { PictureSize } from './size.tsx'
 
-const LARGEST = 8192
-
-function Pixels({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
-  return (
-    <label class="field">
-      <span>{label}</span>
-      <input
-        type="number"
-        min={64}
-        max={LARGEST}
-        value={value}
-        onChange={(e) => {
-          const n = Math.round(Number(e.currentTarget.value))
-          if (n >= 64 && n <= LARGEST) onChange(n)
-          else e.currentTarget.value = String(value)
-        }}
-      />
-    </label>
-  )
-}
 
 export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const what = useSignal<'picture' | 'all' | 'film' | 'web'>('picture')
   const quality = useSignal<Quality>('good')
-  const filmHeight = useSignal(1080)
-  const asPictures = useSignal(!canFilm())
   const offLooks = useSignal<string[]>([])
   const long = useSignal(1200)
   const steps = useSignal(36)
@@ -46,19 +24,17 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const copied = useSignal<string | null>(null)
   const p = s.project.value
   const pic = p.picture
-  const set = (change: Partial<Picture>): void => s.change(edit.setPicture(p, change), 'picture')
+  const set = (change: Partial<Picture>): void => s.change(edit.setPicture(p, change))
   const looks = p.looks.filter((l) => !offLooks.value.includes(l.id))
   const rows = higher.value ? tilts(p.camera, 3).length : 1
   const count = what.value === 'web' ? looks.length * steps.value * rows : looks.length * p.shots.length
   useEffect(() => {
     if (open) {
-      if (s.mode.value === 'film') what.value = 'film'
+      if (s.mode.value === 'film' && s.output.value !== 'still') what.value = 'film'
       else if (what.value === 'film') what.value = 'picture'
       dialog.current?.showModal()
     } else dialog.current?.close()
   }, [open])
-  const ratio = pic.width / pic.height
-  const mm = (px: number): string => (mmFor(px, pic.dpi) / 10).toFixed(1)
   const go = (): void => {
     onClose()
     if (what.value === 'picture') void savePicture(quality.value)
@@ -76,40 +52,19 @@ export function SaveDialog({ open, onClose }: { open: boolean; onClose: () => vo
   return (
     <dialog ref={dialog} class="save" onClose={onClose} onClick={(e) => e.target === dialog.current && onClose()} aria-labelledby="save-title">
       <header>
-        <h2 id="save-title">Save</h2>
+        <h2 id="save-title">Render</h2>
         <button type="button" class="icon" aria-label="Close" onClick={onClose}><Close /></button>
       </header>
-      <Choice label="What to save" value={what.value} options={[['picture', 'This picture'], ['all', 'All looks and shots'], ['film', 'The film'], ['web', 'For a website']]} onChange={(v) => (what.value = v)} />
-      {(what.value === 'picture' || what.value === 'all') && (
-        <>
-          <div class="fields">
-            <Pixels label="Width in pixels" value={pic.width} onChange={(width) => set({ width, height: Math.min(LARGEST, Math.round(width / ratio)) })} />
-            <Pixels label="Height in pixels" value={pic.height} onChange={(height) => set({ height, width: Math.min(LARGEST, Math.round(height * ratio)) })} />
-            <label class="field">
-              <span>Points per inch</span>
-              <select value={String(pic.dpi)} onChange={(e) => set({ dpi: Number(e.currentTarget.value) })}>
-                {[72, 150, 300, 600].map((d) => <option value={d} key={d}>{d}</option>)}
-              </select>
-            </label>
-          </div>
-          <p class="quiet">In print: {mm(pic.width)} × {mm(pic.height)} cm{pic.format === 'webp' && '. A WebP file doesn\'t say so itself, PNG and JPEG do'}</p>
-          <div class="sizes">
-            {([['Web', 1600, 72], ['A5', pixelsFor(210, 300), 300], ['A4', pixelsFor(297, 300), 300], ['A3', pixelsFor(420, 300), 300]] as const).map(([name, long, dpi]) => (
-              <button type="button" class="text" key={name} onClick={() => set(ratio >= 1 ? { width: long, height: Math.round(long / ratio), dpi } : { height: long, width: Math.round(long * ratio), dpi })}>{name}</button>
-            ))}
-          </div>
-          <Choice label="Kind of file" value={pic.format} options={[['png', 'PNG'], ['jpeg', 'JPEG'], ['webp', 'WebP']]} onChange={(format) => set({ format })} />
-          {pic.format !== 'jpeg' && <Tick label="See-through background" value={pic.transparent} onChange={(transparent) => set({ transparent })} hint="Without the backdrop. The shadow stays." />}
-        </>
-      )}
+      <Choice label="What to save" value={what.value} options={[['picture', 'This picture'], ['all', 'All looks and cameras'], ['film', 'Film'], ['web', 'Website']]} onChange={(v) => (what.value = v)} />
+      {(what.value === 'picture' || what.value === 'all') && <PictureSize />}
       {what.value === 'all' && (
         <div class="all">
           {p.shots.length === 0 ? (
-            <p>There are no shots yet. Open Camera and choose “Keep this view” for each view that you want.</p>
+            <p>There are no cameras yet. Open Camera and keep each view that you want with +.</p>
           ) : (
             <>
               {lookTicks}
-              <p class="quiet">{count} pictures: each look in {p.shots.length === 1 ? 'the one shot' : `all ${p.shots.length} shots`}, in one zip file</p>
+              <p class="quiet">{count} pictures: each look from {p.shots.length === 1 ? 'the one camera' : `all ${p.shots.length} cameras`}, in one zip file</p>
             </>
           )}
         </div>
