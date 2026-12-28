@@ -95,11 +95,12 @@ for (const id of (only.length ? only.filter((x) => x !== 'wear') : Object.keys(S
     height: await keep(`${s.source}-height.jpg`, from('Displacement')),
   }
   const made = (await o.page.evaluate(
-    `(async ({ data, share, turned, size, coloured }) => {
-      const color = await pixels(data.color, 2048, share, turned)
+    `(async ({ data, share, turned, size, coloured, dyed }) => {
+      let color = (await pixels(data.color, 2048, share, turned)).map(linear)
+      if (dyed) color = (await import('/scripts/' + dyed + '.ts'))[dyed](color, 2048, size)
       const n = 2048 * 2048
       const mean = [0, 0, 0]
-      for (let i = 0; i < color.length; i++) { color[i] = linear(color[i]); mean[i % 3] += color[i] / n }
+      for (let i = 0; i < color.length; i++) mean[i % 3] += color[i] / n
       // What has colours of its own is multiplied with white
       if (coloured) mean.fill(1)
       const level = coloured ? 1 : Math.min(0.92, Math.max(0.55, 1 / nearTop(n * 3, (i) => color[i] / mean[i % 3], 500)))
@@ -130,7 +131,7 @@ for (const id of (only.length ? only.filter((x) => x !== 'wear') : Object.keys(S
         mean: '#' + mean.map((x) => Math.round(srgb(x) * 255).toString(16).padStart(2, '0')).join(''),
         level: Number(level.toFixed(3)), rough_: Number(r.toFixed(3)), top: Number(top.toFixed(3)), deep: Number(((a / b) * (most - low) * size).toFixed(3)),
       }
-    })(${JSON.stringify({ data, share, turned: !!s.turned, size: s.size, coloured: !!s.coloured })})`,
+    })(${JSON.stringify({ data, share, turned: !!s.turned, size: s.size, coloured: !!s.coloured, dyed: s.dyed })})`,
   )) as { color: string; rough: string; relief: string; height: string; mean: string; level: number; rough_: number; top: number; deep: number }
   write(`${id}-color`, made.color, 76)
   write(`${id}-rough`, made.rough, 72)

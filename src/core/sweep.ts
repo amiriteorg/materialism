@@ -3,10 +3,10 @@
 import { sub } from './math.ts'
 import type { Camera } from './types.ts'
 
-/** How far behind the middle the floor begins to rise, how wide the curve is, and where the sheet ends. Lamps behind the product have to fit in front of it. */
-const BEND = { from: 1.5, radius: 1.7 }
+/** How far behind the middle the floor begins to rise, how far back the wall stands from there, and where the sheet ends. Lamps behind the product have to fit in front of it. */
+const BEND = { from: 0.9, deep: 2.3 }
 const ENDS = { front: 60, side: 60, up: 60 }
-const STEPS = 48
+const STEPS = 96
 
 export interface Sheet {
   positions: Float32Array
@@ -17,11 +17,22 @@ export interface Sheet {
 export function sweepSheet(): Sheet {
   // From the front to the top, as a line that is pulled to both sides
   const line: [number, number, number, number][] = [[ENDS.front, 0, 0, 1]]
-  for (let i = 0; i <= STEPS; i++) {
-    const a = ((i / STEPS) * Math.PI) / 2
-    line.push([-BEND.from - Math.sin(a) * BEND.radius, BEND.radius * (1 - Math.cos(a)), Math.sin(a), Math.cos(a)])
+  // It bends slowly at first, most in the middle, and slowly again at the end, as paper does that hangs from a roll. A plain quarter
+  // of a circle starts to bend all at once, and light from behind draws a line there: a horizon.
+  const angle = (t: number): number => (t * t * t * (t * (t * 6 - 15) + 10) * Math.PI) / 2
+  const back: number[] = [0]
+  const up: number[] = [0]
+  for (let i = 1; i <= STEPS; i++) {
+    const a = angle((i - 0.5) / STEPS)
+    back.push(back[i - 1]! + Math.cos(a))
+    up.push(up[i - 1]! + Math.sin(a))
   }
-  line.push([-BEND.from - BEND.radius, ENDS.up, 1, 0])
+  const size = BEND.deep / back[STEPS]!
+  for (let i = 0; i <= STEPS; i++) {
+    const a = angle(i / STEPS)
+    line.push([-BEND.from - back[i]! * size, up[i]! * size, Math.sin(a), Math.cos(a)])
+  }
+  line.push([-BEND.from - BEND.deep, ENDS.up, 1, 0])
   const positions = new Float32Array(line.length * 6)
   const normals = new Float32Array(line.length * 6)
   const indices: number[] = []

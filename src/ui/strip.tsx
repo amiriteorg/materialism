@@ -30,13 +30,14 @@ function reliefOf(finish: Drawn, across: boolean): HTMLCanvasElement {
   return found
 }
 
-function lay(g: CanvasRenderingContext2D, image: CanvasImageSource & { width: number; height: number }, size: number): void {
+function lay(g: CanvasRenderingContext2D, image: CanvasImageSource & { width: number; height: number }, size: number, turned = false): void {
   const w = Math.max(2, Math.round((size / WIDE) * W))
   const h = Math.max(2, Math.round((w * image.height) / image.width))
   // Made small first: a repeated picture isn't smoothed when it gets smaller
-  const once = new OffscreenCanvas(Math.min(w, W), Math.min(h, H))
+  const once = new OffscreenCanvas(Math.min(turned ? h : w, W), Math.min(turned ? w : h, H))
   const t = once.getContext('2d')!
   t.imageSmoothingQuality = 'high'
+  if (turned) t.setTransform(0, 1, -1, 0, h, 0)
   t.drawImage(image, 0, 0, w, h)
   g.fillStyle = g.createPattern(once, 'repeat')!
   g.fillRect(0, 0, W, H)
@@ -56,7 +57,7 @@ export function Strip({ m }: { m: Material }) {
     g.fillRect(0, 0, W, H)
     if (!isDrawn(m.finish)) {
       g.globalCompositeOperation = 'multiply'
-      if (image) lay(g, image, m.finishSize)
+      if (image) lay(g, image, m.finishSize, across)
       return
     }
     const { color } = tileFor(m.finish, across)

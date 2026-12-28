@@ -21,6 +21,8 @@ export const SCANNED: Record<string, Scanned> = {
   cherry: { color: '#e0af83', level: 0.843, rough: 0.697, top: 0.773, deep: 0.165 },
   rosewood: { color: '#b37a56', level: 0.683, rough: 0.538, top: 0.711, deep: 0.155 },
   'black-wood': { color: '#56504d', level: 0.761, rough: 0.686, top: 0.797, deep: 0.234 },
+  sapele: { color: '#c68159', level: 0.551, rough: 0.675, top: 0.699, deep: 0.146 },
+  cumaru: { color: '#895f43', level: 0.55, rough: 0.675, top: 0.699, deep: 0.146 },
   leather: { color: '#969280', level: 0.675, rough: 0.614, top: 0.727, deep: 0.167 },
   'leather-worn': { color: '#522e11', level: 0.55, rough: 0.661, top: 0.992, deep: 0.925 },
   'leather-pebbled': { color: '#52301f', level: 0.55, rough: 0.504, top: 0.684, deep: 0.85 },

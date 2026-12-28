@@ -62,7 +62,7 @@ const FINISHES: [Finish, string][] = [
 const SCANNED: [string, string][] = Object.entries(SCANS).map(([id, x]) => [id, x.name])
 
 /** Those that look different when they are turned by a quarter. */
-const ALONG = new Set<Finish>(['brushed', 'wood', 'carbon', 'ribs', 'corduroy', 'twill'])
+const ALONG = new Set<Finish>(['brushed', 'wood', 'carbon', 'ribs', 'corduroy', 'twill', 'scan'])
 
 function MaterialSettings({ m }: { m: Material }) {
   const p = s.project.value

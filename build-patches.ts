@@ -57,6 +57,16 @@ return 0.6*filmCloud(p)+0.6*filmCloud(vec2f(0.8*p.x-0.6*p.y,0.6*p.x+0.8*p.y)*1.7
 
 const PATCHES: Patch[] = [
   {
+    file: /mutracer\/lib\/renderer\/wgsl\/chunks\/common\.wgsl\.js$/,
+    why: 'How far above a surface the next ray starts. It was worked out for each direction alone: next to nothing for paper that lies at height zero, two metres away. The ray hit the paper again, and a line was drawn where it begins to bend. Now the largest distance counts for all three.',
+    replace: [
+      [
+        'let sw=vec3i(256.0*normal);\nlet bits=bitcast<vec3i>(position);\nlet shifted=bitcast<vec3f>(bits+select(sw,-sw,position<vec3f(0.0)));\nreturn select(shifted,position+normal/65536.0,abs(position)<vec3f(1.0/32.0));',
+        'let far=max(max(abs(position.x),abs(position.y)),abs(position.z));\nreturn position+normal*max(far,1.0)/65536.0;',
+      ],
+    ],
+  },
+  {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/rayTraceCore\.wgsl\.js$/,
     why: 'Remembers that light has bounced off something since it left the camera. And lets it go further than 10 metres. And the camera has room for what its lens does.',
     replace: [

@@ -12,6 +12,8 @@ export interface Scan {
   turned?: boolean
   /** Has colours of its own, that stay as they are. */
   coloured?: boolean
+  /** The pores and the grain are the source's, the colours are ours: see scripts/cumaru.ts. */
+  dyed?: 'cumaru'
   /** Has a picture of its heights too, for relief that one can see from the side. */
   deep?: boolean
 }
@@ -25,6 +27,8 @@ export const SCANS = {
   cherry: { name: 'Cherry veneer', source: 'cherry_veneer', size: 500 },
   rosewood: { name: 'Rosewood veneer', source: 'rosewood_veneer_02', size: 500 },
   'black-wood': { name: 'Black veneer', source: 'flamed_black_veneer', size: 500 },
+  sapele: { name: 'Sapele veneer', source: 'sapele_veneer', size: 500, turned: true },
+  cumaru: { name: 'Cumaru', source: 'sapele_veneer', size: 500, turned: true, dyed: 'cumaru' },
   leather: { name: 'Leather, fine grain', source: 'leather_white', size: 300 },
   'leather-worn': { name: 'Leather, worn', source: 'brown_leather', size: 300, deep: true },
   'leather-pebbled': { name: 'Leather, pebbled', source: 'leather_red_02', size: 300, deep: true },
