@@ -193,7 +193,7 @@ test('it only names materials that there are', async () => {
   for (const id of ids) assert.doesNotThrow(() => preset(id), id)
 })
 
-test('an OBJ file without its colours has none, instead of white', async () => {
+test('a part without a material has none, instead of a white one', async () => {
   const part = (name: string, use: string, at: number): string => `o ${name}\n${use}v 0 0 0\nv 1 0 0\nv 0 1 0\nf ${at} ${at + 1} ${at + 2}\n`
   const obj = `mtllib a.mtl\n${part('Foot', '', 1)}${part('Strap', 'usemtl Red\n', 4)}${part('Case', 'usemtl Painted\n', 7)}${part('Cap', 'usemtl Lost\n', 10)}`
   const colors = async (beside: Map<string, File>): Promise<string[]> => {
@@ -204,6 +204,26 @@ test('an OBJ file without its colours has none, instead of white', async () => {
     })
     return all
   }
+  // The same in a glTF file: one part without a material, and one that is white on purpose
+  const points = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer)
+  const gltf = {
+    asset: { version: '2.0' },
+    scenes: [{ nodes: [0, 1] }],
+    nodes: [{ name: 'Foot', mesh: 0 }, { name: 'Case', mesh: 1 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }, { primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0 } }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+    bufferViews: [{ buffer: 0, byteLength: points.length }],
+    buffers: [{ byteLength: points.length, uri: `data:application/octet-stream;base64,${Buffer.from(points).toString('base64')}` }],
+  }
+  // three.js tells how far it is with an event that only browsers have
+  Object.assign(globalThis, { ProgressEvent: globalThis.ProgressEvent ?? Event })
+  const { root, materials } = await readScene(new File([JSON.stringify(gltf)], 'a.gltf'), 'gltf', new Map())
+  const found: [string, string, boolean][] = []
+  root.traverse((o) => {
+    if (o instanceof Mesh) found.push([o.name, `#${(o.material as MeshPhongMaterial).color.getHexString()}`, (o.material as MeshPhongMaterial).uuid in materials])
+  })
+  assert.deepEqual(found, [['Foot', PLAIN_GREY, false], ['Case', '#ffffff', true]])
   assert.deepEqual(await colors(new Map()), [PLAIN_GREY, PLAIN_GREY, PLAIN_GREY, PLAIN_GREY])
   assert.deepEqual(await colors(new Map([['a.mtl', new File(['newmtl Red\nKd 1 0 0\nnewmtl Painted\nKd 1 1 1\n'], 'a.mtl')]])), [PLAIN_GREY, '#ff0000', '#ffffff', PLAIN_GREY])
 })

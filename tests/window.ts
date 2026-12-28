@@ -1179,6 +1179,8 @@ const jobs: [string, () => Promise<void>][] = [
         await menu('New project')
         await openFiles([text(name, files[name]!)])
         await partCount(1)
+        // The first light depends on the colour in the file, and only one of these has one
+        await store("return void s.useStudio('softboxes')")
         for (const [what, id, change] of [['surface', 'steel-perforated', { finishSize: 12 }], ['pattern', 'plastic-checked', {}], ['placed pattern', 'paint-fade', {}]] as const) {
           await store(`return Promise.all([import('/src/core/materials.ts'), import('/src/core/math.ts')]).then(([m, v]) => { s.give_({ ...m.preset('${id}'), ...${JSON.stringify(change)} }, Object.keys(s.project.value.parts)); const p = s.project.value; const b = s.bounds.value; const t = v.middle(b); s.change({ ...p, camera: { ...p.camera, lens: 85, position: v.add(t, [60, 60, 220]), target: t } }) })`)
           await settle(80)
