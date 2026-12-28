@@ -7,6 +7,7 @@ import * as edit from '../core/project.ts'
 import type { Project } from '../core/types.ts'
 import { viewsOf } from '../core/views.ts'
 import type { View } from '../core/views.ts'
+import { found } from './autolight.ts'
 import { sidePicture } from './side.ts'
 import * as s from './store.ts'
 
@@ -60,6 +61,7 @@ function begin(kind: Kind, from: unknown[]): void {
   }
   if (kind === 'light') {
     const camera = { ...frame(p.camera, s.bounds.value, RATIO, 1.2), fstop: 0 }
+    for (const x of found.value?.lights ?? []) ask(`light own ${x.id}`, () => ({ ...edit.useLight(p, x.light), camera }))
     for (const x of STUDIOS) ask(`light ${x.id}`, () => ({ ...edit.useLight(p, x.make()), camera }))
   } else if (kind === 'lens') {
     for (const x of CAMERAS) ask(`lens ${x.id}`, () => ({ ...p, camera: s.withStyle(p.camera, x), grade: gradeOf(x) }))
@@ -77,7 +79,7 @@ effect(() => {
   const kind = kindNow()
   const quiet = s.ready.value && !s.saving.value && !s.busy.value && Object.keys(p.parts).length > 0
   // The names of materials and what is chosen make no difference, and neither does the camera, except for what its lenses show
-  const from = [p.parts, p.materials, p.labels, s.currentLook.value.assign, s.currentLook.value.hidden, kind === 'lens' ? null : p.grade, s.arrived.value, ...(kind === 'view' ? [s.currentLight.value, p.camera.lens, s.howItSees(p.camera)] : []), ...(kind === 'lens' ? [s.currentLight.value, [p.camera.position, p.camera.target, p.camera.focus].join(), p.camera.lens] : [])]
+  const from = [p.parts, p.materials, p.labels, s.currentLook.value.assign, s.currentLook.value.hidden, kind === 'lens' ? null : p.grade, s.arrived.value, kind === 'light' ? found.value : null, ...(kind === 'view' ? [s.currentLight.value, p.camera.lens, s.howItSees(p.camera)] : []), ...(kind === 'lens' ? [s.currentLight.value, [p.camera.position, p.camera.target, p.camera.focus].join(), p.camera.lens] : [])]
   clearTimeout(timer)
   if (!kind || !quiet || same(made[kind], from)) return
   // Another product: its pictures have nothing to do with the ones that are there

@@ -1,23 +1,24 @@
-import { useComputed, useSignal } from '@preact/signals'
+import { signal, useComputed, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
 import { frameCount } from '../core/film.ts'
 import { sameCamera } from '../core/camera.ts'
 import { STYLES, sameGrade } from '../core/grade.ts'
-import { STUDIOS } from '../core/light.ts'
+import { STUDIOS, sameShine } from '../core/light.ts'
 import { CAMERAS, styleOf } from '../core/optics.ts'
 import type { Place } from '../core/light.ts'
 import { FAMILIES, oftenFirst } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { clamp } from '../core/math.ts'
 import * as edit from '../core/project.ts'
-import type { Material } from '../core/types.ts'
+import type { Light as LightOf, Material } from '../core/types.ts'
 import { viewsOf } from '../core/views.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
+import { found, lightIt, suits, trying } from '../app/autolight.ts'
 import { scouted, views } from '../app/scout.ts'
 import { ACCENT, hitAt } from './viewport.tsx'
 import { filterOf, vignetteOf } from './grade.tsx'
-import { Close, Pause, Play, Search } from './icons.tsx'
+import { Close, Light, Pause, Play, Search } from './icons.tsx'
 
 // Materials
 
@@ -164,22 +165,36 @@ const sideways = (e: WheelEvent & { currentTarget: HTMLElement }): void => {
   if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
 }
 
-const place = { value: 'All' as 'All' | Place }
+/** Two found lights can have the names of studios, so what counts is how they shine. */
+const sameLight = (a: LightOf, b: LightOf): boolean => sameShine(a, b) && a.backdropColor === b.backdropColor
+const OWN = 'For this product'
+const place = signal<'All' | Place | typeof OWN>('All')
 
 function Lights() {
   const light = s.currentLight.value
-  const shown = useSignal(place.value)
-  const list = STUDIOS.filter((x) => shown.value === 'All' || x.place === shown.value)
+  const own = found.value?.lights
+  const shown = place.value === OWN && !own ? 'All' : place.value
+  const list = STUDIOS.filter((x) => shown === 'All' || x.place === shown)
+  const far = trying.value
+  const start = async (): Promise<void> => {
+    await lightIt()
+    if (found.value) place.value = OWN
+  }
   return (
     <div class="tray">
       <nav class="tabs" aria-label="Kinds of light">
         <h2>Lighting</h2>
-        {(['All', 'Studio', 'Indoors', 'Outdoors'] as const).map((n) => (
-          <button type="button" key={n} aria-pressed={shown.value === n} onClick={() => (shown.value = place.value = n)}>{n}</button>
+        {([...(own ? [OWN] : []), 'All', 'Studio', 'Indoors', 'Outdoors'] as ('All' | Place | typeof OWN)[]).map((n) => (
+          <button type="button" key={n} aria-pressed={shown === n} onClick={() => (place.value = n)}>{n}</button>
         ))}
+        <button type="button" class="own" disabled={far !== null || s.saving.value} onClick={() => void start()} title="Tries lamps around your product, and keeps the lights that suit it">
+          {far === null ? <Light /> : <progress value={far} aria-label="Trying lamps" />}
+          {far !== null ? 'Trying lamps' : own && suits() ? 'Use the best one' : own ? 'Light it again' : 'Light it for me'}
+        </button>
       </nav>
       <ul class="tiles" onWheel={sideways}>
-        {list.map((x) => <Tile key={x.id} name={x.name} on={light.name === x.name} image={scouted.value.get(`light ${x.id}`)} onClick={() => s.useStudio(x.id)} />)}
+        {shown === OWN && own!.map((x) => <Tile key={x.id} name={x.light.name} hint={x.hint} on={sameLight(light, x.light)} image={scouted.value.get(`light own ${x.id}`)} onClick={() => s.takeLight(x.light)} />)}
+        {shown !== OWN && list.map((x) => <Tile key={x.id} name={x.name} on={light.name === x.name} image={scouted.value.get(`light ${x.id}`)} onClick={() => s.useStudio(x.id)} />)}
       </ul>
     </div>
   )

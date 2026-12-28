@@ -302,6 +302,12 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .tabs button:hover { background: var(--raised) }
 .tabs [aria-pressed='true'] { background: #474645 }
 .tabs .find { margin-left: auto; width: 224px; flex: none; position: sticky; right: 0; background: var(--wall); box-shadow: 0 0 0 10px var(--wall) }
+.tabs .own { margin-left: auto; position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 10px; background: var(--raised); box-shadow: 0 0 0 10px var(--wall) }
+.tabs .own:hover { background: #474645 }
+.tabs .own svg { color: var(--orange) }
+.own progress { appearance: none; width: 44px; height: 4px; border: 0; border-radius: 2px; background: var(--track); overflow: hidden }
+.own progress::-webkit-progress-bar { background: none }
+.own progress::-webkit-progress-value, .own progress::-moz-progress-bar { background: var(--orange); border-radius: 2px }
 .chips, .tiles { flex: 1; min-height: 0; display: flex; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--track) transparent }
 .chips { gap: 8px; padding: 10px 18px 0; position: relative }
 .chip { position: relative; flex: none; width: 96px }
@@ -423,7 +429,7 @@ progress::-moz-progress-bar { background: var(--orange) }
   .tray.film { grid-template-columns: 1fr; padding: 14px }
   .file { padding: 0 4px }
   .mark { border: 0; padding-right: 0; margin-right: 4px }
-  .tabs .find { position: relative; right: auto; box-shadow: none }
+  .tabs .find, .tabs .own { position: relative; right: auto; box-shadow: none }
   .corner { top: 10px }
   .corner.left { left: 10px }
   .corner.right { right: 10px }

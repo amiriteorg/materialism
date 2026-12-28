@@ -18,7 +18,7 @@ import { matchParts } from '../core/parts.ts'
 import { pick } from '../core/pick.ts'
 import type { Target } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
-import type { Camera, Label, Material, Part, Project, Vec3 } from '../core/types.ts'
+import type { Camera, Label, Light, Material, Part, Project, Vec3 } from '../core/types.ts'
 import { ENDING, imagesOf, noAssets, openProject, saveProject, usedImages, usedShapes } from '../io/file.ts'
 import type { Assets, Image } from '../io/file.ts'
 import { endingOf, openModel, MODELS } from '../io/open.ts'
@@ -766,8 +766,10 @@ export async function openLight(file: File): Promise<void> {
 
 export function useStudio(id: string): void {
   const s = STUDIOS.find((x) => x.id === id)
-  if (!s) return
-  change(edit.useLight(project.value, s.make()))
+  if (s) takeLight(s.make())
+}
+export function takeLight(light: Light): void {
+  change(edit.useLight(project.value, { ...light, id: newId('light') }))
   picked.value = null
 }
 

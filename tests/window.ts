@@ -1046,7 +1046,7 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok(product.some((c) => c.slice(0, 3).some((x, i) => Math.abs(x - WALL[i]!) > 20)), 'the product has to be in the picture')
       // A backdrop that shows the light mustn't come back in a see-through picture
       await mode('Light')
-      await page.getByRole('radio', { name: 'The light' }).click()
+      await page.getByLabel('Backdrop').selectOption('light')
       await button('Render').click()
       await button('Web').click()
       await page.getByRole('switch', { name: /See-through/ }).check()

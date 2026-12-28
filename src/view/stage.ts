@@ -354,6 +354,8 @@ export class Stage {
 
   private showLight(p: Project, quick: boolean): void {
     const light = lightOf(p)
+    // Lamps in the room are things of their own, and make no difference to what is painted
+    const shine = light.near ? { ...light, lamps: [] } : light
     const under = light.image ? this.library.lightPicture(light.image) : undefined
     const size = quick ? 512 : this.pictureWidth
     const last = this.lit
@@ -362,9 +364,9 @@ export class Stage {
       last.quick === quick &&
       last.size === size &&
       last.under === under &&
-      sameShine(last.light, light)
+      sameShine(last.light, shine)
     if (!same) {
-      const painted = forRenderer(paintedLight(light.near ? { ...light, lamps: [] } : light, size, size / 2, under))
+      const painted = forRenderer(paintedLight(shine, size, size / 2, under))
       const map = new Texture({ data: painted.data, width: painted.width, height: painted.height })
       if (this.surroundings) this.surroundings.map = map
       else this.surroundings = new EnvironmentLight({ map })
@@ -372,7 +374,7 @@ export class Stage {
     setMatrix(this.surroundings!, rotation([0, 1, 0], this.passing.turned ?? 0))
     const lights = [this.surroundings!, ...this.showPanels(p)]
     if (lights.length !== this.scene.lights.length || lights.some((l, i) => l !== this.scene.lights[i])) this.scene.lights = lights
-    this.lit = { light, quick, size, under }
+    this.lit = { light: shine, quick, size, under }
     const display = this.engine.display
     const tone = TONES[light.tone]
     display.toneMapping = tone.curve
@@ -406,12 +408,19 @@ export class Stage {
       let shown = this.panels.get(l.id)
       if (shown?.key !== key) {
         const panel = panelFor(l, room)
-        const map = new Texture({ data: panel.glow, width: 64, height: 64 })
+        // How a lamp glows doesn't depend on its size, its place or its power. A new picture on the graphics card takes most of a
+        // second, so while somebody drags its softness it keeps the one it has
+        const like = [l.shape, l.softness, l.falloff].join()
+        const late = !!this.passing.quick && !!shown && !this.glows.has(like)
+        if (!late && !this.glows.has(like)) {
+          if (this.glows.size > 60) this.glows.clear()
+          this.glows.set(like, new Texture({ data: panel.glow, width: 64, height: 64 }))
+        }
         const made = shown?.light ?? new RectLight()
         made.size = panel.size
         made.color = panel.color
-        made.texture = map
-        shown = { light: made, key }
+        if (!late) made.texture = this.glows.get(like)!
+        shown = { light: made, key: late ? '' : key }
         this.panels.set(l.id, shown)
         this.places.set(l.id, panel.matrix)
       }
@@ -421,6 +430,7 @@ export class Stage {
   }
 
   private readonly places = new Map<string, Mat4>()
+  private readonly glows = new Map<string, Texture>()
 
   /** What only needs the picture put together again: the shadow, the bloom and how the backdrop fades. */
   private showFinish(p: Project): void {
@@ -525,6 +535,33 @@ export class Stage {
 
   /** Several pictures of the same size, one after the other: the frames of a film. */
   async takeMany(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (picture: Blob, index: number) => Promise<void>): Promise<void> {
+    await this.draw(job, count, at, async (render, project, i) => use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade, (project.camera.optics?.grain ?? 0) > 0), i))
+  }
+
+  /** How bright each point of small pictures is, as light and not as a colour on the screen: 1 is white paper in full light. */
+  async measure(job: Pick<PictureJob, 'width' | 'height' | 'samples' | 'signal'>, projects: Project[], use: (light: Float32Array, index: number) => void): Promise<void> {
+    await this.draw({ ...job, transparent: false, type: 'image/png' }, projects.length, (i) => ({ project: projects[i]!, passing: {} }), async (render, _, i) => {
+      const light = new Float32Array(job.width * job.height * 3)
+      // A picture has 256 steps. The dark one is for what is too bright in the other
+      for (const [level, dark] of [[1, false], [1 / 24, true]] as const) {
+        const display = this.engine.display
+        display.toneMapping = 'linear'
+        display.toneMappingExposure = level
+        const image = await createImageBitmap(await display.toBlob(render))
+        const g = new OffscreenCanvas(job.width, job.height).getContext('2d', { willReadFrequently: true })!
+        g.drawImage(image, 0, 0)
+        image.close()
+        const px = g.getImageData(0, 0, job.width, job.height).data
+        for (let k = 0; k < light.length; k++) {
+          const v = px[Math.floor(k / 3) * 4 + (k % 3)]! / 255
+          if (!dark || light[k]! > 0.9) light[k] = (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) / level
+        }
+      }
+      use(light, i)
+    })
+  }
+
+  private async draw(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (render: Render, project: Project, index: number) => Promise<void>): Promise<void> {
     if (this.taking) throw new Error('Another picture is being made.')
     this.taking = true
     this.loop.stop()
@@ -550,7 +587,7 @@ export class Stage {
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })
-        await use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade, (project.camera.optics?.grain ?? 0) > 0), i)
+        await use(render, project, i)
       }
     } finally {
       render.dispose()

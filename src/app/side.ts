@@ -31,3 +31,14 @@ export function sidePicture(what: () => Project | null, job: Omit<PictureJob, 't
   last = mine.catch(() => undefined)
   return mine
 }
+
+/** How bright each point of a few small pictures is. */
+export function sideMeasure(projects: Project[], job: { width: number; height: number; samples: number; signal?: AbortSignal }, use: (light: Float32Array, index: number) => void): Promise<void> {
+  const mine = last.then(async () => {
+    stage ??= open()
+    stage.catch(() => (stage = null))
+    await (await stage).measure(job, projects, use)
+  })
+  last = mine.catch(() => undefined)
+  return mine
+}

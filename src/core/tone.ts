@@ -4,7 +4,7 @@ import { clamp } from './math.ts'
 import type { Tone } from './types.ts'
 
 /** How bright a grey of that light becomes, 0 to 1, before the sRGB curve. */
-function curve(tone: Tone, light: number): number {
+export function curve(tone: Tone, light: number): number {
   if (tone === 'true') return clamp(light, 0, 1)
   if (tone === 'film') {
     const v = light / 0.6

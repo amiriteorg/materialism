@@ -13,6 +13,7 @@ import { PERFECT, sameOptics } from '../core/optics.ts'
 import { SCANS, hasHeights } from '../core/scans.ts'
 import type { Finish, Grade, Lamp, Light, Material, Move, Optics } from '../core/types.ts'
 import * as s from '../app/store.ts'
+import { exposeIt } from '../app/autolight.ts'
 import { chipFor } from '../app/chips.ts'
 import { ACCEPT, Choice, ColorField, Name, Section, Select, Slider, Tick, pickFile } from './controls.tsx'
 import { LightMap } from './map.tsx'
@@ -300,7 +301,7 @@ function LightSettings() {
     <>
       <Head Icon={icon.Light}>All of the light</Head>
       <LightMap />
-      <Section title="Brightness">
+      <Section title="Brightness" aside={<button type="button" class="text" title="Measures the picture, and makes the product as bright as its materials are" onClick={() => void exposeIt()}>Measure</button>}>
         <Slider label="Exposure" value={l.exposure} min={-4} max={4} unit="EV" step={0.05} onInput={(exposure) => set({ exposure })} />
         <Select label="Bright parts" value={l.tone} options={TONES} onChange={(tone) => set({ tone })} />
       </Section>

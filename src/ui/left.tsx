@@ -220,7 +220,7 @@ function Lamps() {
         <header>
           <h2>Backdrop</h2>
         </header>
-        <Choice label="Backdrop" value={light.backdrop} options={[['sweep', 'Paper sweep'], ['color', 'Colour'], ['light', 'The light'], ['none', 'Nothing']]} onChange={(backdrop) => s.change(edit.changeLight(p, { backdrop }))} />
+        <Select label="Backdrop" value={light.backdrop} options={[['sweep', 'Paper sweep'], ['color', 'One colour'], ['light', 'The light around it'], ['none', 'Nothing']]} onChange={(backdrop) => s.change(edit.changeLight(p, { backdrop }))} />
         {(light.backdrop === 'color' || light.backdrop === 'sweep') && <ColorField label="Colour" value={light.backdropColor} onInput={(backdropColor) => set({ backdropColor })} />}
         {light.backdrop === 'color' && !s.theStage()?.withoutFilter && <Slider label="Fade" value={light.fade} min={0} max={1} hint="Darker away from the product, as on a studio wall" onInput={(fade) => set({ fade })} />}
         {light.backdrop === 'sweep' && <Slider label="Gloss" value={light.gloss ?? 0} min={0} max={1} hint="From paper to polished acrylic, in which the product is mirrored" onInput={(gloss) => set({ gloss })} />}
