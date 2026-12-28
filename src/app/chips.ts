@@ -39,6 +39,7 @@ function stand(color: string): string {
 const waiting = new Map<string, Material | Preset>()
 let photographer: ((m: Material | Preset) => Promise<string>) | null = null
 let working = false
+let resting: ReturnType<typeof setTimeout> | undefined
 
 /** The window hands over the renderer when it is ready. */
 export function setPhotographer(f: typeof photographer): void {
@@ -49,7 +50,9 @@ function want(m: Material | Preset): void {
   // Only the newest version of a material is worth a picture
   for (const [k, old] of waiting) if (old.id === m.id) waiting.delete(k)
   waiting.set(keyOf(m), m)
-  setTimeout(work, 900)
+  // Not in the middle of a drag: the slider would stutter
+  clearTimeout(resting)
+  resting = setTimeout(work, 900)
 }
 
 async function work(): Promise<void> {

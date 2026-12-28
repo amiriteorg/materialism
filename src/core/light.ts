@@ -155,6 +155,20 @@ export function paintLight(light: Light, width: number, height: number, under?: 
   return { width, height, data }
 }
 
+const sameLamps = (a: Lamp[], b: Lamp[]): boolean => a === b || (a.length === b.length && a.every((l, i) => l === b[i] || JSON.stringify({ ...l, name: '' }) === JSON.stringify({ ...b[i], name: '' })))
+/** Whether two lights give the same light picture. Names, the backdrop and the exposure make no difference to it. */
+export const sameShine = (a: Light, b: Light): boolean =>
+  a === b || (sameLamps(a.lamps, b.lamps) && a.sky === b.sky && a.ground === b.ground && a.ambient === b.ambient && a.brightness === b.brightness && a.turn === b.turn)
+
+let last: { light: Light; under: LightPicture | null | undefined; made: LightPicture } | null = null
+/** The same, but painted only once for the picture and the map while a lamp is dragged. Nobody may change what it returns. */
+export function paintedLight(light: Light, width: number, height: number, under?: LightPicture | null): LightPicture {
+  if (last && last.made.width === width && last.made.height === height && (last.under ?? null) === (under ?? null) && sameShine(last.light, light)) return last.made
+  const made = paintLight(light, width, height, under)
+  last = { light, under, made }
+  return made
+}
+
 /** Puts the columns of a light picture in the order that the renderer has: it begins at -X and goes on over -Z, +X and +Z. */
 export function forRenderer({ width, height, data }: LightPicture): LightPicture {
   const out = new Float32Array(data.length)

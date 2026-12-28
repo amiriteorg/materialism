@@ -1,11 +1,19 @@
 // The light around the product, as a map: what a polished ball in its place would show. Lamps are moved on it.
 import { useEffect, useRef } from 'preact/hooks'
-import { fromPicture, paintLight, toPicture } from '../core/light.ts'
+import { fromPicture, paintedLight, toPicture } from '../core/light.ts'
 import { clamp } from '../core/math.ts'
 import * as edit from '../core/project.ts'
 import type { Lamp } from '../core/types.ts'
 import * as s from '../app/store.ts'
 import { addLamp } from './left.tsx'
+
+/** The brightness on the screen for that of the light, on the same curve as the picture. The steps are finer where it is dark. */
+const STEPS = 4096
+const MOST = 12
+const SEEN = Uint8ClampedArray.from({ length: STEPS }, (_, i) => {
+  const v = (i / (STEPS - 1)) ** 2 * MOST * 0.55
+  return 255 * clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0, 1) ** (1 / 2.2)
+})
 
 export function LightMap() {
   const light = s.currentLight.value
@@ -18,13 +26,10 @@ export function LightMap() {
     const w = 512
     const h = 256
     const under = light.image ? s.shelf.lightPicture(light.image) : null
-    const { data } = paintLight(light, w, h, under)
+    const { data } = paintedLight(light, w, h, under)
     const px = new ImageData(w, h)
     for (let i = 0; i < data.length; i += 4) {
-      for (let k = 0; k < 3; k++) {
-        const v = data[i + k]! * 0.55
-        px.data[i + k] = 255 * clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0, 1) ** (1 / 2.2)
-      }
+      for (let k = 0; k < 3; k++) px.data[i + k] = SEEN[Math.min(STEPS - 1, Math.round(Math.sqrt(Math.max(0, data[i + k]!) / MOST) * (STEPS - 1)))]!
       px.data[i + 3] = 255
     }
     canvas.current!.getContext('2d')!.putImageData(px, 0, 0)

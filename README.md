@@ -48,13 +48,14 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 
 ## How fast it is
 
-Measured on 27 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
+Measured on 27 and 28 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
 
 | | |
 | --- | --- |
-| First picture after the camera moves | 0.6 s |
-| 100 samples | 2.5 s |
-| A5 at 300 points an inch, "Good" | 58 s |
+| Pictures a second while you turn the product | 60 in a window of 1440 by 900 points, 30 at twice the resolution, as on a Retina screen |
+| First sharp picture after that | 0.6 s |
+| 100 samples | 2.7 s |
+| A5 at 300 points an inch, "Good" | 50 s |
 | STEP file, 211 parts, 1.4 million triangles | opened in 17 s |
 | GLB file, 5 million triangles | opened in 0.7 s, 60 samples 5.6 s later |
 
@@ -88,7 +89,7 @@ npm run build    # the finished files, in dist/
 ## Test it
 
 ```sh
-npm run check        # types and 83 tests, without a browser
+npm run check        # types and 85 tests, without a browser
 npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
 npm run test:build   # tries the finished files with their real security policy
 ```
