@@ -74,13 +74,19 @@ function Looks() {
   )
 }
 
+/** What a search can find in a row: its own name, and those of everything in it. */
+const namesIn = (n: Row): string[] => [n.name.toLowerCase(), ...n.children.flatMap(namesIn)]
+
 function Branch({ node, depth, find }: { node: Row; depth: number; find: string }) {
   const shut = useSignal(depth > 1 || !!node.copies)
+  /** The search in which somebody opened or closed this group. */
+  const turned = useSignal('')
   // Only what a row shows makes it draw itself again: a file can have thousands, and the pointer passes over many of them
-  const { ids, state, look } = useMemo(() => {
+  const { ids, names, state, look } = useMemo(() => {
     const ids = edit.partsIn(node)
     return {
       ids,
+      names: node.children.map(namesIn),
       state: computed(() => {
         const chosen = ids.reduce((n, id) => n + (s.chosenSet.value.has(id) ? 1 : 0), 0)
         const under = s.hovered.value !== null && ids.includes(s.hovered.value)
@@ -89,15 +95,18 @@ function Branch({ node, depth, find }: { node: Row; depth: number; find: string 
       look: computed(() => (node.part === undefined ? undefined : edit.materialOf(s.project.value, node.part))),
     }
   }, [node])
-  const fits = (id: string): boolean => !!s.project.peek().parts[id]?.name.toLowerCase().includes(find)
-  const visible = !find || ids.some(fits) || node.name.toLowerCase().includes(find)
-  if (!visible) return null
+  const below = names.filter((all) => all.some((name) => name.includes(find))).length
+  if (find && below === 0 && !node.name.toLowerCase().includes(find)) return null
   const is = state.value.split(' ')
   const on = is.includes('on')
   const hidden = is.includes('hidden')
   const material = look.value
   // A search opens the groups that something was found in, but copies only when it found some of them and not all
-  const open = !shut.value || (!!find && !(node.copies && ids.every(fits)))
+  const found = find !== '' && !(node.copies && below === names.length)
+  const open = found ? turned.value !== find : !shut.value
+  const turn = (): void => void (found ? (turned.value = open ? find : '') : (shut.value = open))
+  // Copies and the first of them can have the same name
+  const name = node.copies ? `${node.name} × ${node.children.length}` : node.name
   const closed = !open || node.children.length === 0
   const inside = closed && !on && is.includes('some')
   const under = closed && is.includes('under')
@@ -105,7 +114,7 @@ function Branch({ node, depth, find }: { node: Row; depth: number; find: string 
     <li>
       <div class="part" data-on={on || undefined} data-inside={inside || undefined} data-off={hidden || undefined} data-under={under || undefined} style={{ paddingLeft: `${10 + depth * 14}px` }}>
         {node.children.length > 0 ? (
-          <button type="button" class="icon fold" aria-label={open ? `Close ${node.name}` : `Open ${node.name}`} aria-expanded={open} onClick={() => (shut.value = !shut.value)}>
+          <button type="button" class="icon fold" aria-label={`${open ? 'Close' : 'Open'} ${name}`} aria-expanded={open} onClick={turn}>
             <Fold open={open} />
           </button>
         ) : (
@@ -114,7 +123,7 @@ function Branch({ node, depth, find }: { node: Row; depth: number; find: string 
         <button
           type="button"
           class="row"
-          aria-pressed={on}
+          aria-pressed={on ? true : inside ? 'mixed' : false}
           onClick={(e) => s.choose(ids, e.shiftKey || e.metaKey || e.ctrlKey)}
           onPointerEnter={() => (s.hovered.value = node.part ?? null)}
           onPointerLeave={() => (s.hovered.value = null)}
@@ -122,7 +131,7 @@ function Branch({ node, depth, find }: { node: Row; depth: number; find: string 
           {node.name}
           {node.copies && <> <span class="count">× {node.children.length}</span></>}
         </button>
-        <button type="button" class="icon eye" aria-label={hidden ? `Show ${node.name}` : `Hide ${node.name}`} title={hidden ? 'Show' : 'Hide in this look'} onClick={() => s.change(edit.hideParts(s.project.value, ids, !hidden))}>
+        <button type="button" class="icon eye" aria-label={`${hidden ? 'Show' : 'Hide'} ${name}`} title={hidden ? 'Show' : 'Hide in this look'} onClick={() => s.change(edit.hideParts(s.project.value, ids, !hidden))}>
           {hidden ? <EyeOff /> : <Eye />}
         </button>
       </div>

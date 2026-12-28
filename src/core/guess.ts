@@ -13,6 +13,7 @@ export interface Guess {
 /** How a name is compared: small letters, words apart, and no letters that only some languages have. */
 export const wordsOf = (name: string): string =>
   name
+    .normalize('NFC')
     .replace(/([a-z])(?=[A-Z])|(\d)(?=[A-Z][a-z])/g, '$& ')
     .toLowerCase()
     .replace(/æ|ä/g, 'ae')
@@ -29,13 +30,17 @@ const of = (list: string): RegExp =>
   new RegExp(`\\b(?:${list.trim().split(/\s*,\s*/).map((w) => w.replace(/^\*/, '\\w*').replace(/\*$/, '\\w*').replace(/ /g, ' ?')).join('|')})\\b`)
 
 /** What comes last in a name says what the thing is: a window frame is a frame, and a screw cover is a cover. Sides and numbers don't count. */
-const SIDES = /(?: (?:\d+|\d+ ?x ?\d+|m\d+(?: x \d+)?|v\d+|[a-d]|l|r|left|right|top|bottom|front|back|rear|upper|lower|inner|outer|links|rechts|oben|unten|vorne|hinten|venstre|hoejre|oeverst|nederst|copy|kopie|kopi))+$/
+const SIDES = /^(?:\d+|\d+x\d+|x|m\d+|v\d+|[a-d]|l|r|left|right|top|bottom|front|back|rear|upper|lower|inner|outer|links|rechts|oben|unten|vorne|hinten|venstre|hoejre|oeverst|nederst|copy|kopie|kopi)$/
+function withoutSides(words: string): string {
+  const all = words.split(' ')
+  while (all.length > 1 && SIDES.test(all.at(-1)!)) all.pop()
+  return all.join(' ')
+}
 const atEnd = new Map<RegExp, RegExp>()
-function ends(name: string, list: RegExp): boolean {
+function ends(heads: string[], list: RegExp): boolean {
   let last = atEnd.get(list)
   if (!last) atEnd.set(list, (last = new RegExp(`(?:^| )${list.source.slice(2, -2)}$`)))
-  // "Screw, countersunk" and "Hinge (door)" have it at the front
-  return [name, name.split(/[,(;]| - /)[0]!].some((n) => last.test(wordsOf(n).replace(SIDES, '')))
+  return heads.some((n) => last.test(n))
 }
 
 const POLISHED = of('polished, polish, mirror polished, *poliert*, poleret, hochglanz')
@@ -73,8 +78,8 @@ const MADE_OF: Rule[] = [
   rule('checker plate, chequer plate, diamond plate, tread plate, riffelblech, doerkplade', 'steel-tread'),
   rule('stainless, *steel, *stahl*, *staal, staal*, rustfri*, inox, acier, acero, acciaio, sus304, 1 4301, 1 4404, 316l, s235*, s355*', 'steel-satin', { polished: 'steel-polished', brushed: 'steel-brushed' }),
   rule('anodi*, eloxiert*, eloxal*, eloxeret', 'anodised-graphite', { tint: 'Anodised aluminium' }),
-  rule('aluminium*, aluminum*, alu, alu*, aluminio, alluminio, almg*, 6061*, 6082*, 7075*', 'aluminium-blasted', { polished: 'aluminium-polished', brushed: 'aluminium-brushed' }),
-  rule('carbon fib*, carbon, cfk, cfrp, kohlefaser*, kulfiber*', 'carbon'),
+  rule('aluminium*, aluminum*, alu, alu*, aluminio, alluminio, almg*, 6061 t\\d*, 6082 t\\d*, 7075 t\\d*', 'aluminium-blasted', { polished: 'aluminium-polished', brushed: 'aluminium-brushed' }),
+  rule('carbon fib*, forged carbon, carbon(?! \\w), cfk, cfrp, kohlefaser*, kulfiber*', 'carbon'),
   rule('powder coat*, powdercoat*, pulverbeschichtet*, pulverlak*', 'powder-black', { tint: 'Powder coat' }),
   rule('acrylic*, plexi*, pmma, perspex, akryl*, polycarbonat*, lexan', 'acrylic'),
   rule('silicone, silikon*', 'silicone-white', { tint: 'Silicone' }),
@@ -88,21 +93,21 @@ const MADE_OF: Rule[] = [
 const HARDWARE = of(
   `screw*, *screw, bolt, bolts, nut, nuts, washer*, rivet*, nail, nails, threaded*, thread insert*, standoff*, spacer, bearing, bearings, circlip*, hinge*, bracket*, clamp*,
   shank, clip, clips, buckle*, mount, mounts, spring, springs, pin, pins, padlock, hook, hooks, *schraube, *schrauben, *mutter, unterlegscheibe*, niete, nieten,
-  scharnier*, skrue*, *skrue, *skruer, *skive, moetrik*, *beslag, haengsel*, fjeder, nitte*, ecrou, rondelle, tornillo, tuerca, arandela, rondella`,
+  scharnier*, skrue*, *skrue, *skruer, moetrik*, *beslag, haengsel*, fjeder, nitte*, spaendskive*, underlagsskive*, ecrou, rondelle, tornillo, tuerca, arandela, rondella`,
 )
 const NORM = of('m\\d+ x \\d+, iso \\d\\d\\d\\d+, din \\d+')
-/** On their own these can be anything. With one of the next materials in their name, they are what holds it. */
+/** On their own these can be anything. With glass in their name, they are what holds it. */
 const HOLDERS = of('holder*, *halter, support*, stand, fitting*, *beslag')
 
 const ANY_WOOD = of('wood, wooden, *wood, holz*, *holz, timber*, trae, traegulv*, *trae, bois, madera, legno, veneer*')
 
 const ALSO_MADE_OF: Rule[] = [
-  rule('mirror*, spiegel*, spejl*', 'chrome'),
+  rule('mirror glass, mirrored glass, spiegelglas*, spejlglas*', 'chrome'),
   rule('frosted*, frosted glass, opal glass, milchglas, matglas, diffuser, diffusor', 'glass-frosted'),
   rule('smoked glass, tinted glass, rauchglas', 'glass-smoke'),
   rule('glass, *glas, glas*, verre, vidrio, vetro', 'glass-clear', { not: of('handle, handles, knob, frame, frames, rim, rail, edge, trim, post, posts, profile, seal, seals, gasket, griff, *rahmen, *ramme, *profil, greb, liste, *dichtung') }),
   rule('walnut*, nussbaum*, valnoed*', 'walnut'),
-  rule('cherry, cherrywood, kirschbaum*, kirsebaer*', 'cherry-solid'),
+  rule('cherry(?! (?:mx|switch|red)), cherrywood, kirschbaum*, kirsebaer*', 'cherry-solid'),
   rule('beech*, buche*, boegetrae*', 'beech'),
   rule('ash wood, ashwood, solid ash, esche*, asketrae*', 'ash'),
   rule('pine, pinewood, kiefer*, fichte*, spruce, fyrretrae*', 'pine-solid'),
@@ -119,10 +124,10 @@ const ALSO_MADE_OF: Rule[] = [
   rule('leather*, *leder, leder*, *laeder, laeder*, cuir, cuero, cuoio', 'leather-tan', { tint: 'Leather' }),
   rule('denim', 'denim'),
   rule('felt, filz*, filt', 'felt-grey', { tint: 'Felt' }),
-  rule('velvet*, samt*, floejl*', 'velvet-green', { tint: 'Velvet' }),
+  rule('velvet*, samtstoff*, samtbezug*, floejl*', 'velvet-green', { tint: 'Velvet' }),
   rule('linen, leinen*', 'linen', { tint: 'Linen' }),
   rule('knit*, wool*, wolle*', 'knit-cream', { tint: 'Knit' }),
-  rule('fabric*, textil*, cloth, stoff*, moebelstof, canvas, upholster*, polster*, cushion*, hynde*, tissu, tessuto', 'cloth-grey', { tint: 'Woven cloth' }),
+  rule('fabric, fabrics, textil*, cloth, stoff*, moebelstof, canvas, upholster*, polster*, cushion*, hynde*, tissu, tessuto', 'cloth-grey', { tint: 'Woven cloth' }),
   rule('black marble, nero marquina', 'marble-black'),
   rule('marble*, marmor*, marbre, marmo', 'marble-white'),
   rule('granit*', 'granite-grey'),
@@ -137,12 +142,13 @@ const ALSO_MADE_OF: Rule[] = [
   rule('cardboard, karton*, pappe, kraft paper', 'card-kraft'),
 ]
 
-// The whole name. A paper tray isn't paper, and a water tank isn't water.
+// The whole name. A paper tray isn't paper, and a water tank isn't water. "Mirror1" is what CAD programs call a copy.
 const NAMES: [RegExp, string][] = [
   [/^(water|wasser|vand)( \d+)?$/, 'water'],
   [/^(paper|sheet of paper|papier|papir)( \d+)?$/, 'paper-white'],
   [/^(iron|eisen|jern)( \d+)?$/, 'iron-cast'],
   [/^m\d+$/, 'steel-satin'],
+  [/^(?:(?:wall|rear|side|round|bathroom) )?mirror$|^(?:wand|rueck)?spiegel$|^(?:vaeg)?spejl$/, 'chrome'],
 ]
 
 // These only say what something is. The colour in the file can say that it is something else.
@@ -150,8 +156,8 @@ type Kind = 'metal' | 'rubber' | 'glass' | 'wood' | 'plastic' | 'leather' | 'lig
 const THINGS: [RegExp, Kind, string][] = [
   [of('led, leds, indicator*, leuchtdiode*'), 'light', 'glow-red'],
   [of('bulb, light bulb, gluehbirne, filament, paere'), 'light', 'glow-warm'],
-  [of('lens, lenses, linse, window, windows, windscreen, windshield, fenster*, *scheibe, vindue*, rude, glazing'), 'glass', 'glass-clear'],
-  [of('foot, feet, gasket*, o ring*, oring*, seal, seals, tyre*, tire, tires, bumper*, grommet*, dichtung*, reifen, pakning*, daek, *fuss, fuesse'), 'rubber', 'rubber-black'],
+  [of('lens, lenses, linse, window, windows, windscreen, windshield, fenster*, frontscheibe, windschutzscheibe, vindue*, rude, glazing'), 'glass', 'glass-clear'],
+  [of('foot, feet, gasket*, o ring*, oring*, seal, seals, tyre*, tire, tires, bumper*, grommet*, dichtung*, reifen, pakning*, daek, fuss, fuesse'), 'rubber', 'rubber-black'],
   [of('strap, straps'), 'leather', 'leather-tan'],
   [of('grille*, grille ring, grill, wire mesh, *gitter'), 'metal', 'steel-brushed'],
   [of('knob*, axle*, shaft*, spindle*, chassis, frame, frames, profile, extrusion*, heat sink*, heatsink*, kuehlkoerper, welle, aksel, rahmen*, *rahmen, ramme, *profil'), 'metal', 'aluminium-blasted'],
@@ -160,6 +166,8 @@ const THINGS: [RegExp, Kind, string][] = [
   [of('table top, tabletop, worktop, countertop, tischplatte, bordplade, shelf, shelves, tread, treads, plank, planks, deck*, floorboard*, handrail, board, boards, slat, slats, stufe*, diele*, trin, hylde*'), 'wood', 'oak-natural'],
 ]
 
+/** What a part gets that nobody gave a colour. */
+export const PLAIN_GREY = '#b9babb'
 /** The greys that CAD programs give to everything say nothing. */
 export function isChosen(color: string | undefined): color is string {
   if (!color) return false
@@ -187,7 +195,11 @@ function woodLike(color: string): string {
 
 /** Null when nothing says what it is. Then it stays as plain as it came, in its own colour. */
 export function guess(name: string, color?: string): Guess | null {
+  // That isn't a name
+  if (name.length > 200) return null
   const words = wordsOf(name)
+  // "Screw, countersunk" and "Hinge (door)" have it at the front
+  const heads = [words, wordsOf(name.split(/[,(;]/)[0]!)].map(withoutSides)
   const own = isChosen(color) ? color : null
   const made = (r: Rule): Guess => {
     if (r.tint && own) return { preset: r.preset, tint: { color: own, name: r.tint } }
@@ -198,15 +210,15 @@ export function guess(name: string, color?: string): Guess | null {
 
   const first = MADE_OF.find((r) => r.words.test(words))
   if (first) return made(first)
-  if (NORM.test(words) || ends(name, HARDWARE)) return metal('steel-satin')
-  const second = ALSO_MADE_OF.find((r) => r.words.test(words) && !(r.not && ends(name, r.not)))
-  if (second && ends(name, HOLDERS)) return metal('steel-satin')
+  if (NORM.test(words) || ends(heads, HARDWARE)) return metal('steel-satin')
+  const second = ALSO_MADE_OF.find((r) => r.words.test(words) && !(r.not && ends(heads, r.not)))
+  if (second?.preset.startsWith('glass') && ends(heads, HOLDERS)) return metal('steel-satin')
   // Wood that has no name can be any wood
-  if (second) return own && looks(own).brown && ANY_WOOD.test(words) && second.preset === 'oak-natural' ? { preset: woodLike(own) } : made(second)
+  if (second) return own && looks(own).brown && second.words === ANY_WOOD ? { preset: woodLike(own) } : made(second)
   const whole = NAMES.find(([w]) => w.test(words))
   if (whole) return { preset: whole[1] }
 
-  const thing = THINGS.find(([w]) => ends(name, w))
+  const thing = THINGS.find(([w]) => ends(heads, w))
   if (!thing) return null
   const [, kind, preset] = thing
   if (kind === 'metal') return metal(preset)

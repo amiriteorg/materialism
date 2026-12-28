@@ -84,6 +84,9 @@ test('five or more copies of a thing share a row in the list, and different thin
   // Names that say nothing: only shapes that could be the same share a row
   assert.deepEqual(rows(times(7, (i) => `Solid.00${i}`), cut), ['5 of Solid', 'Solid.006', 'Solid.007'])
   assert.deepEqual(rows(times(6, (i) => `${i}`)), ['1', '2', '3', '4', '5', '6'])
+  // Here the number says what it is
+  const each = (part: string): number => Number(/\d+/.exec(part)![0])
+  for (const names of [['DIN 125', 'DIN 912', 'DIN 933', 'DIN 934', 'DIN 7991'], ['Bolt M3', 'Bolt M4', 'Bolt M5', 'Bolt M6', 'Bolt M8']]) assert.deepEqual(rows(names.map((n, i) => node(n, i)), each), names)
   // So can groups
   const hinge = (i: number, pins: number): Node => node(`Hinge:${i}`, i, times(pins, () => 'Pin').map((x) => ({ ...x, id: `${x.id} in ${i}`, part: `${x.part} in ${i}` })))
   const hinges = withCopies([1, 2, 3, 4, 5].map((i) => hinge(i, 6)), () => 12)

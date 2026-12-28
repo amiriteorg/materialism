@@ -240,7 +240,8 @@ function Materials() {
 /** For a file that was just opened: the two steps that make the most of it. */
 function Greeting() {
   const g = s.greeting.value
-  if (!g || (g.lit && g.guesses === 0)) return null
+  const guesses = s.guesses.value.length
+  if (!g || (g.lit && guesses === 0)) return null
   const n = Object.keys(s.project.value.parts).length
   const far = trying.value
   // The best one is there already
@@ -250,21 +251,28 @@ function Greeting() {
     place.value = OWN
     s.setMode('light')
   }
+  const likeTheFile = (e: { currentTarget: HTMLElement }): void => {
+    const panel = e.currentTarget.closest('.hint')
+    s.likeTheFile()
+    // The button is gone then. The keyboard goes on with the next one
+    requestAnimationFrame(() => panel?.querySelector('button')?.focus())
+  }
   return (
     <section class="greeting">
       <h2>{n === 1 ? 'Your part is here' : `Your ${n} parts are here`}</h2>
-      {g.guesses > 0 && (
+      {guesses > 0 && (
         <p>
-          {g.guesses === n ? 'Their materials are' : `The materials of ${g.guesses} are`} a guess from their names. {' '}
-          <button type="button" class="text" onClick={s.likeTheFile}>Use the file's colours</button>
+          {guesses === n ? (n === 1 ? 'Its material is' : 'Their materials are') : guesses === 1 ? 'The material of 1 is' : `The materials of ${guesses} are`} a guess from {n === 1 ? 'its name' : 'their names'}.{' '}
+          <button type="button" class="text" onClick={likeTheFile}>Use the file's colours</button>
         </p>
       )}
       {!g.lit && (
-        <button type="button" class="button own" aria-disabled={far !== null} disabled={s.saving.value} onClick={() => (lights ? seeThem() : void lightIt())}>
+        <button type="button" class="button own" aria-disabled={far !== null} disabled={s.saving.value} onClick={() => far === null && (lights ? seeThem() : void lightIt())}>
           {far === null ? <icon.Light /> : <progress value={far} aria-hidden="true" />}
           {far !== null ? 'Trying lamps' : lights ? `See ${lights} more lights for it` : 'Light it for me'}
         </button>
       )}
+      <span class="unseen" role="status">{far !== null ? 'Trying lamps around your product' : lights ? `It has the best light, and there are ${lights} more` : ''}</span>
     </section>
   )
 }

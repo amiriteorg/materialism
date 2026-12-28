@@ -413,13 +413,16 @@ export async function openFiles(files: File[]): Promise<void> {
   if (files.length > 0) say(`Materialism can't open ${files[0]!.name}. It opens ${MODELS.map((m) => m.toUpperCase()).join(', ')}, pictures for labels, and HDR or EXR for light.`, true)
 }
 
+/** The light that came with a project and that nobody chose. Every change of a light makes another one of it. */
+let given: Light | null = edit.lightOf(project.value)
+
 async function addModel(file: File, beside: Map<string, File>): Promise<void> {
   if (sample.value && !(await mayLeave())) return
   await working(`Opening ${file.name}`, async () => {
     const opened = await openModel(file, { beside })
     const first = Object.keys(project.value.parts).length === 0 || sample.value
-    // Somebody may have hung lamps before there was a product
-    const untouched = sample.value || !history.canUndo
+    // Somebody may have hung lamps before there was a product, or opened a project that has only a light
+    const untouched = sample.value || edit.lightOf(project.value) === given
     if (sample.value) reset(edit.newProject(), noAssets())
     take(opened)
     change(edit.addFile(project.value, opened.file, opened.parts, opened.tree, opened.materials))
@@ -430,11 +433,12 @@ async function addModel(file: File, beside: Map<string, File>): Promise<void> {
       if (untouched) {
         const [w, h] = [60, 60 / aspect.value]
         const seen = survey(p.camera, targets({ project: p, passing: {} }), (part) => edit.materialOf(p, part), w, h, 3)
-        p = edit.useLight(p, firstLight(brightnessOf(seen) ?? 0))
+        given = firstLight(brightnessOf(seen) ?? 0)
+        p = edit.useLight(p, given)
       }
       history.reset(p)
       show(p)
-      greeting.value = { guesses: edit.guessed(p).length }
+      greeting.value = {}
     }
     say(`${file.name}: ${opened.parts.length} ${opened.parts.length === 1 ? 'part' : 'parts'}`)
   })
@@ -473,12 +477,15 @@ export async function updateModel(id: string, file: File, beside = new Map<strin
 }
 
 /** What a person can do at once with a file of their own that was just opened. Null when there is nothing left to say. */
-export const greeting = signal<{ guesses: number; lit?: boolean } | null>(null)
+export const greeting = signal<{ lit?: boolean } | null>(null)
+/** The parts whose material is still our guess. */
+export const guesses = computed(() => edit.guessed(project.value))
 export function likeTheFile(): void {
   const p = project.value
-  const next = edit.asInFile(p, edit.guessed(p))
-  if (next !== p) change(next)
-  if (greeting.value) greeting.value = { ...greeting.value, guesses: 0 }
+  const next = edit.asInFile(p, guesses.value)
+  if (next === p) return
+  change(next)
+  say("The parts have the file's colours", false, { name: 'Undo', run: undo })
 }
 
 /** Whether the sample is open. The first file of one's own takes its place. */
@@ -539,7 +546,9 @@ export async function openOwn(file: File): Promise<void> {
 export async function startNew(): Promise<void> {
   if (!(await mayLeave())) return
   sample.value = false
-  reset(edit.newProject(), noAssets())
+  const p = edit.newProject()
+  given = edit.lightOf(p)
+  reset(p, noAssets())
   filed = edits
 }
 

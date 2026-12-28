@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { guess, isChosen, wordsOf } from '../src/core/guess.ts'
+import { Mesh } from 'three'
+import type { MeshPhongMaterial } from 'three'
+import { PLAIN_GREY, guess, isChosen, wordsOf } from '../src/core/guess.ts'
 import { preset } from '../src/core/materials.ts'
+import { withCopies } from '../src/core/parts.ts'
+import { readScene } from '../src/io/mesh.ts'
 
 const says = (list: [string, string | null, string?][]): void => {
   for (const [name, wanted, color] of list) assert.equal(guess(name, color)?.preset ?? null, wanted, `${name} ${color ?? ''}`)
@@ -12,6 +16,8 @@ test('names are compared as words, however a program writes them', () => {
   assert.equal(wordsOf('Håndliste, hårdttræ'), 'haandliste haardttrae')
   assert.equal(wordsOf('Tôle inoxydée'), 'tole inoxydee')
   assert.equal(wordsOf('Rohr Ø12'), 'rohr oe12')
+  // macOS writes an å as an a with a ring after it
+  assert.equal(wordsOf('Stålprofil'.normalize('NFD')), 'staalprofil')
 })
 
 test('a name that says the material gets it', () => {
@@ -82,6 +88,52 @@ test('the last word says what the thing is', () => {
   ])
 })
 
+test('a word that is only a part of the story says nothing', () => {
+  says([
+    // Copies, as CAD programs call them, and what is behind a mirror
+    ['Mirror1', null],
+    ['Body (Mirror)', null],
+    ['Case_Mirrored', null],
+    ['Spiegelgehäuse', null],
+    ['Wall mirror', 'chrome'],
+    // "Samt" is velvet, and "together with"
+    ['Ramme samt plade', null],
+    ['Deckel samt Boden', null],
+    ['Samtbezug', 'velvet-green'],
+    ['Fabricated base', null],
+    ['Glasskive', 'glass-clear'],
+    ['Træskive', null],
+    ['Bremsscheibe', null, '#333333'],
+    ['Lampenfuß', null],
+    ['Part 60612', null],
+    ['Plate 6061-T6', 'aluminium-blasted'],
+    ['Carbon filter', null],
+    ['Carbon grey cover', null],
+    ['Frame, carbon', 'carbon'],
+    ['Cherry MX switch', null],
+    ['Top, cherry', 'cherry-solid'],
+    ['Window - Frame', 'aluminium-blasted'],
+    ['Lens - Cap', null],
+    ['LED - Cover', null],
+    // Only what holds glass is metal
+    ['Oak stand', 'oak-natural'],
+    ['Leather card holder', 'leather-tan'],
+    ['Concrete support', 'concrete'],
+    ['Oak wood', 'oak-natural', '#5f3d2a'],
+    ['Eichenholz', 'oak-natural', '#5f3d2a'],
+    ['Holzgriff', 'walnut', '#5f3d2a'],
+  ])
+})
+
+test('a very long name takes no time', () => {
+  const start = performance.now()
+  for (const name of ['new '.repeat(20000) + '!', 'x' + ' 1'.repeat(20000) + ' z', 'a' + ' '.repeat(50000) + '(1)x', '1'.repeat(50000) + 'x', 'Solid '.repeat(20000)]) {
+    guess(name)
+    withCopies(Array.from({ length: 6 }, (_, i) => ({ id: `${i}`, name, part: `${i}`, children: [] })), () => 1)
+  }
+  assert.ok(performance.now() - start < 500, `${performance.now() - start} ms`)
+})
+
 test('words that only look like a material say nothing', () => {
   says([
     ['Mesh.001', null],
@@ -134,7 +186,24 @@ test('the colour in the file has the last word about a thing, not about a materi
 
 test('it only names materials that there are', async () => {
   const text = await import('node:fs').then((fs) => fs.readFileSync(new URL('../src/core/guess.ts', import.meta.url), 'utf8'))
-  const ids = [...text.matchAll(/'([a-z0-9]+-[a-z-]+|brass|gold|silver|bronze|copper|titanium|chrome|nickel|carbon|acrylic|walnut|beech|ash|cumaru|cork|plywood|denim|linen|concrete|slate|travertine|sandstone|terracotta|porcelain|water)'/g)].map((m) => m[1]!)
-  assert.ok(ids.length > 60, `${ids.length}`)
+  // Every place where one can stand: after the words of a rule, by its name, at the end of a line of a list, and in the list of woods
+  const ids = [...text.matchAll(/^  rule\('.*?', '(.*?)'|(?:preset|polished|brushed): '(.*?)'|, '([^',]*)'\],$/gm)].map((m) => (m[1] ?? m[2] ?? m[3])!)
+  ids.push(...text.match(/WOODS = \[(.*)\]/)![1]!.split(', ').map((x) => x.slice(1, -1)))
+  assert.ok(ids.length > 90, `${ids.length}`)
   for (const id of ids) assert.doesNotThrow(() => preset(id), id)
+})
+
+test('an OBJ file without its colours has none, instead of white', async () => {
+  const part = (name: string, use: string, at: number): string => `o ${name}\n${use}v 0 0 0\nv 1 0 0\nv 0 1 0\nf ${at} ${at + 1} ${at + 2}\n`
+  const obj = `mtllib a.mtl\n${part('Foot', '', 1)}${part('Strap', 'usemtl Red\n', 4)}${part('Case', 'usemtl Painted\n', 7)}${part('Cap', 'usemtl Lost\n', 10)}`
+  const colors = async (beside: Map<string, File>): Promise<string[]> => {
+    const all: string[] = []
+    const { root } = await readScene(new File([obj], 'a.obj'), 'obj', beside)
+    root.traverse((o) => {
+      if (o instanceof Mesh) all.push(`#${(o.material as MeshPhongMaterial).color.getHexString()}`)
+    })
+    return all
+  }
+  assert.deepEqual(await colors(new Map()), [PLAIN_GREY, PLAIN_GREY, PLAIN_GREY, PLAIN_GREY])
+  assert.deepEqual(await colors(new Map([['a.mtl', new File(['newmtl Red\nKd 1 0 0\nnewmtl Painted\nKd 1 1 1\n'], 'a.mtl')]])), [PLAIN_GREY, '#ff0000', '#ffffff', PLAIN_GREY])
 })

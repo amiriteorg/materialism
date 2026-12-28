@@ -2,6 +2,7 @@
 import { Group, LoadingManager, Mesh, MeshStandardMaterial } from 'three'
 import type { Material as Theirs, MeshPhysicalMaterial, Object3D, Texture } from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { PLAIN_GREY } from '../core/guess.ts'
 import { newId } from '../core/id.ts'
 import { cleanMaterial } from '../core/materials.ts'
 import type { Material, Skin } from '../core/types.ts'
@@ -29,7 +30,7 @@ function plainName(url: string): string {
 }
 
 const one = (geometry: import('three').BufferGeometry, name: string): Object3D => {
-  const mesh = new Mesh(geometry, new MeshStandardMaterial({ color: '#b9babb' }))
+  const mesh = new Mesh(geometry, new MeshStandardMaterial({ color: PLAIN_GREY }))
   mesh.name = name.replace(/\.[^.]+$/, '')
   return mesh
 }
@@ -89,11 +90,20 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
       // Its materials are in another file, which counts when it was dropped together with this one
       const name = /^\s*mtllib\s+(.+?)\s*$/m.exec(text)?.[1]?.split(/[\\/]/).pop()!.toLowerCase()
       const library = name ? beside.get(name) : undefined
+      let described = new Set<string>()
       if (library) {
         const { MTLLoader } = await import('three/examples/jsm/loaders/MTLLoader.js')
-        loader.setMaterials(new MTLLoader(manager).parse(await library.text(), ''))
+        const materials = new MTLLoader(manager).parse(await library.text(), '')
+        described = new Set(Object.keys(materials.materialsInfo))
+        loader.setMaterials(materials)
       }
-      return { root: loader.parse(text), unit: 1, up: 'y' }
+      const root = loader.parse(text)
+      // Without that file everything would be white, which is what a part looks like that somebody painted white
+      root.traverse((o) => {
+        const m = (o as Mesh).isMesh ? (o as Mesh).material : []
+        for (const one of (Array.isArray(m) ? m : [m]) as MeshStandardMaterial[]) if (!described.has(one.name) && !one.vertexColors) one.color.set(PLAIN_GREY)
+      })
+      return { root, unit: 1, up: 'y' }
     }
     case 'stl': {
       const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js')

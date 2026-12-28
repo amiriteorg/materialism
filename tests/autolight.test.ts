@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MOODS, candidates, exposureFor, hueOf, lightFor, mix, readPoints, survey, trials } from '../src/core/autolight.ts'
+import { MOODS, brightnessOf, candidates, exposureFor, hueOf, lightFor, mix, readPoints, survey, trials } from '../src/core/autolight.ts'
 import type { Point } from '../src/core/autolight.ts'
 import { linear } from '../src/core/color.ts'
-import { toDirection } from '../src/core/light.ts'
+import { firstLight, toDirection } from '../src/core/light.ts'
 import { fromPreset, preset } from '../src/core/materials.ts'
 import { dot, normalize } from '../src/core/math.ts'
 import { curve } from '../src/core/tone.ts'
@@ -148,4 +148,14 @@ test('what has no brightness of its own is measured by what it mirrors, and glas
   }
   for (const id of ['chrome', 'steel-polished']) assert.ok(Math.abs(measured(id)!) < 1.5, `${id}: ${measured(id)}`)
   for (const id of ['glass-clear', 'glow-white']) assert.equal(measured(id), null)
+})
+
+test('a light product gets a darker paper at first, so that it stands out', () => {
+  const seen = (...all: (Material | null)[]): number | null => brightnessOf(all.map((m, at) => ({ at, material: m, bounce: [0, 1, 0], beside: [] })))
+  const plain = (color: string): Material => ({ ...material('plastic-white'), color })
+  // Paper, clear glass and things that shine by themselves say nothing about it
+  assert.equal(seen(null, material('glass-clear'), material('glow-warm')), null)
+  assert.ok(Math.abs(seen(plain('#ffffff'), plain('#000000'), null)! - 0.5) < 1e-6)
+  const paper = (color: string): string => firstLight(seen(plain(color))!).backdropColor
+  assert.ok(linear(paper('#f0f0f0'))[1]! < linear(paper('#202020'))[1]! / 2, `${paper('#f0f0f0')} and ${paper('#202020')}`)
 })

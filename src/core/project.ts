@@ -1,6 +1,6 @@
 // Everything a person can do to a project. Each function takes a project and gives back a new one.
 import { NEUTRAL } from './grade.ts'
-import { guess } from './guess.ts'
+import { PLAIN_GREY, guess } from './guess.ts'
 import { newId } from './id.ts'
 import { studio } from './light.ts'
 import { clamp } from './math.ts'
@@ -122,9 +122,6 @@ export function hideParts(p: Project, parts: string[], hidden: boolean): Project
   return editLook(p, p.look, (l) => ({ ...l, hidden: hidden ? [...new Set([...l.hidden, ...parts])] : l.hidden.filter((id) => !parts.includes(id)) }))
 }
 
-/** What a part has that nobody gave a colour. */
-const PLAIN_GREY = '#b9babb'
-
 export interface NewPart extends Omit<Part, 'id' | 'file'> {
   id?: string
   /** The material that the file has for it: a key of `materials`. */
@@ -164,12 +161,23 @@ export function addFile(p: Project, file: ModelFile, parts: NewPart[], tree: Nod
   }
 }
 
+/** What each part got as a guess. A part never changes, so it is worked out once. */
+const thoughts = new WeakMap<Part, Material | null>()
+function thoughtOf(part: Part): Material | null {
+  let m = thoughts.get(part)
+  if (m === undefined) {
+    const thought = guess(part.name, part.color)
+    thoughts.set(part, (m = thought && { ...fromPreset(preset(thought.preset)), ...thought.tint }))
+  }
+  return m
+}
+
 /** The parts whose material was a guess: it isn't in the file, and nobody has changed it since. */
 export function guessed(p: Project): string[] {
+  const { assign } = lookOf(p)
   return Object.values(p.parts).flatMap((part) => {
-    const m = materialOf(p, part.id)
-    const thought = m && guess(part.name, part.color)
-    return thought && sameMaterial(m, { ...fromPreset(preset(thought.preset)), ...thought.tint }) ? [part.id] : []
+    const [m, thought] = [p.materials[assign[part.id] ?? ''], thoughtOf(part)]
+    return m && thought && sameMaterial(m, thought) ? [part.id] : []
   })
 }
 
