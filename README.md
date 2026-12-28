@@ -47,10 +47,10 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - A material has one pattern and one surface. There are no layers and no node graph.
 - It renders on one computer. There is no farm and no queue.
 - The page for a website shows finished pictures. Visitors can't come closer or see the product in their own room (AR), and there is no VR.
-- The backdrop only gets darker towards its edges with WebGPU.
+- Cloth with real depth opens a little along sharp edges of a part. Rounded edges stay closed.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
 - Without WebGPU it uses WebGL 2. The same draft took 17 times as long there, 232 seconds instead of 13.5. A pattern is one plain
-  colour there.
+  colour there, the backdrop doesn't get darker towards its edges, and the ten cameras don't bend lines or show grain.
 
 ## How fast it is
 
@@ -95,7 +95,7 @@ npm run build    # the finished files, in dist/
 ## Test it
 
 ```sh
-npm run check        # types and 117 tests, without a browser
+npm run check        # types and 127 tests, without a browser
 npm run test:window  # does the jobs above with mouse and keyboard in your Chrome. It needs a graphics card
 npm run test:build   # tries the finished files with their real security policy
 ```

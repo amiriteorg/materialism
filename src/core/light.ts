@@ -51,7 +51,7 @@ export interface Panel {
   matrix: Mat4
   size: [number, number]
   color: Vec3
-  /** How bright it is at each point of 64 x 64, from the lower left. */
+  /** How bright it is at each point of 64 x 64, from the upper left. */
   glow: Float32Array
 }
 
@@ -62,7 +62,7 @@ export function panelFor(lamp: Lamp, { middle, away }: Room): Panel {
   const glow = new Float32Array(FIELD * FIELD * 4)
   for (let y = 0, i = 0; y < FIELD; y++)
     for (let x = 0; x < FIELD; x++, i += 4) {
-      const v = shape(l, ((x + 0.5) / FIELD) * 2 - 1, ((y + 0.5) / FIELD) * 2 - 1)
+      const v = shape(l, ((x + 0.5) / FIELD) * 2 - 1, 1 - ((y + 0.5) / FIELD) * 2)
       glow.set([v, v, v, 1], i)
     }
   return { matrix: [...l.right, 0, ...l.up, 0, ...l.forward, 0, ...at, 1], size: [2 * away * l.halfW, 2 * away * l.halfH], color: l.color, glow }

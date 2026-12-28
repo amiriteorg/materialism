@@ -49,7 +49,7 @@ const draw = (points: Point[], light: Light): Float32Array =>
       const solid = 4 * Math.asin(Math.sin((l.width * Math.PI) / 360) * Math.sin((l.tall * Math.PI) / 360))
       return all + (l.power * solid * Math.max(0.03, dot(n, toDirection(l.turn, l.height)))) / Math.PI
     }, light.ambient)
-    return own * (sum + (x.material ? 0.15 * paper * sum : 0))
+    return own * (sum + (x.material && light.backdrop === 'sweep' ? 0.35 * paper * sum : 0))
   })
 
 const setUp = (id: string) => {
@@ -74,11 +74,21 @@ test('every mood gets the paper it asks for, with few lamps', () => {
     const light = lightFor(mood, found, list, points)
     assert.ok(light.lamps.length >= 1 && light.lamps.length <= mood.lamps + 1, `${mood.name} has ${light.lamps.length} lamps`)
     assert.ok(found.powers.every((w) => w >= 0) && light.lamps.every((l) => l.power > 0 && Number.isFinite(l.power)))
-    if (mood.tint) continue
+    if (mood.pure) assert.deepEqual([light.backdrop, light.backdropColor], ['color', mood.pure])
+    if (mood.tint || mood.pure) continue
     const seen = draw(points, light).filter((_, i) => !points[i]!.material)
     const mean = seen.reduce((sum, v) => sum + v, 0) / seen.length
     const looks = curve('film', mean * 0.8) ** (1 / 2.2)
     assert.ok(Math.abs(looks - mood.paper) < 0.12, `the paper of ${mood.name} looks ${looks}, and should look ${mood.paper}`)
+  }
+})
+
+test('without paper the lamps make up for the light that it would throw back', () => {
+  const white = MOODS.find((x) => x.pure)!
+  for (const id of ['plastic-red', 'plastic-black', 'concrete']) {
+    const { points, list, pictures } = setUp(id)
+    const off = exposureFor(points, draw(points, lightFor(white, mix(white, points, list, pictures), list, points)), white.level)!
+    assert.ok(Math.abs(off) < 0.2, `${id} is ${off} stops off`)
   }
 })
 

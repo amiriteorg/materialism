@@ -93,8 +93,9 @@ const PATCHES: Patch[] = [
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/rayTrace\.compute\.js$/,
-    why: 'A surface behind glass is lit by the lamps, not by the backdrop. Only what the camera sees through glass is the backdrop. And light that comes through the empty part of a label has to reach a lamp to count, it can also meet another part. The last four are the lens: where a ray leaves the camera, through which point of the aperture, and how much light gets there.',
+    why: 'A surface behind glass is lit by the lamps, not by the backdrop. Only what the camera sees through glass is the backdrop. And light that comes through the empty part of a label has to reach a lamp to count, it can also meet another part. Four are the lens: where a ray leaves the camera, through which point of the aperture, and how much light gets there. And the picture of how a lamp in the room glows counted only for light that was sent towards the lamp, not for light that meets it by chance: in a mirror every lamp was an even rectangle.',
     replace: [
+      ['if(d!=INF&&!(occluded&&hL)){', 'if(d!=INF&&!(occluded&&hL)){\nif(HAS_SCENE_RECT_LIGHT&&i32(light.litType)==RECT_LIGHT){bE(light,(*path).ray.o+(*path).ray.d*d,light.position-0.5*(light.u+light.v),&lightSample);}'],
       ['if(sampleIgnored){\nreturn;\n}', 'if(sampleIgnored&&(*path).fromEye){\nreturn;\n}'],
       ['let hL=cm(3u)<(*ma).alpha;', 'let hL=true;'],
       ['(*path).ray.o=(*si).position+(*path).ray.d*EPS;', '(*path).ray.o=ui((*si).position,(*si).faceNormal,(*path).ray.d);'],
@@ -105,6 +106,11 @@ const PATCHES: Patch[] = [
       ['let ud=cameraUniform.apertureRadius*lc(sample2D(CAMERA_LENS));', 'let ud=cameraUniform.apertureRadius*lensPoint(sample2D(CAMERA_LENS),uv+jitter,&lensWeight);'],
       ['if(!(liAndAlpha.x<INF&&liAndAlpha.x>-EPS)){', 'liAndAlpha=vec4f(liAndAlpha.rgb*lensWeight,liAndAlpha.a);\nif(!(liAndAlpha.x<INF&&liAndAlpha.x>-EPS)){'],
     ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/glsl\/rayTrace\.frag\.js$/,
+    why: 'The same for WebGL: how a lamp in the room glows, in a mirror too.',
+    replace: [['if(d!=INF&&!(occluded&&hL)){', 'if(d!=INF&&!(occluded&&hL)){\n#ifdef HAS_RECT_LIGHTS\nif(int(light.type)==RECT_LIGHT)bE(light,path.ray.o+path.ray.d*d,light.position-0.5*(light.u+light.v),lightSample);\n#endif']],
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/aovTrace\.wgsl\.js$/,

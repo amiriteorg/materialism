@@ -611,6 +611,8 @@ const jobs: [string, () => Promise<void>][] = [
       /** How light the product and the far corners are. */
       const of = async (name: string): Promise<{ product: number; corner: number; bytes: Buffer }> => {
         await page.locator('.tiles').getByRole('button', { name, exact: true }).click()
+        // Another kind of backdrop takes the renderer a moment, and until then the old count is there
+        await page.waitForTimeout(2000)
         await settle(60)
         await shot(`4-own-${name.toLowerCase().replaceAll(' ', '-')}`)
         const bytes = await seen()
@@ -629,7 +631,7 @@ const jobs: [string, () => Promise<void>][] = [
         said.push(`${name} ${lamps} lamps, product ${x.product.toFixed(0)}, corner ${x.corner.toFixed(0)}`)
       }
       console.log(`    ${took} s. ${said.join('; ')}`)
-      assert.ok(all.get('White')!.corner > 225, `"White" has to stand on white, ${all.get('White')!.corner}`)
+      assert.ok(all.get('White')!.corner > 254.5, `"White" has to stand on pure white, ${all.get('White')!.corner}`)
       assert.ok(all.get('Dark')!.corner < 60, `"Dark" has to be dark behind the product, ${all.get('Dark')!.corner}`)
       // The same product needs no new trial
       await button('Use the best one').click()
@@ -643,6 +645,36 @@ const jobs: [string, () => Promise<void>][] = [
         bright.push(await store<number>('return s.currentLight.value.exposure'))
       }
       assert.ok(Math.abs(bright[0]! - bright[1]!) < 0.15 && Math.abs(bright[0]!) < 1, `measured from +3 and from -2 stops: ${bright.join(' and ')}`)
+    },
+  ],
+  [
+    'fading lamp: it is darker below in the room, as it is far away',
+    async () => {
+      const both = await blocks()
+      const shares: number[] = []
+      for (const near of [undefined, 1.8]) {
+        await menu('New project')
+        await openFiles([text('block.obj', both['block.obj']!)])
+        await partCount(1)
+        await mode('Light')
+        // A mirror that stands upright, and a lamp behind the camera that fades downwards
+        await store(`return Promise.all([import('/src/core/project.ts'), import('/src/core/materials.ts'), import('/src/core/light.ts')]).then(([e, m, l]) => {
+          const b = s.bounds.value; const c = b.max.map((x, i) => (x + b.min[i]) / 2); const far = Math.hypot(...b.max.map((x, i) => x - b.min[i]))
+          s.give_({ ...m.preset('chrome'), rough: 0.02 }, Object.keys(s.project.value.parts))
+          const lamp = { ...l.newLamp({ turn: 0, height: 0 }), width: 60, tall: 60, power: 1, softness: 0, falloff: 1 }
+          const p = e.changeLight(s.project.value, { near: ${near}, lamps: [lamp], ambient: 0, exposure: 0, tone: 'true', shadow: 0, backdrop: 'color', backdropColor: '#808080', image: null })
+          s.change({ ...p, camera: { ...p.camera, position: [c[0], c[1], b.max[2] + far * 0.9], target: [c[0], c[1], b.max[2]], lens: 40, fstop: 0 } })
+        })`)
+        await settle(60)
+        await shot(`4-fading-${near ? 'room' : 'far'}`)
+        const now = await seen()
+        const at = async (y: number): Promise<number> => (await measure(now, [0.48, y, 0.52, y + 0.03])).color[1]
+        const [high, low] = [await at(0.33), await at(0.64)]
+        console.log(`    ${near ? 'in the room' : 'far away'}: ${high.toFixed(0)} above and ${low.toFixed(0)} below`)
+        shares.push(high / low)
+      }
+      assert.ok(shares.every((x) => x > 1.1), `above by below: ${shares.join(' far away, ')} in the room`)
+      await sampleAgain()
     },
   ],
   [

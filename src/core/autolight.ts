@@ -45,14 +45,14 @@ export interface Mood {
   lamps: number
   /** How much an outline counts that is lost in the backdrop. */
   outline: number
-  /** How much it counts that the paper isn't the same everywhere. */
-  even?: number
+  /** The backdrop isn't paper but one colour, the same everywhere. */
+  pure?: string
   tint?: 'warm' | 'other'
 }
 
 export const MOODS: Mood[] = [
   { id: 'clean', name: 'Clean', hint: 'Soft light on light grey paper, for most products', paper: 0.8, form: 0.55, level: 1, lamps: 4, outline: 1 },
-  { id: 'white', name: 'White', hint: 'As shops want it: bright, even, on white', paper: 0.96, form: 0.35, level: 1.06, lamps: 5, outline: 1.4, even: 2.5 },
+  { id: 'white', name: 'White', hint: 'As shops want it: even light on pure white', paper: 0.96, form: 0.35, level: 1.03, lamps: 5, outline: 1.4, pure: '#ffffff' },
   { id: 'shape', name: 'Strong shape', hint: 'Light from one side, so that the shape is easy to read', paper: 0.5, form: 1.15, level: 0.95, lamps: 3, outline: 1 },
   { id: 'dark', name: 'Dark', hint: 'A dark room, with light along the edges', paper: 0.13, form: 1.3, level: 0.82, lamps: 4, outline: 2.2 },
   { id: 'warm', name: 'Warm', hint: 'As in the evening sun, on warm paper', paper: 0.66, form: 0.9, level: 0.95, lamps: 3, outline: 1, tint: 'warm' },
@@ -133,13 +133,16 @@ export function candidates(camera: Camera, points: Point[]): Candidate[] {
 
 const plain = (paper: number): Omit<Light, 'id' | 'name' | 'lamps' | 'ambient'> => ({ sky: '#ffffff', ground: '#ffffff', image: null, imageName: '', brightness: 1, turn: 0, near: NEAR, backdrop: 'sweep', backdropColor: hex([paper, paper, paper]), fade: 0, gloss: 0, shadow: 0.8, exposure: 0, tone: 'film' })
 
+/** No paper at all: one colour behind the product, and nothing that throws light back at it. */
+const pure = (color: string): ReturnType<typeof plain> => ({ ...plain(1), backdrop: 'color', backdropColor: color, shadow: 0.7 })
+
 /**
- * The lights to photograph: nothing at all, and every lamp alone, each over dark and over light paper. The others hang there too, a
+ * The lights to photograph: nothing at all, and every lamp alone, each over dark paper, over light paper and without paper. The others hang there too, a
  * million times weaker: a lamp that comes or goes takes the renderer most of a second, and one that only changes takes nothing.
  */
 export const trials = (list: Candidate[]): Light[] =>
-  PAPERS.flatMap((paper) =>
-    [null, ...list].map((c) => ({ ...plain(paper), id: newId('light'), name: 'Trial', lamps: list.filter((x) => !x.around).map(({ lamp }) => (lamp === c?.lamp ? lamp : { ...lamp, power: lamp.power * 1e-6 })), ambient: c?.around ? 1 : 0 })),
+  [...PAPERS, null].flatMap((paper) =>
+    [null, ...list].map((c) => ({ ...(paper === null ? pure('#ffffff') : plain(paper)), id: newId('light'), name: 'Trial', lamps: list.filter((x) => !x.around).map(({ lamp }) => (lamp === c?.lamp ? lamp : { ...lamp, power: lamp.power * 1e-6 })), ambient: c?.around ? 1 : 0 })),
   )
 
 /** How a point looks on the screen, 0 to 1, for so much light. From a table, because it is asked for a hundred million times. */
@@ -156,8 +159,10 @@ export interface Mixture {
 /** `pictures` has the brightness of each point for each of the trials. */
 export function mix(mood: Mood, points: Point[], list: Candidate[], pictures: Float32Array[]): Mixture {
   const n = points.length
-  const [noneDark, noneLight] = [pictures[0]!, pictures[list.length + 1]!]
-  const alone = list.map((_, k) => [pictures[k + 1]!, pictures[list.length + 1 + k + 1]!] as const)
+  const block = list.length + 1
+  const [dark, light] = mood.pure ? [2 * block, 2 * block] : [0, block]
+  const [noneDark, noneLight] = [pictures[dark]!, pictures[light]!]
+  const alone = list.map((_, k) => [pictures[dark + k + 1]!, pictures[light + k + 1]!] as const)
   // The points of each material, the paper, and the places where the two meet
   const groups = new Map<Material, number[]>()
   const paperAt: number[] = []
@@ -183,7 +188,7 @@ export function mix(mood: Mood, points: Point[], list: Candidate[], pictures: Fl
       const [a, b] = alone[k]!
       for (let i = 0; i < n; i++) total[i]! += w * Math.max(0, a[i]! - noneDark[i]! + (b[i]! - noneLight[i]! - a[i]! + noneDark[i]!) * t)
     })
-    for (let i = 0; i < n; i++) see[i] = shown(total[i]!)
+    for (let i = 0; i < n; i++) see[i] = mood.pure && !points[i]!.material ? 1 : shown(total[i]!)
   }
   const judge = (powers: number[], paper: number): number => {
     sum(powers, paper)
@@ -220,15 +225,15 @@ export function mix(mood: Mood, points: Point[], list: Candidate[], pictures: Fl
       mean += see[i]!
       square += see[i]! ** 2
     }
-    if (paperAt.length > 0) {
+    if (paperAt.length > 0 && !mood.pure) {
       mean /= paperAt.length
-      bad += 12 * (mean - goalOfPaper) ** 2 + (mood.even ?? 0.6) * Math.sqrt(Math.max(0, square / paperAt.length - mean * mean))
+      bad += 12 * (mean - goalOfPaper) ** 2 + 0.6 * Math.sqrt(Math.max(0, square / paperAt.length - mean * mean))
     }
     const on = powers.filter((w) => w > 0).length
     return bad + 0.008 * on + 0.08 * Math.max(0, on - mood.lamps)
   }
-  // Light from everywhere draws no shape, so it only helps out
-  const most = list.map((x) => (x.around ? 0.5 : 6))
+  // Light from everywhere draws no shape, so it only helps out. Without paper it is all that metal can mirror below the lamps
+  const most = list.map((x) => (x.around ? (mood.pure ? 1 : 0.5) : 6))
   let best: Mixture = { powers: list.map(() => 0), paper: 0.5, score: Infinity }
   // Downhill from the light on the left, and from the one on the right. The better end wins
   for (const first of [0, 1]) {
@@ -293,12 +298,12 @@ export function lightFor(mood: Mood, { powers, paper }: Mixture, list: Candidate
   })
   const hue = mood.tint === 'other' ? ((hueOf(points) ?? 30) + 180) % 360 : 32
   return {
-    ...plain(paper),
+    ...(mood.pure ? pure(mood.pure) : plain(paper)),
     id: newId('light'),
     name: mood.name,
     lamps: lamps.sort((a, b) => b.power / unit(b.width, b.tall) - a.power / unit(a.width, a.tall)),
     ambient: Number((powers[list.findIndex((c) => c.around)] ?? 0).toPrecision(3)),
-    backdropColor: mood.tint ? tinted(hue, mood.tint === 'warm' ? 0.2 : 0.27, paper) : hex([paper, paper * 0.995, paper * 0.985]),
+    backdropColor: mood.pure ? mood.pure : mood.tint ? tinted(hue, mood.tint === 'warm' ? 0.2 : 0.27, paper) : hex([paper, paper * 0.995, paper * 0.985]),
   }
 }
 
