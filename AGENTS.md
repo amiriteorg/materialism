@@ -16,6 +16,10 @@ the program does and what it can't do.
 - Changes in MuTracer go through `build-patches.ts`: small, exact, with the reason. Offer them to MuTracer as well.
 - **Directions are proven with pictures.** The renderer once lit everything from the wrong side while all the sums were right. A change
   to light, labels, maps or the camera needs a window test that looks at the rendered points.
+- **Lengths are mm for the user, whatever a file counts in.** `position` in a pattern and the size of a surface are in the part's own
+  space, which is metres in a GLB file. `unitOf` in `src/view/stage.ts` and `Spot` in `src/core/pattern.ts` carry the difference.
+- **The renderer only gets something ready while it draws.** Waiting for a shader without drawing never ends: see `patterns` in
+  `src/view/stage.ts`.
 - **Only a change of the picture begins the picture again.** Moving the mouse, choosing a part or a new name don't.
 - `README.md` says what is measured, when and on what. Measure again before you change a number.
 

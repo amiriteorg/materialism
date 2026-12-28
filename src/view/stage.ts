@@ -6,12 +6,14 @@ import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
 import { forRenderer, paintedLight, sameShine } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, scale, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
+import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, scale, sizeOf, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
 import { lightBehind } from '../core/tone.ts'
+import { isOwnPiece, isPlaced, spotIn } from '../core/pattern.ts'
+import type { Spot } from '../core/pattern.ts'
 import { lightOf, lookOf } from '../core/project.ts'
-import type { Grade, Label, Light, Mat4, Material, Project } from '../core/types.ts'
+import type { Grade, Label, Light, Mat4, Material, Part, Project } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
 import { ShiftCamera } from './lens.ts'
@@ -72,6 +74,9 @@ interface ShownLabel {
 const TONES = { film: { curve: 'aces', level: 0.8 }, true: { curve: 'linear', level: 0.7 }, soft: { curve: 'agx', level: 1 } } as const
 
 const MORE = 6
+
+/** How many mm one unit of a part's own space has. A GLB file counts in metres, and people make a model larger or smaller. */
+const unitOf = (part: Part): number => Number(Math.cbrt(sizeOf(part.matrix).reduce((a, b) => a * b, 1)).toPrecision(5))
 
 export class Stage {
   readonly engine: Engine
@@ -174,28 +179,40 @@ export class Stage {
     return g
   }
 
-  private surface(m: Material): Surface {
-    let s = this.surfaces.get(m.id)
+  /** One for every material. A pattern that has a place in the part, such as rings around its middle, needs more of them. */
+  private surface(m: Material, part: Part, used: Set<string>): Surface {
+    const size = unitOf(part)
+    const place = !m.pattern || !isPlaced(m.pattern) ? [size] : isOwnPiece(m.pattern) ? [part.id] : [part.shape, ...part.matrix.slice(0, 11).map((x) => x.toFixed(3))]
+    const key = [m.id, ...place].join()
+    let s = this.surfaces.get(key)
     if (!s) {
       s = new Surface()
-      this.surfaces.set(m.id, s)
+      this.surfaces.set(key, s)
     }
-    s.set(m, this.library.image)
+    if (!used.has(key)) s.set(m, this.library.image, this.spot(m, part), size)
+    used.add(key)
     return s
+  }
+
+  private spot(m: Material, part: Part | undefined): Spot | undefined {
+    const shape = part && this.library.shape(part.shape)
+    return m.pattern && shape ? spotIn(m.pattern, shape.box, part.matrix, part.id) : undefined
   }
 
   private showParts(p: Project, passing: Passing): void {
     const look = lookOf(p)
     const hidden = new Set(look.hidden)
     const tried = new Set(passing.trying?.parts)
-    if (passing.trying) this.trying.set(passing.trying.material, this.library.image)
+    const first = p.parts[passing.trying?.parts[0] ?? '']
+    if (passing.trying) this.trying.set(passing.trying.material, this.library.image, this.spot(passing.trying.material, first), first ? unitOf(first) : 1)
+    const used = new Set<string>()
     const meshes: Mesh[] = []
     this.bounds = emptyBox()
     for (const part of Object.values(p.parts)) {
       const geometry = this.geometry(part.shape)
       const material = p.materials[look.assign[part.id] ?? '']
       if (!geometry || !material) continue
-      const surface = tried.has(part.id) ? this.trying : this.surface(material)
+      const surface = tried.has(part.id) ? this.trying : this.surface(material, part, used)
       let shown = this.parts.get(part.id)
       if (!shown) {
         shown = { mesh: new Mesh(geometry, surface.material), shape: part.shape }
@@ -214,7 +231,10 @@ export class Stage {
       if (shown.mesh.visible) this.bounds = union(this.bounds, transformBox(matrix, this.library.shape(part.shape)!.box))
     }
     for (const id of this.parts.keys()) if (!p.parts[id]) this.parts.delete(id)
-    for (const id of this.surfaces.keys()) if (!p.materials[id]) this.surfaces.delete(id)
+    for (const key of this.surfaces.keys()) {
+      const material = p.materials[key.split(',')[0]!]
+      if (!used.has(key) && !(material && !material.pattern)) this.surfaces.delete(key)
+    }
     for (const id of this.geometries.keys()) if (!this.library.shape(id)) this.geometries.delete(id)
     this.pending = meshes
   }
@@ -424,6 +444,7 @@ export class Stage {
         const { project, passing } = at(i)
         this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         this.engine.update()
+        await this.patterns(render, job.signal)
         await render.converge({
           samples,
           ...(job.signal ? { signal: job.signal } : {}),
@@ -442,6 +463,20 @@ export class Stage {
       }
       if (this.keepsGoing) this.loop.start()
     }
+  }
+
+  /**
+   * Until a new pattern is ready the renderer shows one plain colour. It only looks whether one is ready when it draws,
+   * so while nothing else draws, waiting alone would never end.
+   */
+  private async patterns(render: Render, signal?: AbortSignal): Promise<void> {
+    let waiting = true
+    const ready = this.engine.waitForMaterialGraphs(signal ? { signal } : {}).then(() => void (waiting = false))
+    while (waiting) {
+      if (render.refine() === 'error') break
+      await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
+    }
+    signal?.throwIfAborted()
   }
 
   /** Off for a stage that only takes pictures and never shows one. */

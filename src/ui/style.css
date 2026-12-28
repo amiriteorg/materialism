@@ -252,6 +252,17 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .foot .text:hover { text-decoration: underline; text-decoration-color: var(--dim) }
 .under { padding: 12px 2px; border-bottom: 1px solid var(--line) }
 .strip { display: block; width: 100%; height: 46px; border-radius: 7px; margin: 2px 0 6px }
+/* Patterns to choose from: a row that can be pushed sideways */
+.kinds { display: flex; gap: 2px; margin: 2px -14px 6px; padding: 2px 12px 4px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--track) transparent }
+.kinds li { flex: none }
+.kinds button { display: grid; justify-items: center; gap: 4px; width: 68px; padding: 4px 2px 5px; border-radius: 8px; font-size: 12px; line-height: 1.2; color: var(--dim) }
+.kinds button:hover { background: var(--raised); color: var(--text) }
+.kinds [aria-pressed='true'] { color: var(--text); box-shadow: inset 0 0 0 2px var(--orange) }
+.kinds img, .kinds .plain { width: 52px; height: 52px; border-radius: 50% }
+.kinds .plain { background: radial-gradient(circle at 36% 30%, #8a8988, #4b4a49 70%) }
+.kinds span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dice { justify-self: start; min-height: 32px; gap: 10px; text-decoration: none }
+.dice:hover { text-decoration: underline; text-decoration-color: var(--dim) }
 .warmth { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-top: 4px }
 .warmth button { text-align: center; font-size: 12px; color: var(--dim); border-radius: 7px; padding: 4px 0 }
 .warmth button::before { content: ''; display: block; height: 22px; border-radius: 6px; margin: 0 0 4px; background: var(--white) }

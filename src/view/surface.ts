@@ -1,8 +1,11 @@
 // From a material of the project to one of the renderer.
-import { OpenPBRMaterial, Texture } from '@meimu/mutracer'
+import { MaterialGraph, OpenPBRMaterial, Texture } from '@meimu/mutracer'
+import type { MaterialGraphNode, MaterialGraphTerminal } from '@meimu/mutracer'
 import { linear } from '../core/color.ts'
 import { makeTile } from '../core/finish.ts'
 import { SKIN_PICTURES } from '../core/materials.ts'
+import { patternNet } from '../core/pattern.ts'
+import type { Net, Spot } from '../core/pattern.ts'
 import type { Finish, Label, Material, Skin } from '../core/types.ts'
 
 type Drawn = HTMLCanvasElement
@@ -13,6 +16,7 @@ interface Maps {
   rough?: Texture | undefined
   metal?: Texture | undefined
   glow?: Texture | undefined
+  holes?: boolean | undefined
 }
 
 function canvasOf(pixels: Uint8ClampedArray, size: number): Drawn {
@@ -22,14 +26,20 @@ function canvasOf(pixels: Uint8ClampedArray, size: number): Drawn {
   return c
 }
 
-const tiles = new Map<string, { normal: Drawn; rough: Drawn; color?: Drawn }>()
+interface Drawing {
+  normal: Drawn
+  rough: Drawn
+  color?: Drawn
+  holes?: boolean
+}
+const tiles = new Map<string, Drawing>()
 
-export function tileFor(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): { normal: Drawn; rough: Drawn; color?: Drawn } {
+export function tileFor(finish: Exclude<Finish, 'none' | 'image' | 'skin'>, across: boolean): Drawing {
   const key = `${finish} ${across}`
   let found = tiles.get(key)
   if (!found) {
     const t = makeTile(finish, across)
-    found = { normal: canvasOf(t.normal, t.size), rough: canvasOf(t.rough, t.size), ...(t.color ? { color: canvasOf(t.color, t.size) } : {}) }
+    found = { normal: canvasOf(t.normal, t.size), rough: canvasOf(t.rough, t.size), ...(t.color ? { color: canvasOf(t.color, t.size) } : {}), ...(t.holes ? { holes: true } : {}) }
     tiles.set(key, found)
   }
   return found
@@ -49,7 +59,7 @@ function finishMaps(m: Material, image: ImageBitmap | undefined): Maps {
   if (m.finish === 'image') return image ? { color: texture(image, 'color') } : {}
   if (m.finish === 'none' || m.finish === 'skin') return {}
   const t = tileFor(m.finish, Math.abs(m.finishAngle % 180) === 90)
-  return { normal: texture(t.normal, 'data'), rough: texture(t.rough, 'data'), ...(t.color ? { color: texture(t.color, 'color') } : {}) }
+  return { normal: texture(t.normal, 'data'), rough: texture(t.rough, 'data'), ...(t.color ? { color: texture(t.color, 'color') } : {}), holes: t.holes }
 }
 
 function skinMaps(skin: Skin, imageOf: (id: string) => ImageBitmap | undefined): Maps {
@@ -63,8 +73,11 @@ function skinMaps(skin: Skin, imageOf: (id: string) => ImageBitmap | undefined):
 export class Surface {
   readonly material = new OpenPBRMaterial()
   private key = ''
+  private about = ''
+  private net: Net | null = null
 
-  set(m: Material, imageOf: (id: string) => ImageBitmap | undefined): void {
+  /** `spot` is where a pattern lies in the part. `size` is how many mm one unit of the part's own space has. */
+  set(m: Material, imageOf: (id: string) => ImageBitmap | undefined, spot?: Spot, size = 1): void {
     const image = m.finish === 'image' && m.image ? imageOf(m.image) : undefined
     const skin = m.finish === 'skin' ? m.skin : undefined
     const o = this.material
@@ -105,21 +118,47 @@ export class Surface {
       o.roughnessMap = maps.rough
       o.metalnessMap = maps.metal
       o.emissiveMap = maps.glow
-      o.mapAlphaUsage = skin?.holes ? 'alpha' : 'opaque'
-      o.alphaMode = skin?.holes ? 'mask' : 'opaque'
+      const holes = skin ? skin.holes : maps.holes
+      o.mapAlphaUsage = holes ? 'alpha' : 'opaque'
+      o.alphaMode = holes ? 'mask' : 'opaque'
     }
     if (skin?.glow) {
       o.baseColor = color
       o.emissionColor = [1, 1, 1]
     }
+    this.setPattern(m, spot)
     const k = m.finishDepth * 2
     // A picture that begins at the top has its map upside down, and the relief leans the other way
     o.normalScale = [k, skin && !skin.bottomUp ? -k : k]
     const ownMap = Boolean(skin || (image && m.mapping === 'uv'))
     o.uvProjection = ownMap || m.mapping === 'flat' ? 'none' : 'triplanar'
-    const s = 1 / m.finishSize
+    // The renderer lays a picture on in the part's own space
+    const s = size / m.finishSize
     // The renderer counts the height of a picture upwards. The model's own map is multiplied with these numbers too
     o.uvProjectionScale = ownMap ? [1, 1] : [s, image ? (-s * image.width) / image.height : s]
+  }
+
+  private setPattern(m: Material, spot: Spot | undefined): void {
+    const o = this.material
+    if (!m.pattern) {
+      if (o.graph) o.graph = undefined
+      this.about = ''
+      return
+    }
+    const about = JSON.stringify([m.color, m.rough, m.metal, m.clear > 0, m.pattern, spot])
+    if (about !== this.about) {
+      this.about = about
+      this.net = patternNet(m, m.pattern, spot)
+      o.graph = new MaterialGraph({ nodes: this.net.steps as unknown as MaterialGraphNode[], terminal: this.net.ends as MaterialGraphTerminal })
+    }
+    const net = this.net!
+    // What is shown until the graphics card can calculate the pattern, and always without WebGPU
+    o.baseColor = net.mean
+    if (m.clear > 0) {
+      o.transmissionColor = net.mean
+      o.transmissionDepth = 0
+    }
+    if (net.ends.thinFilmThickness) o.thinFilmWeight = 1
   }
 }
 

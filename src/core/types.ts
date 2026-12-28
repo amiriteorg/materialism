@@ -56,7 +56,25 @@ export interface Node {
   children: Node[]
 }
 
-export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'leather' | 'weave' | 'knit' | 'carbon' | 'hammered' | 'pores' | 'wood' | 'image' | 'skin'
+export type Finish = 'none' | 'brushed' | 'blasted' | 'grain' | 'scratched' | 'hammered' | 'ripple' | 'knurl' | 'ribs' | 'tread' | 'perforated' | 'honeycomb' | 'leather' | 'quilted' | 'weave' | 'linen' | 'twill' | 'corduroy' | 'knit' | 'felt' | 'carbon' | 'pores' | 'wood' | 'image' | 'skin'
+
+export type PatternKind = 'marble' | 'granite' | 'terrazzo' | 'concrete' | 'crackle' | 'speckle' | 'wood' | 'cork' | 'rust' | 'damascus' | 'spun' | 'flakes' | 'forged' | 'swirl' | 'patches' | 'gradient' | 'stripes' | 'checks' | 'print' | 'pearl' | 'handled'
+
+/** A pattern that goes through the whole material. */
+export interface Pattern {
+  kind: PatternKind
+  /** The colours after the material's own one. */
+  colors: string[]
+  /** In mm. */
+  size: number
+  /** Two settings from 0 to 1. What they do is different for each kind. */
+  amount: number
+  detail: number
+  /** Another number gives another piece of the same material. */
+  seed: number
+  /** The direction in the scene that it runs along. With 'auto' it is the one that suits the part. */
+  axis: 'auto' | 'x' | 'y' | 'z'
+}
 
 /** The pictures that came with a 3D file, laid on with the model's own map. The material's values are multiplied with them. */
 export interface Skin {
@@ -113,6 +131,8 @@ export interface Material {
   image?: string
   /** The pictures for the finish 'skin'. */
   skin?: Skin
+  /** A pattern in the colour and the shine. The finish is the relief on top of it. */
+  pattern?: Pattern
   /** 'box' lays the pattern on from six sides at its real size. 'uv' uses the model's own map. */
   /** 'flat' is only for the ball that materials are shown on: its map is in mm. */
   mapping: 'box' | 'uv' | 'flat'

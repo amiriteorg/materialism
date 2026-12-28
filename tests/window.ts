@@ -100,7 +100,7 @@ const slide = async (label: string, value: string, panel = '.settings'): Promise
   await field.fill(value)
   await field.press('Enter')
 }
-const pattern = () => page.getByRole('combobox', { name: /^Pattern/ })
+const surface = () => page.getByRole('combobox', { name: /^Surface/ })
 /** The colours of a saved picture at some places, from 0 to 1. */
 const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: number; height: number; colors: number[][] }> =>
   page.evaluate(
@@ -113,6 +113,8 @@ const look = (bytes: Buffer, places: [number, number][]): Promise<{ width: numbe
     },
     { data: bytes.toString('base64'), places },
   )
+
+const colorsAt = look
 
 /** How many points along the edge of a picture are not exactly the backdrop's colour, and how far off the worst one is. */
 const edge = (bytes: Buffer, backdrop: [number, number, number], wide = 40): Promise<{ off: number; worst: number; at: string }> =>
@@ -775,6 +777,99 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'upright: walls stay vertical when the camera looks up or down, and a click still meets what is shown there',
+    async () => {
+      const files = await blocks()
+      await menu('New project')
+      await openFiles([text('block.obj', files['block.obj']!)])
+      await partCount(1)
+      await store(`return import('/src/core/materials.ts').then((m) => { s.give_(m.preset('glow-red'), Object.keys(s.project.value.parts)) })`)
+      await mode('Camera')
+      const look = (height: number): Promise<void> => store(`return import('/src/core/math.ts').then((m) => { const p = s.project.value; const b = s.bounds.value; const t = m.middle(b); s.change({ ...p, camera: { ...p.camera, lens: 35, position: m.add(t, [55, ${height}, 95]), target: t } }) })`)
+      /** Of many places in the picture, how many show the block where a click finds none, or the other way round. And how far each side of it leans. */
+      const compare = async (): Promise<{ wrong: number; on: number; lean: number }> => {
+        await settle(40)
+        const places: [number, number][] = []
+        for (let y = 0.02; y < 1; y += 0.02) for (let x = 0.01; x < 1; x += 0.01) places.push([x, y])
+        const hit = await store<boolean[]>(`return Promise.all([import('/src/core/camera.ts'), import('/src/core/pick.ts')]).then(([c, k]) => { const t = s.targets(); return ${JSON.stringify(places)}.map(([x, y]) => !!k.pick(c.rayAt(s.shown.value.project.camera, x, y, s.aspect.value), t)) })`)
+        const { colors } = await colorsAt(await seen(), places)
+        const red = colors.map(([r, , b]) => r! > b! * 1.3)
+        const lean = await store<number>(`return import('/src/core/camera.ts').then((c) => { const b = s.bounds.value; const at = (y) => c.project(s.project.value.camera, [b.max[0], y, b.max[2]], s.aspect.value).x; return Math.abs(at(b.min[1]) - at(b.max[1])) })`)
+        return { wrong: red.filter((x, i) => x !== hit[i]).length, on: hit.filter(Boolean).length, lean }
+      }
+      for (const [height, name] of [[70, 'above'], [-60, 'below']] as const) {
+        await page.getByRole('combobox', { name: 'How the camera sees' }).selectOption('perspective')
+        await look(height)
+        const before = await compare()
+        await page.getByRole('combobox', { name: 'How the camera sees' }).selectOption('upright')
+        const after = await compare()
+        await shot(`12-upright-${name}`)
+        console.log(`    from ${name}: ${before.wrong} of ${before.on} points differ, upright ${after.wrong} of ${after.on}. An edge leans by ${(before.lean * 100).toFixed(1)} %, upright ${(after.lean * 100).toFixed(1)} %`)
+        assert.ok(after.on > 300, 'the block has to be in the picture')
+        assert.ok(after.wrong < after.on * 0.06, `the picture isn't where a click looks for it: ${after.wrong} of ${after.on} points`)
+        assert.ok(before.lean > 0.01 && after.lean < 1e-6, `an upright edge leans by ${after.lean}`)
+      }
+      await page.getByRole('combobox', { name: 'How the camera sees' }).selectOption('perspective')
+      await sampleAgain()
+    },
+  ],
+  [
+    'units: a surface and a pattern have their size in mm, whatever the file counts in, also after making the model larger',
+    async () => {
+      const files = await blocks()
+      const pictures: Record<string, Buffer> = {}
+      // The same block in mm, in metres, and in inches
+      for (const name of ['block.obj', 'block.usdz', 'block.3mf']) {
+        await menu('New project')
+        await openFiles([text(name, files[name]!)])
+        await partCount(1)
+        for (const [what, id, change] of [['surface', 'steel-perforated', { finishSize: 12 }], ['pattern', 'plastic-checked', {}], ['placed pattern', 'paint-fade', {}]] as const) {
+          await store(`return Promise.all([import('/src/core/materials.ts'), import('/src/core/math.ts')]).then(([m, v]) => { s.give_({ ...m.preset('${id}'), ...${JSON.stringify(change)} }, Object.keys(s.project.value.parts)); const p = s.project.value; const b = s.bounds.value; const t = v.middle(b); s.change({ ...p, camera: { ...p.camera, lens: 85, position: v.add(t, [60, 60, 220]), target: t } }) })`)
+          await settle(80)
+          const picture = await seen()
+          await shot(`12-units-${name.split('.')[1]}-${what.replace(' ', '-')}`)
+          if (!pictures[what]) pictures[what] = picture
+          else {
+            // The files have their zero point at other corners, so the holes and squares lie elsewhere. There are as many of them
+            const front: Region = [0.25, 0.4, 0.7, 0.65]
+            const [a, b] = [await measure(pictures[what], front), await measure(picture, front)]
+            console.log(`    ${what} in ${name}: the front varies by ${b.spread.toFixed(1)}, in mm by ${a.spread.toFixed(1)}`)
+            assert.ok(Math.abs(b.spread / a.spread - 1) < 0.12, `the ${what} looks different in ${name}: ${b.spread} instead of ${a.spread}`)
+            const { change: by } = await measure(picture, front, pictures[what], 2)
+            if (what === 'placed pattern') assert.ok(by < 3, `a pattern with a place in the part has to be the same in ${name}: ${by}`)
+          }
+        }
+      }
+      await sampleAgain()
+    },
+  ],
+  [
+    'at once: a picture can be saved while the program is still getting its first pattern ready',
+    async () => {
+      for (const id of ['granite-grey', 'plastic-checked', 'walnut-solid']) {
+        // Only the first pattern after opening the page has to wait for the graphics card, so each one gets a new page
+        await page.reload()
+        const { bytes } = await saved(
+          () =>
+            page.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/core/materials.ts'), import('/src/app/output.ts')]).then(async ([s, m, o]) => {
+              const until = async (ready) => { for (let i = 0; !ready() && i < 4000; i++) await new Promise((r) => setTimeout(r, 4)) }
+              await until(() => s.theStage() && Object.keys(s.project.value.parts).length > 5)
+              s.give_(m.preset('${id}'), Object.keys(s.project.value.parts))
+              s.change({ ...s.project.value, picture: { ...s.project.value.picture, width: 600, height: 400 } })
+              const graphs = () => s.theStage().engine.getDiagnostics()?.materialGraphs?.status
+              await until(() => graphs() === 'compiling' && s.theStage().status !== 'preparing' || graphs() === 'ready')
+              window.wasReady = graphs()
+              void o.savePicture('draft')
+            })`),
+          60000,
+        )
+        writeFileSync(join(folder, `12-at-once-${id}.png`), bytes)
+        const { spread } = await measure(bytes, [0.3, 0.4, 0.7, 0.7])
+        console.log(`    ${id}: the pattern was ${await page.evaluate('window.wasReady')} when the picture was asked for, and the picture varies by ${spread.toFixed(1)}`)
+      }
+    },
+  ],
+  [
     'measure: two clicks say how far apart two points of the product are',
     async () => {
       const files = await blocks()
@@ -970,13 +1065,13 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await page.locator('.aim').count(), 0)
       // A picture that nobody chose isn't the pattern
       await click('Front plate')
-      const was = await pattern().inputValue()
-      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pattern().selectOption('image')])
+      const was = await surface().inputValue()
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), surface().selectOption('image')])
       void chooser
       await page.waitForTimeout(200)
-      assert.equal(await pattern().inputValue(), was)
-      await pattern().selectOption('hammered')
-      assert.equal(await pattern().inputValue(), 'hammered')
+      assert.equal(await surface().inputValue(), was)
+      await surface().selectOption('hammered')
+      assert.equal(await surface().inputValue(), 'hammered')
       // A picture that is a thin line, as a damaged file could have it, is no reason to stop
       await store(`return import('/src/core/project.ts').then((e) => s.change(e.setPicture(s.project.value, { width: 16384, height: 16 })))`)
       await page.waitForTimeout(500)
@@ -1032,7 +1127,7 @@ const jobs: [string, () => Promise<void>][] = [
       await color.fill('#2f6f62')
       await color.press('Enter')
       await slide('Roughness', '0.2')
-      await pattern().selectOption('hammered')
+      await surface().selectOption('hammered')
       await slide('Size', '30')
       await page.waitForFunction(() => document.querySelector<HTMLImageElement>('.subject img')?.src.startsWith('blob:'), undefined, { timeout: 60000 })
       await button('Keep in my library').click()
@@ -1041,7 +1136,7 @@ const jobs: [string, () => Promise<void>][] = [
       await page.waitForFunction(() => /in your library/.test(document.querySelector('.note')?.textContent ?? ''))
       // One with a picture of its own, in another project
       await click('Front plate')
-      await give(() => pattern().selectOption('image'), [text('dots.png', png((x, y) => (Math.hypot(((x * 4) % 1) - 0.5, ((y * 4) % 1) - 0.5) < 0.3 ? [0.9, 0.1, 0.1] : [0.95, 0.95, 0.9])), 'image/png')])
+      await give(() => surface().selectOption('image'), [text('dots.png', png((x, y) => (Math.hypot(((x * 4) % 1) - 0.5, ((y * 4) % 1) - 0.5) < 0.3 ? [0.9, 0.1, 0.1] : [0.95, 0.95, 0.9])), 'image/png')])
       await page.waitForFunction(() => (document.querySelector('.settings .select select') as HTMLSelectElement | null)?.value === 'image')
       const dots = await materialOf('Front plate')
       await button('Keep in my library').click()

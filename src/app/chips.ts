@@ -3,6 +3,7 @@
 import { signal } from '@preact/signals'
 import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
+import { sameValue } from '../core/project.ts'
 import type { Material } from '../core/types.ts'
 
 const made = signal(new Map<string, string>())
@@ -18,7 +19,7 @@ export function untouched(m: Material | Preset): Preset | undefined {
   const p = known.get(m.name)
   if (!p) return undefined
   const { id: _id, name: _name, family: _family, ...values } = p
-  return Object.entries(values).every(([k, v]) => (m as unknown as Record<string, unknown>)[k] === v) ? p : undefined
+  return sameValue(m.pattern, p.pattern) && Object.entries(values).every(([k, v]) => sameValue((m as unknown as Record<string, unknown>)[k], v)) ? p : undefined
 }
 
 export function chipFor(m: Material | Preset, _inProject = false): string {

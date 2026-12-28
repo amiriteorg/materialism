@@ -15,6 +15,7 @@ import { ACCEPT, Choice, ColorField, Name, Section, Select, Slider, Tick, pickFi
 import { LightMap } from './map.tsx'
 import * as icon from './icons.tsx'
 import { Bin, Close, Heart, Plus } from './icons.tsx'
+import { PatternSettings } from './pattern.tsx'
 import { PICTURES } from './size.tsx'
 import { Strip } from './strip.tsx'
 
@@ -33,15 +34,30 @@ const FINISHES: [Finish, string][] = [
   ['brushed', 'Brushed'],
   ['blasted', 'Blasted'],
   ['grain', 'Fine grain'],
-  ['leather', 'Leather'],
-  ['weave', 'Woven'],
-  ['knit', 'Knitted'],
-  ['carbon', 'Carbon fibre'],
+  ['scratched', 'Scratched'],
   ['hammered', 'Hammered'],
+  ['ripple', 'Rippled'],
+  ['knurl', 'Knurled'],
+  ['ribs', 'Ribs'],
+  ['tread', 'Diamond plate'],
+  ['perforated', 'Round holes'],
+  ['honeycomb', 'Honeycomb mesh'],
+  ['leather', 'Leather'],
+  ['quilted', 'Quilted'],
+  ['weave', 'Woven'],
+  ['linen', 'Linen'],
+  ['twill', 'Denim'],
+  ['corduroy', 'Corduroy'],
+  ['knit', 'Knitted'],
+  ['felt', 'Felt'],
+  ['carbon', 'Carbon fibre'],
   ['pores', 'Pores'],
-  ['wood', 'Wood'],
+  ['wood', 'Wood veneer'],
   ['image', 'A picture of my own'],
 ]
+
+/** Those that look different when they are turned by a quarter. */
+const ALONG = new Set<Finish>(['brushed', 'wood', 'carbon', 'ribs', 'corduroy', 'twill'])
 
 function MaterialSettings({ m }: { m: Material }) {
   const p = s.project.value
@@ -98,10 +114,11 @@ function MaterialSettings({ m }: { m: Material }) {
         <Slider label="Roughness" value={m.rough} min={0} max={1} hint="From a mirror to matt" onInput={(rough) => set({ rough })} />
         <Slider label="Metal" value={m.metal} min={0} max={1} onInput={(metal) => set({ metal })} />
       </Section>
-      <Section title="Texture" shut={m.finish === 'none'}>
+      <PatternSettings key={m.id} m={m} set={set} />
+      <Section title="Surface" shut={m.finish === 'none'}>
         <Strip m={m} />
         <Select
-          label="Pattern"
+          label="Surface"
           value={m.finish}
           options={m.skin ? [...FINISHES, ['skin', 'Pictures from the file']] : FINISHES}
           onChange={(finish) => {
@@ -111,9 +128,9 @@ function MaterialSettings({ m }: { m: Material }) {
         />
         {m.finish !== 'none' && (
           <>
-            {m.finish !== 'skin' && <Slider label="Size" value={m.finishSize} min={1} max={500} curve={3} unit="mm" hint="The width of one tile of the pattern, on the real product" onInput={(finishSize) => set({ finishSize })} />}
+            {m.finish !== 'skin' && <Slider label="Size" value={m.finishSize} min={1} max={500} curve={3} unit="mm" hint="The width of one piece before it repeats, on the real product" onInput={(finishSize) => set({ finishSize })} />}
             {m.finish !== 'image' && (m.finish !== 'skin' || m.skin?.relief) && <Slider label="Relief" value={m.finishDepth} min={0} max={1} onInput={(finishDepth) => set({ finishDepth })} />}
-            {(m.finish === 'brushed' || m.finish === 'wood' || m.finish === 'carbon') && (
+            {ALONG.has(m.finish) && (
               <Choice label="Direction" value={Math.abs(m.finishAngle % 180) === 90 ? '90' : '0'} options={[['0', 'Along'], ['90', 'Across']]} onChange={(a) => set({ finishAngle: Number(a) })} />
             )}
             {m.finish === 'image' && (

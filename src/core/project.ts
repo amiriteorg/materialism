@@ -64,11 +64,14 @@ export function assignPreset(p: Project, parts: string[], from: Preset): Project
   return assign({ ...p, materials: { ...p.materials, [fresh.id]: fresh } }, parts, fresh.id)
 }
 
+/** The pattern and the pictures of a file are lists of values themselves. */
+export const sameValue = (a: unknown, b: unknown): boolean => a === b || (typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b))
+
 export function sameMaterial(a: Material, b: Material): boolean {
   const { id: _a, ...x } = a
   const { id: _b, ...y } = b
   const keys = new Set([...Object.keys(x), ...Object.keys(y)])
-  return [...keys].every((k) => (x as Record<string, unknown>)[k] === (y as Record<string, unknown>)[k])
+  return [...keys].every((k) => sameValue((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k]))
 }
 
 export function changeMaterial(p: Project, id: string, change: Partial<Material>): Project {
