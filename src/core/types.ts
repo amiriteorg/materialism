@@ -25,6 +25,8 @@ export interface Project {
   picture: Picture
   film: Film
   grade: Grade
+  /** What the last whole set of pictures was made of, when it isn't one of ours. */
+  flow?: Flow
 }
 
 /** A file that was opened. Its parts can be updated from a newer version of it. */
@@ -288,6 +290,21 @@ export interface Picture {
   samples: number
   format: 'png' | 'jpeg' | 'webp'
   transparent: boolean
+}
+
+/** A whole set of pictures: every side in every light, in every size. */
+export interface Flow {
+  views: string[]
+  /** 'now', or the moods of core/autolight.ts. */
+  lights: string[]
+  looks: 'now' | 'all'
+  sizes: string[]
+  /** Without a backdrop. */
+  clear: boolean
+  format: 'png' | 'jpeg'
+  /** Also the page that visitors turn, and also a film. */
+  turning: boolean
+  film: boolean
 }
 
 export interface Move {

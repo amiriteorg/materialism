@@ -382,6 +382,19 @@ dialog code { font-size: 12px; word-break: break-all; user-select: text }
 .field { display: grid; gap: 5px; font-size: 13px }
 .field select { font-size: 14px }
 .all { max-height: 220px; overflow: auto }
+dialog[data-wide] { width: min(700px, calc(100vw - 24px)) }
+.sets { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px }
+.sets button { display: grid; gap: 1px; align-content: start; text-align: left; padding: 9px 12px 10px; border: 1px solid var(--edge); border-radius: 9px }
+.sets button:hover { background: var(--raised) }
+.sets [aria-pressed='true'] { border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange) }
+.sets strong { font-weight: 600 }
+.sets span { color: var(--dim); font-size: 13px; line-height: 1.35 }
+.picks { display: grid; grid-template-columns: 58px 1fr; gap: 10px 12px }
+.picks > span { line-height: 30px; color: var(--dim) }
+.picks > div { display: flex; flex-wrap: wrap; gap: 5px }
+.picks button { min-height: 30px; padding: 0 10px; border-radius: 7px; background: var(--field); font-size: 13px }
+.picks button:hover { background: var(--raised) }
+.picks [aria-pressed='true'] { background: #5b5a58; color: #fff }
 .working { position: fixed; right: calc(var(--right) + 16px); bottom: calc(var(--tray) + 16px); display: flex; gap: 16px; align-items: center; background: var(--raised); border: 1px solid var(--track); border-radius: 10px; padding: 14px 16px; z-index: 14; box-shadow: 0 10px 30px #0008 }
 .working img { height: 64px; border-radius: 5px }
 .working > div { width: 220px }
