@@ -359,6 +359,49 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'copies: many parts of one kind share a row that can be opened',
+    async () => {
+      const names = ['Plate', ...Array.from({ length: 8 }, (_, i) => (i ? `Bar (${i + 1})` : 'Bar')), 'Rail']
+      const obj = names.map((name, n) => `o ${name}\n${[0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => `v ${n * 20 + a * 10} ${b * 60} ${c * 10}`))).join('\n')}\n${['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f.split(' ').map((i) => Number(i) + n * 8).join(' ')}`).join('\n')}\n`).join('')
+      await menu('New project')
+      await openFiles([{ name: 'fence.obj', mimeType: 'text/plain', buffer: Buffer.from(obj) }])
+      await partCount(3)
+      const rows = async (): Promise<string[]> => (await page.locator('.tree .part .row').allTextContents()).map((x) => x.trim())
+      const chosen = (): Promise<string[]> => store('const p = s.project.value; return s.chosenParts.value.map((id) => p.parts[id].name)')
+      assert.deepEqual(await rows(), ['Plate', 'Bar × 8', 'Rail'])
+      assert.equal(await page.locator('.tree header .count').textContent(), '10')
+      const all = page.locator('.tree .part').nth(1)
+      await all.getByRole('button', { name: 'Bar × 8', exact: true }).click()
+      assert.deepEqual(await chosen(), names.slice(1, 9))
+      assert.equal(await all.getAttribute('data-on'), 'true')
+      // One of them, chosen in the picture, leaves a mark on the closed row
+      await store("const p = s.project.value; s.choose([Object.values(p.parts).find((x) => x.name === 'Bar (3)').id])")
+      await page.waitForSelector('.tree .part[data-inside]')
+      assert.equal(await all.getAttribute('data-on'), null)
+      await shot('1-one-row')
+      await button('Open Bar').click()
+      assert.deepEqual(await rows(), ['Plate', 'Bar × 8', ...names.slice(1, 9), 'Rail'])
+      assert.equal(await page.locator('.tree .part[data-on]').textContent(), 'Bar (3)')
+      assert.equal(await page.locator('.tree .part[data-inside]').count(), 0)
+      await button('Close Bar').click()
+      await button('Hide Bar').click()
+      assert.equal(await store<number>('return s.hiddenParts.value.size'), 8)
+      assert.equal(await all.getAttribute('data-off'), 'true')
+      await button('Undo').click()
+      assert.equal(await all.getAttribute('data-off'), null)
+      // A search for all of them keeps the one row, and a search for one shows that one
+      await page.fill('.tree input', 'bar')
+      assert.deepEqual(await rows(), ['Bar × 8'])
+      await page.fill('.tree input', '(5)')
+      assert.deepEqual(await rows(), ['Bar × 8', 'Bar (5)'])
+      await page.locator('.tree .row').nth(1).click()
+      assert.deepEqual(await chosen(), ['Bar (5)'])
+      await page.fill('.tree input', '')
+      assert.deepEqual(await rows(), ['Plate', 'Bar × 8', 'Rail'])
+      await sampleAgain()
+    },
+  ],
+  [
     'twins: a label goes to another part with the same shape, and onto a mirrored one',
     async () => {
       await menu('New project')

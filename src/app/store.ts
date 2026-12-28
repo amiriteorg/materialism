@@ -198,6 +198,7 @@ async function working<T>(what: string, job: () => Promise<T>): Promise<T | unde
 // What is chosen
 
 export const chosenParts = computed<string[]>(() => (picked.value?.kind === 'parts' ? picked.value.ids : []))
+export const chosenSet = computed(() => new Set(chosenParts.value))
 export const chosenMaterial = computed<Material | undefined>(() => (chosenParts.value[0] ? edit.materialOf(project.value, chosenParts.value[0]) : undefined))
 export const currentLook = computed(() => edit.lookOf(project.value))
 export const currentLight = computed(() => edit.lightOf(project.value))

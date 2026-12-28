@@ -153,6 +153,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(
 .looks .row { padding-left: 14px }
 .looks li:hover, .part:hover, .part[data-under] { background: #2b2b2a }
 .looks li[data-on], .part[data-on] { background: var(--chosen); box-shadow: inset 3px 0 var(--orange) }
+.part[data-inside] { box-shadow: inset 3px 0 var(--orange) }
 .part[data-off] .row { color: #8b8987 }
 .part[data-off] .ball { opacity: .35 }
 .eye { color: #d4d2cf }

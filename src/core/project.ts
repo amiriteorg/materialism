@@ -7,7 +7,7 @@ import { clamp } from './math.ts'
 import { cleanMaterial, fromColor, fromPreset, preset } from './materials.ts'
 import type { Preset } from './materials.ts'
 import type { Match } from './parts.ts'
-import { withoutNumber } from './parts.ts'
+import { stem, withoutNumber } from './parts.ts'
 import { SCANNED } from './scanned.ts'
 import { SCANS } from './scans.ts'
 import type { ScanId } from './scans.ts'
@@ -99,7 +99,6 @@ export function changeMaterial(p: Project, id: string, change: Partial<Material>
 export function alike(p: Project, id: string, triangles: (shape: string) => number): string[] {
   const one = p.parts[id]
   if (!one) return []
-  const stem = (name: string): string => withoutNumber(name).replace(/\s*\d+$/, '')
   const size = triangles(one.shape)
   return Object.values(p.parts)
     .filter((x) => x.file === one.file && (withoutNumber(x.name) === withoutNumber(one.name) || (stem(x.name) === stem(one.name) && triangles(x.shape) === size)))

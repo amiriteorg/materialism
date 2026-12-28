@@ -6,7 +6,7 @@ import { studio, newLamp } from '../src/core/light.ts'
 import { identity, transformBox } from '../src/core/math.ts'
 import { preset } from '../src/core/materials.ts'
 import { guess } from '../src/core/guess.ts'
-import { matchParts } from '../src/core/parts.ts'
+import { matchParts, withCopies } from '../src/core/parts.ts'
 import type { Incoming, Known } from '../src/core/parts.ts'
 import * as edit from '../src/core/project.ts'
 import type { NewPart } from '../src/core/project.ts'
@@ -68,6 +68,29 @@ test('all screws of one kind can be chosen at once', () => {
   assert.deepEqual(all('M3 x 5'), ['M3 x 5'])
   assert.deepEqual(all('Nut'), ['Nut', 'nut.002'])
   assert.deepEqual(all('Plate'), ['Plate'])
+})
+
+test('five or more copies of a thing share a row in the list, and different things with one name do not', () => {
+  const node = (name: string, i: number, children: Node[] = []): Node => ({ id: `n${i}`, name, ...(children.length ? {} : { part: `${name}#${i}` }), children })
+  const rows = (nodes: Node[], kind = (_: string): number => 12): string[] => withCopies(nodes, kind).map((r) => (r.copies ? `${r.children.length} of ${r.name}` : r.name))
+  const times = (n: number, name: (i: number) => string): Node[] => Array.from({ length: n }, (_, i) => node(name(i + 1), i))
+  assert.deepEqual(rows([node('Floor', 90), ...times(47, (i) => (i === 1 ? 'Railing' : `Railing (${i})`)), node('Top rail', 91)]), ['Floor', '47 of Railing', 'Top rail'])
+  // A baluster that was cut shorter is still one
+  const cut = (part: string): number => (/00[67]#|x [67]#/.test(part) ? 90 : 12)
+  assert.deepEqual(rows(times(7, (i) => `Joist.00${i}`), cut), ['7 of Joist'])
+  assert.deepEqual(rows(times(5, () => 'M3 x 10')), ['5 of M3 x 10'])
+  assert.deepEqual(rows(times(7, (i) => `M3 x ${i}`), cut), ['5 of M3 x', 'M3 x 6', 'M3 x 7'])
+  assert.deepEqual(rows(times(4, (i) => `Foot ${i}`)), ['Foot 1', 'Foot 2', 'Foot 3', 'Foot 4'])
+  // Names that say nothing: only shapes that could be the same share a row
+  assert.deepEqual(rows(times(7, (i) => `Solid.00${i}`), cut), ['5 of Solid', 'Solid.006', 'Solid.007'])
+  assert.deepEqual(rows(times(6, (i) => `${i}`)), ['1', '2', '3', '4', '5', '6'])
+  // So can groups
+  const hinge = (i: number, pins: number): Node => node(`Hinge:${i}`, i, times(pins, () => 'Pin').map((x) => ({ ...x, id: `${x.id} in ${i}`, part: `${x.part} in ${i}` })))
+  const hinges = withCopies([1, 2, 3, 4, 5].map((i) => hinge(i, 6)), () => 12)
+  assert.deepEqual(hinges.map((r) => `${r.name} ${r.children.length}`), ['Hinge 5'])
+  assert.deepEqual(hinges[0]!.children[0]!.children.map((r) => `${r.name} ${r.children.length}`), ['Pin 6'])
+  // Every part is still there, once
+  assert.equal(new Set(hinges.flatMap(edit.partsIn)).size, 30)
 })
 
 test('parts with the same material change together, until one is taken out', () => {

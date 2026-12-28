@@ -1,6 +1,7 @@
 // Which part in a newer version of a file is which part of the old one. This is what keeps the materials when the CAD
 // file changes.
 import type { Box } from './math.ts'
+import type { Node } from './types.ts'
 
 /** A part as it comes out of a file. */
 export interface Incoming {
@@ -24,8 +25,11 @@ export interface Match {
 
 /** An underline counts as a space: some programs write it for one, and so did this one before it kept the names of a GLB file. */
 const tidy = (name: string): string => name.trim().toLowerCase().replace(/[\s_]+/g, ' ')
+const NUMBER = /(?:[.:_-]\d+|\s*\(\d+\)|\s+v\d+)$/i
 /** CAD programs number copies and versions: "Screw.001", "Screw:2", "Screw (3)". */
-export const withoutNumber = (name: string): string => tidy(name.trim().replace(/(?:[.:_-]\d+|\s*\(\d+\)|\s+v\d+)$/i, ''))
+export const withoutNumber = (name: string): string => tidy(name.trim().replace(NUMBER, ''))
+/** The same for numbers that people write: "Foot 1" and "Foot 2" are both a foot. */
+export const stem = (name: string): string => withoutNumber(name).replace(/\s*\d+$/, '')
 
 function likeness(a: Incoming, b: Incoming): number {
   let apart = 0
@@ -75,4 +79,44 @@ export function matchParts(old: Known[], incoming: Incoming[]): Match {
     renamed.push({ id: o.id, from: o.name, to: incoming[i]!.name })
   }
   return { ids, gone: [...left.keys()], renamed }
+}
+
+/** From this many on, copies share a row. Fewer are quicker to read one by one. */
+const MANY = 5
+
+/** Names that a program gives when nobody else did, and sizes ("M3 x 10"). Things that are called that can be anything. */
+const SAYS_NOTHING = /^(?:(?:default|unnamed|untitled|new|import(?:ed)?) ?)*(?:|solid|body|bodies|part|mesh|object|obj|node|component|shape|cube|box|cylinder|sphere|cone|torus|plane|circle|curve|surface|group|assembly|asm|compound|extru(?:de|sion)|revolve|pad|pocket|sweep|loft|fillet|chamfer|boss|cut|fusion|feature|geometry|primitive|element|item|layer|product|instance|default|unnamed|untitled|teil|körper|volumenkörper|baugruppe|del|legeme|.* x)$/
+
+/** A row that stands for several rows: copies of one thing, such as the balusters of a railing. */
+export interface Row extends Node {
+  copies?: true
+  children: Row[]
+}
+
+/**
+ * The list of parts with one row for all copies of a thing. Copies lie in the same group and have names that only differ in
+ * their number. When the name says nothing, `kind` has to be the same too: a list of different things that are all called
+ * "Solid" stays a list. Only what is shown changes, not the project.
+ */
+export function withCopies(nodes: Node[], kind: (part: string) => string | number): Row[] {
+  const kinds = new Map<Node, string>()
+  const kindOf = (n: Node): string => {
+    let k = kinds.get(n)
+    if (k === undefined) kinds.set(n, (k = `${n.part === undefined ? '' : kind(n.part)}${n.children.length ? `(${n.children.map(kindOf).join()})` : ''}`))
+    return k
+  }
+  const alike = new Map<string, Node[]>()
+  const keyOf = (n: Node): string => {
+    const name = stem(n.name)
+    return SAYS_NOTHING.test(name) ? `${name} ${kindOf(n)}` : name
+  }
+  for (const n of nodes) alike.set(keyOf(n), [...(alike.get(keyOf(n)) ?? []), n])
+  const row = (n: Node): Row => ({ ...n, children: withCopies(n.children, kind) })
+  return nodes.flatMap((n): Row[] => {
+    const all = alike.get(keyOf(n))!
+    if (all.length < MANY || stem(n.name) === '') return [row(n)]
+    if (all[0] !== n) return []
+    const name = all.every((x) => x.name === n.name) ? n.name : n.name.trim().replace(NUMBER, '').replace(/\s*\d+$/, '')
+    return [{ id: `copies of ${keyOf(n)}`, name, copies: true, children: all.map(row) }]
+  })
 }
