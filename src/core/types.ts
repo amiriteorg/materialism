@@ -195,7 +195,8 @@ export interface Lamp {
 /** How bright parts are drawn: 'film' rolls them off, 'true' keeps every colour as it is, 'soft' is flat and gentle. */
 export type Tone = 'film' | 'true' | 'soft'
 
-export type Backdrop = 'color' | 'light' | 'none'
+/** 'sweep' is a real sheet of paper that stands behind the product and curves under it. The lamps shine on it. */
+export type Backdrop = 'sweep' | 'color' | 'light' | 'none'
 
 export interface Light {
   id: string
@@ -210,10 +211,14 @@ export interface Light {
   imageName: string
   brightness: number
   turn: number
+  /** How far away the lamps are, in sizes of the product. Without it they are as far away as the sun, and shine evenly on everything. */
+  near?: number
   backdrop: Backdrop
   backdropColor: string
-  /** How much darker the backdrop gets away from the product, 0 to 1. */
+  /** How much darker the backdrop gets away from the product, 0 to 1. A sweep does that by itself. */
   fade: number
+  /** How much a sweep shines, from paper at 0 to black glass at 1. */
+  gloss?: number
   shadow: number
   /** In stops: 1 is twice as bright. */
   exposure: number

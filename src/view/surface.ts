@@ -7,6 +7,7 @@ import { SKIN_PICTURES } from '../core/materials.ts'
 import { patternNet } from '../core/pattern.ts'
 import type { Net, Spot } from '../core/pattern.ts'
 import type { Finish, Label, Material, Skin } from '../core/types.ts'
+import { linesOf } from './lines.ts'
 
 type Drawn = HTMLCanvasElement
 
@@ -127,7 +128,11 @@ export class Surface {
       o.emissionColor = [1, 1, 1]
     }
     this.setPattern(m, spot)
-    const k = m.finishDepth * 2
+    // Lines too fine to be seen spread the light to both sides of them. That is what makes metal look brushed or turned
+    const lines = linesOf(m)
+    o.specularRoughnessAnisotropy = lines ? 0.6 + 0.35 * (lines === 'around' ? m.pattern!.amount : m.finishDepth) : 0
+    o.specularAnisotropyRotation = lines === 'along' && Math.abs(m.finishAngle % 180) !== 90 ? Math.PI / 2 : 0
+    const k = m.finishDepth * (lines === 'along' ? 0.7 : 2)
     // A picture that begins at the top has its map upside down, and the relief leans the other way
     o.normalScale = [k, skin && !skin.bottomUp ? -k : k]
     const ownMap = Boolean(skin || (image && m.mapping === 'uv'))

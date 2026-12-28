@@ -76,8 +76,10 @@ function light(r: Raw, hasImage: (id: string) => boolean): Light {
     imageName: text(r.imageName, ''),
     brightness: num(r.brightness, 1, 0, 1000),
     turn: num(r.turn, 0, -3600, 3600),
-    backdrop: one(r.backdrop, ['color', 'light', 'none'], plain.backdrop),
+    backdrop: one(r.backdrop, ['sweep', 'color', 'light', 'none'], plain.backdrop),
+    ...(typeof r.near === 'number' && r.near > 0 ? { near: num(r.near, 2, 0.6, 50) } : {}),
     backdropColor: color(r.backdropColor, plain.backdropColor),
+    ...(typeof r.gloss === 'number' ? { gloss: num(r.gloss, 0, 0, 1) } : {}),
     // Projects from before there was one had an even backdrop
     fade: num(r.fade, 0, 0, 1),
     shadow: num(r.shadow, plain.shadow, 0, 1),

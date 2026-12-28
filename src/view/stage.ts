@@ -1,22 +1,25 @@
 // The picture. It takes a project and shows it, and keeps everything that didn't change.
-import { GeometryAttribute as Attribute, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, Render, RenderLoop, Texture } from '@meimu/mutracer'
+import { GeometryAttribute as Attribute, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, RectLight, Render, RenderLoop, Texture } from '@meimu/mutracer'
 import type { RenderLoopStatus } from '@meimu/mutracer'
 import { fieldOfView, focusDistance, seeing, sensorHeight, standBack } from '../core/camera.ts'
 import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
-import { forRenderer, paintedLight, sameShine } from '../core/light.ts'
+import { forRenderer, paintedLight, panelFor, sameShine } from '../core/light.ts'
+import type { Room } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, scale, sizeOf, sub, transform, transformBox, transformNormal, union } from '../core/math.ts'
+import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, radians, rotation, scale, sizeOf, sub, middle as middleOf, transform, transformBox, transformNormal, translation, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
+import { isUnder, sideOf, sweepSheet } from '../core/sweep.ts'
 import { lightBehind } from '../core/tone.ts'
 import { isOwnPiece, isPlaced, spotIn } from '../core/pattern.ts'
 import type { Spot } from '../core/pattern.ts'
 import { lightOf, lookOf } from '../core/project.ts'
-import type { Grade, Label, Light, Mat4, Material, Part, Project } from '../core/types.ts'
+import type { Grade, Label, Light, Mat4, Material, Part, Project, Vec3 } from '../core/types.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
 import { ShiftCamera } from './lens.ts'
+import { linesAlong, linesOf } from './lines.ts'
 import { Surface, labelSurface } from './surface.ts'
 
 declare global {
@@ -82,7 +85,7 @@ export class Stage {
   readonly engine: Engine
   readonly loop: RenderLoop
   private readonly library: Library
-  private readonly scene = { meshes: [] as Mesh[], lights: [] as EnvironmentLight[], background: [0, 0, 0, 0] as [number, number, number, number] | undefined }
+  private readonly scene = { meshes: [] as Mesh[], lights: [] as (EnvironmentLight | RectLight)[], background: [0, 0, 0, 0] as [number, number, number, number] | undefined }
   private readonly camera = new ShiftCamera({ projection: 'perspective' })
   private readonly geometries = new Map<string, Geometry>()
   private readonly surfaces = new Map<string, Surface>()
@@ -90,6 +93,10 @@ export class Stage {
   private readonly labels = new Map<string, ShownLabel>()
   private readonly trying = new Surface()
   private readonly floor: Mesh
+  private readonly sheet: Mesh
+  private readonly paper = new OpenPBRMaterial()
+  /** The lamps that hang in the room, with what each one was made from. */
+  private readonly panels = new Map<string, { light: RectLight; key: string }>()
   private lit: { light: Light; quick: boolean; size: number; under: LightPicture | undefined } | null = null
   private wanted: { project: Project; passing: Passing } | null = null
   private taking = false
@@ -111,6 +118,9 @@ export class Stage {
     new Moves(this.engine, this.loop)
     const floorMaterial = new OpenPBRMaterial({ shadowCatcher: true, baseColor: [0.5, 0.5, 0.5], specularRoughness: 1 })
     this.floor = new Mesh(plane(), floorMaterial)
+    const s = sweepSheet()
+    this.sheet = new Mesh(new Geometry({ position: new Attribute(s.positions, 3), normal: new Attribute(s.normals, 3), indices: new Attribute(s.indices, 1) }), this.paper)
+    this.paper.doubleSided = true
   }
 
   /** Starts the graphics card, and then the picture. */
@@ -164,19 +174,23 @@ export class Stage {
     this.passing = passing
     this.showParts(project, passing)
     this.showLabels(project)
-    this.showLight(lightOf(project), passing.quick ?? false, project.grade.bloom)
+    this.showLight(project, passing.quick ?? false)
     this.showCamera(project)
   }
 
-  private geometry(id: string): Geometry | null {
-    const s = this.library.shape(id)
+  /** Metal with fine lines needs to know which way they run at each point, so its shape carries that along. */
+  private geometry(part: Part, m: Material): { geometry: Geometry; key: string } | null {
+    const s = this.library.shape(part.shape)
     if (!s || s.indices.length === 0) return null
-    let g = this.geometries.get(id)
-    if (!g) {
-      g = toGeometry(s)
-      this.geometries.set(id, g)
+    const lines = linesOf(m)
+    const spot = lines === 'around' ? this.spot(m, part) : undefined
+    const key = [part.shape, lines, ...(spot ? [...spot.along, ...spot.middle].map((x) => x.toFixed(4)) : [])].join()
+    let geometry = this.geometries.get(key)
+    if (!geometry) {
+      geometry = toGeometry(s, lines ? linesAlong(s, spot && { along: spot.along, middle: spot.middle.map((x, i) => x / spot.size[i]!) as Vec3 }) : null)
+      this.geometries.set(key, geometry)
     }
-    return g
+    return { geometry, key }
   }
 
   /** One for every material. A pattern that has a place in the part, such as rings around its middle, needs more of them. */
@@ -209,18 +223,19 @@ export class Stage {
     const meshes: Mesh[] = []
     this.bounds = emptyBox()
     for (const part of Object.values(p.parts)) {
-      const geometry = this.geometry(part.shape)
       const material = p.materials[look.assign[part.id] ?? '']
-      if (!geometry || !material) continue
+      const made = material && this.geometry(part, tried.has(part.id) ? passing.trying!.material : material)
+      if (!made) continue
+      const { geometry, key: shape } = made
       const surface = tried.has(part.id) ? this.trying : this.surface(material, part, used)
       let shown = this.parts.get(part.id)
       if (!shown) {
-        shown = { mesh: new Mesh(geometry, surface.material), shape: part.shape }
+        shown = { mesh: new Mesh(geometry, surface.material), shape }
         this.parts.set(part.id, shown)
       }
-      if (shown.shape !== part.shape) {
+      if (shown.shape !== shape) {
         shown.mesh.geometry = geometry
-        shown.shape = part.shape
+        shown.shape = shape
       }
       if (shown.mesh.materials[0] !== surface.material) shown.mesh.materials = [surface.material]
       const moved = passing.moved?.get(part.id)
@@ -235,7 +250,7 @@ export class Stage {
       const material = p.materials[key.split(',')[0]!]
       if (!used.has(key) && !(material && !material.pattern)) this.surfaces.delete(key)
     }
-    for (const id of this.geometries.keys()) if (!this.library.shape(id)) this.geometries.delete(id)
+    for (const key of this.geometries.keys()) if (!this.library.shape(key.split(',')[0]!)) this.geometries.delete(key)
     this.pending = meshes
   }
 
@@ -271,7 +286,10 @@ export class Stage {
     const kept = new Set(p.labels.map((l) => l.id))
     for (const id of this.labels.keys()) if (!kept.has(id)) this.labels.delete(id)
     const light = lightOf(p)
-    if (light.shadow > 0 && light.backdrop !== 'light' && !isEmpty(this.bounds)) {
+    if (this.hasSweep(p)) {
+      this.showSweep(p)
+      meshes.push(this.sheet)
+    } else if (light.shadow > 0 && light.backdrop !== 'light' && !isEmpty(this.bounds)) {
       // So large that its far edge, a line that nobody wants to see, is nearly at the horizon
       const size = diagonal(this.bounds) * 200
       setMatrix(this.floor, [size, 0, 0, 0, 0, 1, 0, 0, 0, 0, size, 0, (this.bounds.min[0] + this.bounds.max[0]) / 2, this.floorHeight(p) - size * 2e-7, (this.bounds.min[2] + this.bounds.max[2]) / 2, 1])
@@ -279,6 +297,34 @@ export class Stage {
     }
     const now = this.scene.meshes
     if (now.length !== meshes.length || meshes.some((m, i) => m !== now[i])) this.scene.meshes = meshes
+  }
+
+  /** From below one would only see the back of the paper, and a picture that can be seen through has none. */
+  private hasSweep(p: Project): boolean {
+    return lightOf(p).backdrop === 'sweep' && !this.passing.clear && !isEmpty(this.bounds) && !isUnder(p.camera, this.floorHeight(p))
+  }
+
+  private showSweep(p: Project): void {
+    const light = lightOf(p)
+    const { middle, size } = this.room(p)
+    const gloss = light.gloss ?? 0
+    const o = this.paper
+    o.baseColor = linear(light.backdropColor)
+    o.specularRoughness = gloss > 0 ? 0.5 * (1 - gloss) ** 1.5 + 0.02 : 0.9
+    o.specularWeight = gloss > 0 ? 1 : 0.4
+    const turned = multiply(rotation([0, 1, 0], sideOf(p.camera)), [size, 0, 0, 0, 0, size, 0, 0, 0, 0, size, 0, 0, 0, 0, 1])
+    setMatrix(this.sheet, multiply(translation([middle[0], this.floorHeight(p) - size * 2e-6, middle[2]]), turned))
+  }
+
+  /** The product as it stands when nothing moves and nothing is hidden, so that the lamps stay where they are. */
+  private room(p: Project): Room & { size: number } {
+    let all = emptyBox()
+    for (const part of Object.values(p.parts)) {
+      const s = this.library.shape(part.shape)
+      if (s) all = union(all, transformBox(part.matrix, s.box))
+    }
+    const size = isEmpty(all) ? 1 : diagonal(all)
+    return { middle: isEmpty(all) ? [0, 0, 0] : middleOf(all), size, away: size * (lightOf(p).near ?? 0) }
   }
 
   /** The product stands still while its parts move in the film, so the floor doesn't follow them. */
@@ -301,7 +347,9 @@ export class Stage {
     return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })
   }
 
-  private showLight(light: Light, quick: boolean, bloom: number): void {
+  private showLight(p: Project, quick: boolean): void {
+    const light = lightOf(p)
+    const { bloom } = p.grade
     const under = light.image ? this.library.lightPicture(light.image) : undefined
     const size = quick ? 512 : this.pictureWidth
     const last = this.lit
@@ -312,12 +360,14 @@ export class Stage {
       last.under === under &&
       sameShine(last.light, light)
     if (!same) {
-      const painted = forRenderer(paintedLight(light, size, size / 2, under))
+      const painted = forRenderer(paintedLight(light.near ? { ...light, lamps: [] } : light, size, size / 2, under))
       const map = new Texture({ data: painted.data, width: painted.width, height: painted.height })
-      if (this.scene.lights[0]) this.scene.lights[0].map = map
-      else this.scene.lights = [new EnvironmentLight({ map })]
+      if (this.surroundings) this.surroundings.map = map
+      else this.surroundings = new EnvironmentLight({ map })
     }
-    setMatrix(this.scene.lights[0]!, rotation([0, 1, 0], this.passing.turned ?? 0))
+    setMatrix(this.surroundings!, rotation([0, 1, 0], this.passing.turned ?? 0))
+    const lights = [this.surroundings!, ...this.showPanels(p)]
+    if (lights.length !== this.scene.lights.length || lights.some((l, i) => l !== this.scene.lights[i])) this.scene.lights = lights
     this.lit = { light, quick, size, under }
     const display = this.engine.display
     const tone = TONES[light.tone]
@@ -334,6 +384,39 @@ export class Stage {
     if (behind?.join() !== this.scene.background?.join()) this.scene.background = behind
     this.showFinish(light, bloom)
   }
+
+  private surroundings: EnvironmentLight | null = null
+
+  private showPanels(p: Project): RectLight[] {
+    const light = lightOf(p)
+    if (!light.near) {
+      this.panels.clear()
+      return []
+    }
+    const room = this.room(p)
+    const turn = rotation([0, 1, 0], this.passing.turned ?? 0, room.middle)
+    const on = light.lamps.filter((l) => l.on && l.power > 0)
+    for (const id of this.panels.keys()) if (!on.some((l) => l.id === id)) this.panels.delete(id)
+    return on.map((l) => {
+      const key = JSON.stringify([{ ...l, name: '' }, room.middle, room.away])
+      let shown = this.panels.get(l.id)
+      if (shown?.key !== key) {
+        const panel = panelFor(l, room)
+        const map = new Texture({ data: panel.glow, width: 64, height: 64 })
+        const made = shown?.light ?? new RectLight()
+        made.size = panel.size
+        made.color = panel.color
+        made.texture = map
+        shown = { light: made, key }
+        this.panels.set(l.id, shown)
+        this.places.set(l.id, panel.matrix)
+      }
+      setMatrix(shown.light, multiply(turn, this.places.get(l.id)!))
+      return shown.light
+    })
+  }
+
+  private readonly places = new Map<string, Mat4>()
 
   /** What only needs the picture put together again: the shadow, the bloom and how the backdrop fades. */
   private showFinish(light: Light, bloom: number): void {
@@ -536,12 +619,13 @@ export function snap(px: Uint8ClampedArray, width: number, [r, g, b]: [number, n
   }
 }
 
-function toGeometry(s: Shape): Geometry {
+function toGeometry(s: Shape, tangents?: Float32Array | null): Geometry {
   return new Geometry({
     position: new Attribute(s.positions, 3),
     normal: new Attribute(s.normals, 3),
     indices: new Attribute(s.indices, 1),
     ...(s.uvs ? { uv: new Attribute(s.uvs, 2) } : {}),
+    ...(tangents ? { tangent: new Attribute(tangents, 4) } : {}),
   })
 }
 
@@ -554,7 +638,7 @@ function plane(): Geometry {
   })
 }
 
-function setMatrix(it: Mesh | EnvironmentLight, m: Mat4): void {
+function setMatrix(it: Mesh | EnvironmentLight | RectLight, m: Mat4): void {
   const t = it.transform as unknown as number[]
   for (let i = 0; i < 16; i++) t[i] = m[i]!
 }

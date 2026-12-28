@@ -220,7 +220,7 @@ function Lamps() {
         <header>
           <h2>Backdrop</h2>
         </header>
-        <Choice label="Backdrop" value={light.backdrop} options={[['color', 'Colour'], ['light', 'The light'], ['none', 'Nothing']]} onChange={(backdrop) => s.change(edit.changeLight(p, { backdrop }))} />
+        <Choice label="Backdrop" value={light.backdrop} options={[['sweep', 'Paper sweep'], ['color', 'Colour'], ['light', 'The light'], ['none', 'Nothing']]} onChange={(backdrop) => s.change(edit.changeLight(p, { backdrop }))} />
         {light.backdrop === 'color' && <ColorField label="Colour" value={light.backdropColor} onInput={(backdropColor) => set({ backdropColor })} />}
         {light.backdrop === 'color' && !s.theStage()?.withoutFilter && <Slider label="Fade" value={light.fade} min={0} max={1} hint="Darker away from the product, as on a studio wall" onInput={(fade) => set({ fade })} />}
         {light.backdrop !== 'light' && <Slider label="Shadow" value={light.shadow} min={0} max={1} hint="The shadow on the floor" onInput={(shadow) => set({ shadow })} />}
