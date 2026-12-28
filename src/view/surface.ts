@@ -81,12 +81,40 @@ function finishMaps(m: Material, image: ImageBitmap | undefined): Maps {
 /** The photographs begin at the top, and their relief leans the way that glTF has it. */
 const UPWARDS: Skin = { bottomUp: true }
 function scanMaps(m: Material, from: Pictures): Maps {
+  const across = Math.abs(m.finishAngle % 180) === 90
   const get = (what: string, kind: 'color' | 'data'): Texture | undefined => {
     const image = from.scan(`${m.scan}-${what}`)
-    return image && texture(image, kind, UPWARDS)
+    return image && texture(across ? turned(image, what === 'relief') : image, kind, UPWARDS)
   }
   const { deep } = SCANNED[m.scan!]!
   return { color: get('color', 'color'), normal: get('relief', 'data'), rough: get('rough', 'data'), ...(m.raised && hasHeights(m.scan) ? { height: get('height', 'data'), relief: deep / m.finishSize } : {}) }
+}
+
+const quarter = new WeakMap<ImageBitmap, Drawn>()
+/** A photograph turned by a quarter, for wood that runs upwards. What leaned to the top of a relief then leans to the right. */
+function turned(image: ImageBitmap, relief: boolean): Drawn {
+  let found = quarter.get(image)
+  if (!found) {
+    found = document.createElement('canvas')
+    found.width = image.height
+    found.height = image.width
+    const g = found.getContext('2d', { willReadFrequently: relief })!
+    g.translate(image.height, 0)
+    g.rotate(Math.PI / 2)
+    g.drawImage(image, 0, 0)
+    if (relief) {
+      const px = g.getImageData(0, 0, found.width, found.height)
+      const d = px.data
+      for (let i = 0; i < d.length; i += 4) {
+        const right = d[i]!
+        d[i] = d[i + 1]!
+        d[i + 1] = 255 - right
+      }
+      g.putImageData(px, 0, 0)
+    }
+    quarter.set(image, found)
+  }
+  return found
 }
 
 const worn = new Map<string, Drawn>()

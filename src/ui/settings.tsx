@@ -304,6 +304,14 @@ function LightSettings() {
         <Slider label="Exposure" value={l.exposure} min={-4} max={4} unit="EV" step={0.05} onInput={(exposure) => set({ exposure })} />
         <Select label="Bright parts" value={l.tone} options={TONES} onChange={(tone) => set({ tone })} />
       </Section>
+      <Section title="Lamps">
+        <Choice label="Where they are" value={l.near ? 'near' : 'far'} options={[['far', 'Far away'], ['near', 'In the room']]} onChange={(at) => set({ near: at === 'near' ? 1.8 : undefined })} />
+        {l.near ? (
+          <Slider label="Distance" value={l.near} min={0.8} max={8} curve={2} hint="Counted in sizes of the product. Close lamps are brighter on the side that faces them, as in a real studio" onInput={(near) => set({ near })} {...QUICK} />
+        ) : (
+          <p class="quiet">They light everything evenly, like the sky.</p>
+        )}
+      </Section>
       <Section title="Light all around">
         <Slider label="Power" value={l.ambient} min={0} max={3} curve={2} onInput={(ambient) => set({ ambient })} {...QUICK} />
         <ColorField label="From above" value={l.sky} onInput={(sky) => set({ sky })} />

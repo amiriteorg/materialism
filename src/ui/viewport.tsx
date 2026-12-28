@@ -1,7 +1,7 @@
 import { effect, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
 import { eyeFor, focusDistance, lookAt, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
-import { lampFor } from '../core/light.ts'
+import { lampFor, nearLampFor } from '../core/light.ts'
 import { diagonal, distance, multiply, transform } from '../core/math.ts'
 import { pick } from '../core/pick.ts'
 import type { Hit } from '../core/pick.ts'
@@ -204,8 +204,11 @@ export function Viewport() {
     }
     const lampDrag = (hit: Hit): void => {
       const lamp = s.picked.value
-      const camera = s.project.value.camera
-      if (lamp?.kind === 'lamp') s.change(edit.changeLamp(s.project.value, lamp.id, lampFor(eyeFor(camera, hit.point), hit.point, hit.normal)), 'lamp')
+      const p = s.project.value
+      if (lamp?.kind !== 'lamp') return
+      const eye = eyeFor(p.camera, hit.point)
+      const room = s.currentLight.value.near ? s.theStage()?.room(p) : undefined
+      s.change(edit.changeLamp(p, lamp.id, room ? nearLampFor(eye, hit.point, hit.normal, room) : lampFor(eye, hit.point, hit.normal)), 'lamp')
     }
     let lampMove = false
     const move = (e: PointerEvent): void => {

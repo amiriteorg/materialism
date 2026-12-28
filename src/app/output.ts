@@ -75,7 +75,7 @@ export function savePicture(quality: Quality): Promise<void> {
   const { project: p, passing } = s.shown.value
   const look = edit.lookOf(p)
   return run('Making the picture', async (signal, onProgress) => {
-    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), signal, onProgress }, { ...passing, trying: null, quick: false })
+    const blob = await s.theStage()!.take(p, { ...jobFor(p.picture, QUALITY[quality].samples), gathers: quality === 'best', signal, onProgress }, { ...passing, trying: null, quick: false })
     s.give(await dressed(blob, p.picture), `${p.name} - ${look.name}.${ENDINGS[p.picture.format]}`)
     s.say('The picture is in your downloads')
   })
@@ -88,7 +88,7 @@ export function saveAll(quality: Quality, looks: string[], shots: string[]): Pro
   return run(`Making ${list.length} pictures`, async (signal, onProgress, preview) => {
     const files: Record<string, [Uint8Array, { level: 0 }]> = {}
     await s.theStage()!.takeMany(
-      { ...jobFor(p.picture, QUALITY[quality].samples), signal, onProgress },
+      { ...jobFor(p.picture, QUALITY[quality].samples), gathers: quality === 'best', signal, onProgress },
       list.length,
       (i) => ({ project: { ...p, look: list[i]!.look, light: list[i]!.shot.light, camera: list[i]!.shot.camera }, passing: {} }),
       async (blob, i) => {
@@ -242,7 +242,7 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
       language: navigator.language,
       ...size,
       background: transparent || light.backdrop !== 'color' ? null : gradeColor(light.backdropColor, p.grade),
-      soft: transparent || light.backdrop !== 'light',
+      soft: transparent || (light.backdrop !== 'light' && light.backdrop !== 'sweep'),
       steps: way.steps,
       rows,
       type,

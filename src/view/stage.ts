@@ -1,6 +1,6 @@
 // The picture. It takes a project and shows it, and keeps everything that didn't change.
 import { GeometryAttribute as Attribute, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, RectLight, Render, RenderLoop, Texture } from '@meimu/mutracer'
-import type { RenderLoopStatus } from '@meimu/mutracer'
+import type { CausticSettings, RenderLoopStatus } from '@meimu/mutracer'
 import { fieldOfView, focusDistance, seeing, sensorHeight, standBack } from '../core/camera.ts'
 import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
@@ -58,6 +58,8 @@ export interface PictureJob {
   type: 'image/png' | 'image/jpeg' | 'image/webp'
   /** For JPEG and WebP, 0 to 1. */
   quality?: number
+  /** Follows the light that glass and polished metal gather into bright lines. Takes longer. */
+  gathers?: boolean
   /** Shows this many times more than the picture, with the picture in the middle. */
   around?: number
   onProgress?: (done: number) => void
@@ -319,8 +321,8 @@ export class Stage {
     setMatrix(this.sheet, multiply(translation([middle[0], this.floorHeight(p) - size * 2e-6, middle[2]]), turned))
   }
 
-  /** The product as it stands when nothing moves and nothing is hidden, so that the lamps stay where they are. */
-  private room(p: Project): Room & { size: number } {
+  /** Where lamps hang that are in the room. It is the product as it stands when nothing moves and nothing is hidden, so that they stay where they are. */
+  room(p: Project): Room & { size: number } {
     let all = emptyBox()
     for (const part of Object.values(p.parts)) {
       const s = this.library.shape(part.shape)
@@ -537,6 +539,7 @@ export class Stage {
         const { project, passing } = at(i)
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
+        if (job.gathers && !this.withoutFilter) render.caustics = gathering(project)
         // A photographed material that nothing has shown yet is only fetched now
         await this.library.ready()
         put()
@@ -615,6 +618,20 @@ async function finish(blob: Blob, job: PictureJob, light: Light, grade: Grade, g
     }
   }
   return canvas.convertToBlob({ type: job.type, quality: job.quality ?? 0.94 })
+}
+
+/**
+ * What follows light through clear glass, and off polished metal, to the bright lines on the table. Rays from the camera hardly
+ * ever find those ways. Only what is smooth makes such lines, and nothing is lost when a product has none of it.
+ */
+function gathering(p: Project): CausticSettings | undefined {
+  const look = lookOf(p)
+  const used = new Set(Object.keys(p.parts).filter((id) => !look.hidden.includes(id)).map((id) => look.assign[id]))
+  const clear = Object.values(p.materials).some((m) => used.has(m.id) && m.clear > 0.5 && m.rough <= 0.1 && !m.pattern)
+  if (!clear) return undefined
+  // The quicker way knows only a perfect lens
+  const o = p.camera.optics
+  return { photonMapping: true, lightTracing: !o || (o.bend === 0 && p.camera.fstop === 0) }
 }
 
 /** At the very edge of the picture the filter can be off by a few steps, so that row gets more leeway. */

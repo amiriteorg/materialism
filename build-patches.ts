@@ -72,8 +72,9 @@ const PATCHES: Patch[] = [
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/sampleMaterial\.wgsl\.js$/,
-    why: 'The same.',
+    why: 'The same. And light that goes on from a surface starts as far from it as light that goes to a lamp. Half a micrometre is nothing for a balcony of three metres: it hit the same surface again, and an even wall got stripes.',
     replace: [
+      ['(*path).ray.o=(*si).position+EPS*cT;\n', '(*path).ray.o=ui((*si).position,(*si).faceNormal,cT);\n'],
       ['(*path).isNextRefraction=isNextRefraction;', '(*path).isNextRefraction=isNextRefraction;\n(*path).hasBounced=(*path).hasBounced|!isNextRefraction;'],
       ['(*path).isNextRefraction=false;', '(*path).isNextRefraction=false;\n(*path).hasBounced=true;'],
       ['if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)){', 'if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)&!(*path).hasBounced){'],
@@ -85,6 +86,7 @@ const PATCHES: Patch[] = [
     replace: [
       ['if(sampleIgnored){\nreturn;\n}', 'if(sampleIgnored&&(*path).fromEye){\nreturn;\n}'],
       ['let hL=cm(3u)<(*ma).alpha;', 'let hL=true;'],
+      ['(*path).ray.o=(*si).position+(*path).ray.d*EPS;', '(*path).ray.o=ui((*si).position,(*si).faceNormal,(*path).ray.d);'],
       ['*depth=*depth+1;\n}', 'if(!sampleIgnored){*depth=*depth+1;}\n}'],
       ['if((*path).isNextRefraction){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ=', 'if((*path).isNextRefraction&&!(*path).hasBounced){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ='],
       ['fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv', `${LENS}fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv`],
@@ -161,6 +163,11 @@ film=clamp(film+mix(vec3f(same),own,0.3)*grain*0.42*clamp(whole.y/lensParams.z/9
 output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
       ],
     ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/materialGraph\/slotSources\.js$/,
+    why: 'Materials with the same picture share it on the graphics card. Ten boards of one veneer took the place of thirty pictures, and then all of them were made smaller.',
+    replace: [['images.has(texture.image) ? texture.image : texture', 'texture.image']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPURayTraceOutput\.js$/,
