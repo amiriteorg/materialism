@@ -762,7 +762,9 @@ export async function lightFrom(file: File): Promise<void> {
   const image = await addImage(file)
   const bitmap = bitmaps.get(image)
   if (bitmap && !lightPictures.has(image)) lightPictures.set(image, fromBitmap(bitmap))
-  change(edit.changeLight(project.value, { image, imageName: file.name, brightness: 1, ambient: 0, lamps: [], name: file.name.replace(/\.[^.]+$/, '') }))
+  // Paper would stand in front of everything behind the product, and a light picture shines from all sides
+  const backdrop = currentLight.value.backdrop === 'sweep' ? 'color' : currentLight.value.backdrop
+  change(edit.changeLight(project.value, { image, imageName: file.name, brightness: 1, ambient: 0, lamps: [], backdrop, near: undefined, name: file.name.replace(/\.[^.]+$/, '') }))
   mode.value = 'light'
   arrived.value++
 }

@@ -4,13 +4,13 @@ import type { CausticSettings, RenderLoopStatus } from '@meimu/mutracer'
 import { fieldOfView, focusDistance, seeing, sensorHeight, standBack } from '../core/camera.ts'
 import { decalFrame, makeDecal } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
-import { forRenderer, paintedLight, panelFor, sameShine } from '../core/light.ts'
+import { NEAR, forRenderer, paintedLight, panelFor, sameShine } from '../core/light.ts'
 import type { Room } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
-import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, normalize, radians, rotation, scale, sizeOf, sub, middle as middleOf, transform, transformBox, transformNormal, translation, union } from '../core/math.ts'
+import { add, degrees, diagonal, distance, emptyBox, identity, invert, isEmpty, multiply, normalize, radians, rotation, scale, sizeOf, sub, middle as middleOf, transform, transformBox, transformNormal, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
-import { isUnder, sideOf, sweepSheet } from '../core/sweep.ts'
+import { isUnder, sheetMatrix, sideOf, sweepSheet } from '../core/sweep.ts'
 import { lightBehind } from '../core/tone.ts'
 import { isOwnPiece, isPlaced, spotIn } from '../core/pattern.ts'
 import type { Spot } from '../core/pattern.ts'
@@ -319,14 +319,19 @@ export class Stage {
 
   private showSweep(p: Project): void {
     const light = lightOf(p)
-    const { middle, size } = this.room(p)
     const gloss = light.gloss ?? 0
     const o = this.paper
     o.baseColor = linear(light.backdropColor)
     o.specularRoughness = gloss > 0 ? 0.5 * (1 - gloss) ** 1.5 + 0.02 : 0.9
     o.specularWeight = gloss > 0 ? 1 : 0.4
-    const turned = multiply(rotation([0, 1, 0], sideOf(p.camera)), [size, 0, 0, 0, 0, size, 0, 0, 0, 0, size, 0, 0, 0, 0, 1])
-    setMatrix(this.sheet, multiply(translation([middle[0], this.floorHeight(p) - size * 2e-6, middle[2]]), turned))
+    setMatrix(this.sheet, this.paperAt(p)!)
+  }
+
+  /** Where the sheet of paper lies, or nothing when there is none. Lamps that hang further away push its wall back, so that they stay in front of it. */
+  paperAt(p: Project): Mat4 | null {
+    if (!this.hasSweep(p)) return null
+    const { middle, size } = this.room(p)
+    return sheetMatrix([middle[0], this.floorHeight(p) - size * 2e-6, middle[2]], size * Math.max(1, (lightOf(p).near ?? 0) / NEAR), sideOf(p.camera))
   }
 
   /** Where lamps hang that are in the room. It is the product as it stands when nothing moves and nothing is hidden, so that they stay where they are. */

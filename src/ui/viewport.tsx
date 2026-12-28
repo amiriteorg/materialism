@@ -1,11 +1,12 @@
 import { effect, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
 import { eyeFor, focusDistance, lookAt, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
-import { lampFor, nearLampFor } from '../core/light.ts'
-import { diagonal, distance, multiply, transform } from '../core/math.ts'
+import { lampFor, nearLampFor, toDirection } from '../core/light.ts'
+import { add, diagonal, distance, multiply, scale, transform } from '../core/math.ts'
 import { pick } from '../core/pick.ts'
 import type { Hit } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
+import { paperHides } from '../core/sweep.ts'
 import type { Vec3 } from '../core/types.ts'
 import * as s from '../app/store.ts'
 import type { Tool } from '../app/store.ts'
@@ -202,13 +203,21 @@ export function Viewport() {
       last = { x: e.clientX, y: e.clientY }
       down = { x: e.clientX, y: e.clientY, moved: touches.size > 1, pan: e.button === 2 || e.button === 1 || e.shiftKey, id: e.pointerId }
     }
-    const lampDrag = (hit: Hit): void => {
+    /** Hangs the lamp where the spot shows it. With `tell` it says why, when it can't. */
+    const lampDrag = (hit: Hit, tell = false): void => {
       const lamp = s.picked.value
       const p = s.project.value
       if (lamp?.kind !== 'lamp') return
       const eye = eyeFor(p.camera, hit.point)
       const room = s.currentLight.value.near ? s.theStage()?.room(p) : undefined
-      s.change(edit.changeLamp(p, lamp.id, room ? nearLampFor(eye, hit.point, hit.normal, room) : lampFor(eye, hit.point, hit.normal)), 'lamp')
+      const at = room ? nearLampFor(eye, hit.point, hit.normal, room) : lampFor(eye, hit.point, hit.normal)
+      const paper = s.theStage()?.paperAt(p)
+      const way = toDirection(at.turn, at.height)
+      if (paper && paperHides(paper, hit.point, room ? add(room.middle, scale(way, room.away)) : way, !room)) {
+        if (tell) s.say('That spot mirrors the paper, which hides a lamp there. Look from lower down, or do without paper.', false, { name: 'One colour as backdrop', run: () => s.change(edit.changeLamp(edit.changeLight(s.project.value, { backdrop: 'color' }), lamp.id, at)) })
+        return
+      }
+      s.change(edit.changeLamp(p, lamp.id, at), 'lamp')
     }
     let lampMove = false
     const move = (e: PointerEvent): void => {
@@ -282,7 +291,7 @@ export function Viewport() {
       const hit = hitAt(e.clientX, e.clientY)
       const p = s.project.value
       if (s.aim.value === 'lamp' && hit) {
-        lampDrag(hit)
+        lampDrag(hit, true)
         s.rest()
         return
       }

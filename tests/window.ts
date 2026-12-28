@@ -562,6 +562,9 @@ const jobs: [string, () => Promise<void>][] = [
       await sampleAgain()
       await mode('Light')
       await button('Rim light').click()
+      // The job "room" does the same with lamps that hang close by
+      await page.getByRole('radio', { name: 'Far away' }).click()
+      assert.equal(await store('return s.currentLight.value.backdrop'), 'color', 'paper would stand in front of lamps that are far behind it')
       await settle()
       await button('Add a lamp').click()
       await slide('Power', '0')
@@ -645,6 +648,7 @@ const jobs: [string, () => Promise<void>][] = [
         bright.push(await store<number>('return s.currentLight.value.exposure'))
       }
       assert.ok(Math.abs(bright[0]! - bright[1]!) < 0.15 && Math.abs(bright[0]!) < 1, `measured from +3 and from -2 stops: ${bright.join(' and ')}`)
+      await button('All').click()
     },
   ],
   [
@@ -825,7 +829,8 @@ const jobs: [string, () => Promise<void>][] = [
       await button('Lenses and film').click()
       await button('Perfect lens').click()
       assert.equal(await store('return s.project.value.camera.optics'), undefined)
-      for (let i = 0; i < 4; i++) await button('Undo').click()
+      // Three choices are three steps. Moving the camera isn't one
+      for (let i = 0; i < 3; i++) await button('Undo').click()
       assert.deepEqual(await store('return s.project.value.camera'), before, 'undo brings the first camera back')
       await button('Views').click()
     },
@@ -902,10 +907,31 @@ const jobs: [string, () => Promise<void>][] = [
       await shot('15-room')
       assert.ok(close > far * 1.1, `the paper is ${close} times as bright on the left with a close lamp, and ${far} times with a far one`)
       // Aimed at a spot, it is mirrored there although it hangs close by
-      await slide('Distance', '1.5')
-      await button('Add a lamp').click()
       const spot = await find('Case')
+      const where = (): Promise<{ turn: number; height: number }> => store('const l = s.currentLight.value.lamps.at(-1); return { turn: l.turn, height: l.height }')
+      await slide('Distance', '4')
+      await button('Add a lamp').click()
+      // From above the front mirrors the paper. A lamp this far away would hang under the floor, and the program says so
+      const first = await where()
       await page.mouse.click(...spot)
+      assert.deepEqual(await where(), first, 'a lamp must not go where the paper hides it')
+      await button('One colour as backdrop').click()
+      assert.notDeepEqual(await where(), first)
+      assert.equal(await store('return s.currentLight.value.backdrop'), 'color')
+      await button('Undo').click()
+      assert.deepEqual(await where(), first)
+      // Closer by it is above the floor
+      const row = page.locator('.parts').getByRole('button', { name: 'Lamp', exact: true })
+      await row.click()
+      await slide('Distance', '1.5')
+      await row.click()
+      await slide('Power', '60')
+      await settle(60)
+      const unlit = (await measure(await seen(), await around(spot))).color[1]
+      await page.mouse.click(...spot)
+      await settle(60)
+      const lit = (await measure(await seen(), await around(spot))).color[1]
+      assert.ok(lit > unlit * 1.2, `it has to get bright where the click was, ${unlit} and ${lit}`)
       const angle = await store<number>(`
         return Promise.all([import('/src/core/light.ts'), import('/src/core/camera.ts'), import('/src/core/pick.ts'), import('/src/core/math.ts')]).then(([l, c, k, m]) => {
           const v = s.project.value; const b = document.querySelector('.sheet').getBoundingClientRect()
@@ -1130,7 +1156,7 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok(product.some((c) => c.slice(0, 3).some((x, i) => Math.abs(x - WALL[i]!) > 20)), 'the product has to be in the picture')
       // A backdrop that shows the light mustn't come back in a see-through picture
       await mode('Light')
-      await page.getByLabel('Backdrop').selectOption('light')
+      await page.getByRole('combobox', { name: 'Backdrop' }).selectOption('light')
       await button('Render').click()
       await button('Web').click()
       await page.getByRole('switch', { name: /See-through/ }).check()
@@ -1675,6 +1701,7 @@ const jobs: [string, () => Promise<void>][] = [
         await mode('Light')
         await give(() => button('Light picture from a file').click(), [text(name, bytes, name.endsWith('png') ? 'image/png' : 'application/octet-stream')])
         await page.waitForFunction((n) => (document.querySelector('.settings')?.textContent ?? '').includes(n), name, { timeout: 30000 })
+        assert.equal(await store('return s.currentLight.value.backdrop'), 'color', 'paper would stand in front of what shines from behind')
         // One edge of the block in the middle, so that one side looks to the left and the other to the right
         await store(`return import('/src/core/project.ts').then((e) => { const b = s.bounds.value; const m = b.max.map((x, i) => (x + b.min[i]) / 2); const p = e.changeLight(s.project.value, { tone: 'true', shadow: 0 }); s.change({ ...p, camera: { ...p.camera, position: [m[0] + 250, m[1] + 30, m[2] + 250], target: [b.max[0], m[1], b.max[2]], lens: 85 } }) })`)
         await settle(40)

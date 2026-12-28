@@ -29,6 +29,9 @@ export function lampFor(eye: Vec3, spot: Vec3, normal: Vec3): { turn: number; he
   return toAngles(sub(view, scale(n, 2 * dot(view, n))))
 }
 
+/** How far away lamps in the room hang at first, in sizes of the product. The sheet of paper has room for that behind the product. */
+export const NEAR = 1.8
+
 /** Where the lamps hang: around the middle of the product, all as far away. */
 export interface Room {
   middle: Vec3
@@ -276,7 +279,7 @@ export interface Studio {
 const studioOf = (id: string, name: string, place: Place, lamps: () => Lamp[], more: Partial<Light> = {}): Studio => ({ id, name, place, make: () => base(name, lamps(), more) })
 
 /** Lamps that hang around the product, over a sheet of paper. */
-const ROOM: Partial<Light> = { near: 1.8, backdrop: 'sweep', gloss: 0, fade: 0, shadow: 0.8 }
+const ROOM: Partial<Light> = { near: NEAR, backdrop: 'sweep', gloss: 0, fade: 0, shadow: 0.8 }
 
 /** Lights to start from. */
 export const STUDIOS: Studio[] = [

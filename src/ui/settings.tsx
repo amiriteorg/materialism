@@ -5,6 +5,7 @@ import { kelvin } from '../core/color.ts'
 import { nearestAxis } from '../core/film.ts'
 import { NEUTRAL, applyGrade, histogram, isNeutral } from '../core/grade.ts'
 import { newId } from '../core/id.ts'
+import { NEAR } from '../core/light.ts'
 import { FAMILIES, PRESETS } from '../core/materials.ts'
 import { clamp, diagonal, emptyBox, middle, sub, union } from '../core/math.ts'
 import { isDrawn } from '../core/finish.ts'
@@ -306,11 +307,11 @@ function LightSettings() {
         <Select label="Bright parts" value={l.tone} options={TONES} onChange={(tone) => set({ tone })} />
       </Section>
       <Section title="Lamps">
-        <Choice label="Where they are" value={l.near ? 'near' : 'far'} options={[['far', 'Far away'], ['near', 'In the room']]} onChange={(at) => set({ near: at === 'near' ? 1.8 : undefined })} />
+        <Choice label="Where they are" value={l.near ? 'near' : 'far'} options={[['far', 'Far away'], ['near', 'In the room']]} onChange={(at) => set(at === 'near' ? { near: NEAR } : { near: undefined, ...(l.backdrop === 'sweep' ? { backdrop: 'color' } : {}) })} />
         {l.near ? (
           <Slider label="Distance" value={l.near} min={0.8} max={8} curve={2} hint="Counted in sizes of the product. Close lamps are brighter on the side that faces them, as in a real studio" onInput={(near) => set({ near })} {...QUICK} />
         ) : (
-          <p class="quiet">They light everything evenly, like the sky.</p>
+          <p class="quiet">They light everything evenly, like the sky. A paper sweep would stand in front of them, so the backdrop is one colour.</p>
         )}
       </Section>
       <Section title="Light all around">

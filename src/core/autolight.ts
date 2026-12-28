@@ -5,7 +5,7 @@
 import { rayAt } from './camera.ts'
 import { hex, linear } from './color.ts'
 import { newId } from './id.ts'
-import { toAngles } from './light.ts'
+import { NEAR, toAngles } from './light.ts'
 import { add, clamp, degrees, dot, normalize, radians, scale } from './math.ts'
 import { pick } from './pick.ts'
 import type { Target } from './pick.ts'
@@ -61,7 +61,6 @@ export const MOODS: Mood[] = [
 
 /** The two greys that the paper has while the lamps are tried, as shares of the light that it gives back. */
 export const PAPERS = [0.03, 0.75] as const
-const NEAR = 1.8
 
 const brightness = (c: readonly number[]): number => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!
 /** How clearly things are mirrored in it, 0 to 1. */
