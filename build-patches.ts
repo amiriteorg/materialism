@@ -182,6 +182,35 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     ],
   },
   {
+    file: /mutracer\/lib\/Render\.js$/,
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece.',
+    replace: [
+      [
+        'else\n                        await new Promise(resolve => setTimeout(resolve, 0));\n                    if (options.targetBatchTimeMs',
+        'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',
+      ],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WebGLRenderingPipeline\.js$/,
+    why: 'The same: how long the last piece took is what we measured, not the time to the next frame. And several samples at once only where they fit in one piece.',
+    replace: [
+      ['tileRender.nextTile(elapsedTileTime)', 'tileRender.nextTile(renderer.canvas.pieces ? renderer.canvas.pieces.ms : elapsedTileTime)'],
+      ['tile.samplesPerFrame = offlineSamplesPerBatch;', 'tile.samplesPerFrame = renderer.canvas.pieces ? Math.min(offlineSamplesPerBatch, tile.samplesPerFrame) : offlineSamplesPerBatch;'],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/TileRender\.js$/,
+    why: 'The same: pieces start small, because nobody knows yet how fast the card is, and then get the size that fits the time. They started with a million points and changed by a few thousand at a time.',
+    replace: [
+      ['let pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;', 'let pixelsPerTile = gl?.canvas.pieces ? 65536 : gl ? pixelsPerTileEstimate(gl) : 600000;'],
+      [
+        'const error = desiredMsPerTile - msPerTile;',
+        'if (gl?.canvas.pieces) {\n            pixelsPerTile = clamp(pixelsPerTile * clamp(desiredMsPerTile / msPerTile, 0.25, 4), 8192, 1 << 24);\n            return;\n        }\n        const error = desiredMsPerTile - msPerTile;',
+      ],
+    ],
+  },
+  {
     file: /mutracer\/lib\/renderer\/materialGraph\/slotSources\.js$/,
     why: 'Materials with the same picture share it on the graphics card. Ten boards of one veneer took the place of thirty pictures, and then all of them were made smaller.',
     replace: [['images.has(texture.image) ? texture.image : texture', 'texture.image']],
