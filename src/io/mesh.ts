@@ -45,7 +45,7 @@ export async function readScene(file: File, ending: string, beside: Map<string, 
     const { gltf, said, ...read } = await readFile(file, ending, beside, urls, manager)
     // Most readers begin to load their pictures and don't wait for them
     for (let i = 0; i < 600 && loading; i++) await new Promise((done) => setTimeout(done, 50))
-    // three.js makes a part white that has no material, which is what one looks like that somebody painted white
+    // three.js makes a part white that has no material, or only colours at its points, which is what one looks like that somebody painted white
     const all = theirsIn(read.root)
     const named = said ? all.filter(said) : all
     for (const m of all) if (!named.includes(m)) (m as MeshPhysicalMaterial).color.set(PLAIN_GREY)
@@ -112,7 +112,7 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
         described = new Set(Object.keys(materials.materialsInfo))
         loader.setMaterials(materials)
       }
-      return { root: loader.parse(text), unit: 1, up: 'y', said: (m) => described.has(m.name) || m.vertexColors }
+      return { root: loader.parse(text), unit: 1, up: 'y', said: (m) => described.has(m.name) }
     }
     case 'stl': {
       const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js')
@@ -126,7 +126,7 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
     }
     case '3mf': {
       const { ThreeMFLoader } = await import('three/examples/jsm/loaders/3MFLoader.js')
-      return { root: new ThreeMFLoader(manager).parse(buffer), unit: await unitOf3mf(buffer), up: 'z', said: (m) => m.name !== Loader.DEFAULT_MATERIAL_NAME }
+      return { root: new ThreeMFLoader(manager).parse(buffer), unit: await unitOf3mf(buffer), up: 'z', said: (m) => m.name !== Loader.DEFAULT_MATERIAL_NAME && !m.vertexColors }
     }
     case 'fbx': {
       const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')

@@ -241,8 +241,8 @@ function Materials() {
 function Greeting() {
   const g = s.greeting.value
   const guesses = s.guesses.value.length
-  if (!g || (g.lit && guesses === 0)) return null
   const n = Object.keys(s.project.value.parts).length
+  if (!g || n === 0 || (g.lit && guesses === 0)) return null
   const far = trying.value
   // The best one is there already
   const lights = own.value ? own.value.length - 1 : 0
@@ -262,7 +262,7 @@ function Greeting() {
       <h2>{n === 1 ? 'Your part is here' : `Your ${n} parts are here`}</h2>
       {guesses > 0 && (
         <p>
-          {guesses === n ? (n === 1 ? 'Its material is' : 'Their materials are') : guesses === 1 ? 'The material of 1 is' : `The materials of ${guesses} are`} a guess from {n === 1 ? 'its name' : 'their names'}.{' '}
+          {guesses === n ? (n === 1 ? 'Its material is' : 'Their materials are') : guesses === 1 ? 'The material of 1 is' : `The materials of ${guesses} are`} a guess from {guesses === 1 ? 'its name' : 'their names'}.{' '}
           <button type="button" class="text" onClick={likeTheFile}>Use the file's colours</button>
         </p>
       )}

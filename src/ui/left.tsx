@@ -102,7 +102,7 @@ function Branch({ node, depth, find }: { node: Row; depth: number; find: string 
   const hidden = is.includes('hidden')
   const material = look.value
   // A search opens the groups that something was found in, but copies only when it found some of them and not all
-  const found = find !== '' && !(node.copies && below === names.length)
+  const found = below > 0 && find !== '' && !(node.copies && below === names.length)
   const open = found ? turned.value !== find : !shut.value
   const turn = (): void => void (found ? (turned.value = open ? find : '') : (shut.value = open))
   // Copies and the first of them can have the same name
@@ -137,7 +137,8 @@ function Branch({ node, depth, find }: { node: Row; depth: number; find: string 
       </div>
       {open && node.children.length > 0 && (
         <ul>
-          {node.children.map((c) => <Branch node={c} depth={depth + 1} find={find} key={c.id} />)}
+          {/* When only the group itself was found, everything in it belongs to it */}
+          {node.children.map((c) => <Branch node={c} depth={depth + 1} find={below === 0 ? '' : find} key={c.id} />)}
         </ul>
       )}
     </li>

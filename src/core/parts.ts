@@ -25,11 +25,19 @@ export interface Match {
 
 /** An underline counts as a space: some programs write it for one, and so did this one before it kept the names of a GLB file. */
 const tidy = (name: string): string => name.trim().toLowerCase().replace(/[\s_]+/g, ' ')
-const NUMBER = /(?:[.:_-]\d+|\(\d+\)|\sv\d+)$/i
+const NUMBER = /(?:(?<!(?:^|[^a-z])(?:din|iso|en|ansi))[.:_-]\d+|\(\d+\)|\sv\d+)$/i
 /** CAD programs number copies and versions: "Screw.001", "Screw:2", "Screw (3)". */
 export const withoutNumber = (name: string): string => tidy(name.trim().replace(NUMBER, ''))
+/** What a number comes after that is a size or a norm, and not a count: "M3 x 10", "M3x10", "Bolt M4", "DIN 912". */
+const SIZE = /(?:^|[\s_])(?:[a-z]|din|iso|en|ansi)$|\dx$/i
 /** The same for numbers that people write: "Foot 1" and "Foot 2" are both a foot. A name as long as a story stays as it is. */
-export const stem = (name: string): string => (name.length > 200 ? name : withoutNumber(name).replace(/ ?\d+$/, ''))
+function bare(name: string): string {
+  if (name.length > 200) return name
+  const all = name.trim().replace(NUMBER, '').trim()
+  const words = all.replace(/[\s_]?\d+$/, '')
+  return SIZE.test(words) ? all : words
+}
+export const stem = (name: string): string => tidy(bare(name))
 
 function likeness(a: Incoming, b: Incoming): number {
   let apart = 0
@@ -86,8 +94,6 @@ const MANY = 5
 
 /** Names that a program gives when nobody else did. Things that are called that can be anything. */
 const SAYS_NOTHING = /^(?:(?:default|unnamed|untitled|new|import(?:ed)?) ?)*(?:|solid|body|bodies|part|mesh|object|obj|node|component|shape|cube|box|cylinder|sphere|cone|torus|plane|circle|curve|surface|group|assembly|asm|compound|extru(?:de|sion)|revolve|pad|pocket|sweep|loft|fillet|chamfer|boss|cut|fusion|feature|geometry|primitive|element|item|layer|product|instance|default|unnamed|untitled|teil|körper|volumenkörper|baugruppe|del|legeme)$/
-/** Here the number is the size or the norm, and not a count: "M3 x 10", "Bolt M4", "DIN 912". */
-const SIZE = /(?:^| )(?:[a-z]|din|iso|en|ansi)$/
 
 /** A row that stands for several rows: copies of one thing, such as the balusters of a railing. */
 export interface Row extends Node {
@@ -110,7 +116,7 @@ export function withCopies(nodes: Node[], kind: (part: string) => string | numbe
   const alike = new Map<string, Node[]>()
   const keyOf = (n: Node): string => {
     const name = stem(n.name)
-    return SAYS_NOTHING.test(name) || SIZE.test(name) ? `${name} ${kindOf(n)}` : name
+    return SAYS_NOTHING.test(name) ? `${name} ${kindOf(n)}` : name
   }
   for (const n of nodes) alike.set(keyOf(n), [...(alike.get(keyOf(n)) ?? []), n])
   const row = (n: Node): Row => ({ ...n, children: withCopies(n.children, kind) })
@@ -118,7 +124,9 @@ export function withCopies(nodes: Node[], kind: (part: string) => string | numbe
     const all = alike.get(keyOf(n))!
     if (all.length < MANY || stem(n.name) === '') return [row(n)]
     if (all[0] !== n) return []
-    const name = all.every((x) => x.name === n.name) ? n.name : n.name.trim().replace(NUMBER, '').trim().replace(/\s?\d+$/, '')
+    // "Shelf 2 (1)" to "Shelf 2 (5)" are the second shelf
+    const one = n.name.trim().replace(NUMBER, '').trim()
+    const name = all.every((x) => x.name === n.name) ? n.name : all.every((x) => withoutNumber(x.name) === tidy(one)) ? one : bare(n.name)
     return [{ id: `copies of ${keyOf(n)}`, name, copies: true, children: all.map(row) }]
   })
 }

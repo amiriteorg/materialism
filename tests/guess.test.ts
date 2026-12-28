@@ -125,6 +125,34 @@ test('a word that is only a part of the story says nothing', () => {
   ])
 })
 
+test('in a German or Danish compound the last part says what a thing is, and the first one what it is made of', () => {
+  says([
+    ['Fensterrahmen', 'aluminium-blasted'],
+    ['Vinduesramme', 'aluminium-blasted'],
+    ['Holzrahmen', 'oak-natural'],
+    ['Rahmendichtung', 'rubber-black'],
+    ['Holzschraube', 'steel-satin'],
+    ['Stahlbeton', 'concrete'],
+    ['Birch plywood', 'plywood'],
+    ['Ceramic bearing', 'ceramic-matt'],
+  ])
+  const nothing = `Fenstergriff, Fensterbank, Vindueskarm, Vinduesgreb, Dichtungsflansch, Dichtungsdeckel, Pakningsflange, Deckel, Hyldeknægt, Skruedæksel, Skruetrækker, Screwdriver,
+    Møtrikhætte, Scharnierkappe, Hængselsdæksel, Leuchtdiodengehäuse, Glasur, Glasierte Fliese, Glaseret kop, Glass bead blasted housing, Korkenzieher, Oberkiefer, Power brick, Rear diffuser,
+    Hex socket, Spark plug, Extrusion 1, Profile 1`
+  for (const name of nothing.split(/,\s+/)) for (const color of [undefined, '#8a5f3e']) assert.equal(guess(name, color), null, name)
+  // Danish: a wire, a light guide and a semiconductor. "IPE" is a steel beam
+  for (const name of ['Leder', 'Jordleder', 'Lysleder', 'Halvleder', 'IPE 100']) assert.equal(guess(name), null, name)
+})
+
+test('a colour with the name of a material is a colour', () => {
+  for (const name of ['Slate grey cover', 'Schiefergrau Deckel', 'Skifergrå plade', 'Betongrau', 'Kirsebærrød dæksel', 'Copper brown cap', 'Oak brown handle', 'Gold yellow cover']) assert.equal(guess(name), null, name)
+  says([
+    ['Rubber black foot', 'rubber-black'],
+    ['Leather, brown', 'leather-tan'],
+    ['Slate plate', 'slate'],
+  ])
+})
+
 test('a very long name takes no time', () => {
   const start = performance.now()
   for (const name of ['new '.repeat(20000) + '!', 'x' + ' 1'.repeat(20000) + ' z', 'a' + ' '.repeat(50000) + '(1)x', '1'.repeat(50000) + 'x', 'Solid '.repeat(20000)]) {
@@ -196,14 +224,16 @@ test('it only names materials that there are', async () => {
 test('a part without a material has none, instead of a white one', async () => {
   const part = (name: string, use: string, at: number): string => `o ${name}\n${use}v 0 0 0\nv 1 0 0\nv 0 1 0\nf ${at} ${at + 1} ${at + 2}\n`
   const obj = `mtllib a.mtl\n${part('Foot', '', 1)}${part('Strap', 'usemtl Red\n', 4)}${part('Case', 'usemtl Painted\n', 7)}${part('Cap', 'usemtl Lost\n', 10)}`
-  const colors = async (beside: Map<string, File>): Promise<string[]> => {
+  const colors = async (beside: Map<string, File>, text = obj): Promise<string[]> => {
     const all: string[] = []
-    const { root } = await readScene(new File([obj], 'a.obj'), 'obj', beside)
+    const { root } = await readScene(new File([text], 'a.obj'), 'obj', beside)
     root.traverse((o) => {
       if (o instanceof Mesh) all.push(`#${(o.material as MeshPhongMaterial).color.getHexString()}`)
     })
     return all
   }
+  // The program doesn't show colours at the points of a part, so such a part has none either
+  assert.deepEqual(await colors(new Map(), 'o Foot\nv 0 0 0 1 0 0\nv 1 0 0 1 0 0\nv 0 1 0 1 0 0\nf 1 2 3\n'), [PLAIN_GREY])
   // The same in a glTF file: one part without a material, and one that is white on purpose
   const points = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer)
   const gltf = {

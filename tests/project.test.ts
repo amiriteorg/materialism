@@ -61,13 +61,14 @@ test('what was guessed can go back to the colours of the file, and nothing else 
 })
 
 test('all screws of one kind can be chosen at once', () => {
-  const { p, id } = start(['Foot 1', 'Foot 2', 'M3 x 5', 'M3 x 10', 'Nut', 'nut.002', 'Plate'])
+  const { p, id } = start(['Foot 1', 'Foot 2', 'M3 x 5', 'M3 x 10', 'Nut', 'nut.002', 'Plate', 'DIN_125', 'DIN_912'])
   p.parts[id('M3 x 10')]!.shape = 'long'
   const all = (name: string): string[] => edit.alike(p, id(name), (shape) => (shape === 'long' ? 90 : 40)).map((x) => p.parts[x]!.name)
   assert.deepEqual(all('Foot 2'), ['Foot 1', 'Foot 2'])
   assert.deepEqual(all('M3 x 5'), ['M3 x 5'])
   assert.deepEqual(all('Nut'), ['Nut', 'nut.002'])
   assert.deepEqual(all('Plate'), ['Plate'])
+  assert.deepEqual(all('DIN_912'), ['DIN_912'])
 })
 
 test('five or more copies of a thing share a row in the list, and different things with one name do not', () => {
@@ -79,14 +80,15 @@ test('five or more copies of a thing share a row in the list, and different thin
   const cut = (part: string): number => (/00[67]#|x [67]#/.test(part) ? 90 : 12)
   assert.deepEqual(rows(times(7, (i) => `Joist.00${i}`), cut), ['7 of Joist'])
   assert.deepEqual(rows(times(5, () => 'M3 x 10')), ['5 of M3 x 10'])
-  assert.deepEqual(rows(times(7, (i) => `M3 x ${i}`), cut), ['5 of M3 x', 'M3 x 6', 'M3 x 7'])
   assert.deepEqual(rows(times(4, (i) => `Foot ${i}`)), ['Foot 1', 'Foot 2', 'Foot 3', 'Foot 4'])
   // Names that say nothing: only shapes that could be the same share a row
   assert.deepEqual(rows(times(7, (i) => `Solid.00${i}`), cut), ['5 of Solid', 'Solid.006', 'Solid.007'])
   assert.deepEqual(rows(times(6, (i) => `${i}`)), ['1', '2', '3', '4', '5', '6'])
   // Here the number says what it is
-  const each = (part: string): number => Number(/\d+/.exec(part)![0])
-  for (const names of [['DIN 125', 'DIN 912', 'DIN 933', 'DIN 934', 'DIN 7991'], ['Bolt M3', 'Bolt M4', 'Bolt M5', 'Bolt M6', 'Bolt M8']]) assert.deepEqual(rows(names.map((n, i) => node(n, i)), each), names)
+  for (const names of [['DIN 125', 'DIN 912', 'DIN 933', 'DIN 934', 'DIN 7991'], ['ISO_4014', 'ISO_4017', 'ISO_4762', 'ISO_7089', 'ISO_7380'], ['Bolt M3', 'Bolt M4', 'Bolt M5', 'Bolt M6', 'Bolt M8'], ['M3x10', 'M3x12', 'M3x16', 'M3x20', 'M3x25'], ['M3 x 10', 'M3 x 12', 'M3 x 16', 'M3 x 20', 'M3 x 25']])
+    assert.deepEqual(rows(names.map((n, i) => node(n, i))), names)
+  for (const name of ['DIN 912', 'Bolt M4', 'M3 x 10', 'M3x10', 'Shelf 2']) assert.deepEqual(rows(times(5, (i) => `${name} (${i})`)), [`5 of ${name}`])
+  assert.deepEqual(rows(times(5, (i) => `ISO 4762.00${i}`)), ['5 of ISO 4762'])
   // So can groups
   const hinge = (i: number, pins: number): Node => node(`Hinge:${i}`, i, times(pins, () => 'Pin').map((x) => ({ ...x, id: `${x.id} in ${i}`, part: `${x.part} in ${i}` })))
   const hinges = withCopies([1, 2, 3, 4, 5].map((i) => hinge(i, 6)), () => 12)
