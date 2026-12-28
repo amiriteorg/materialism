@@ -1,6 +1,6 @@
 // A whole set of pictures: a ready one, or one that is put together here.
 import { MOODS } from '../core/autolight.ts'
-import { READY, SIGHTS, countOf, sameFlow, sizesOf } from '../core/flow.ts'
+import { READY, SIGHTS, countOf, isLight, sameFlow, sizesOf } from '../core/flow.ts'
 import type { Flow } from '../core/types.ts'
 import { viewsOf } from '../core/views.ts'
 import * as s from '../app/store.ts'
@@ -9,18 +9,19 @@ import { Tick } from './controls.tsx'
 
 export const flowNow = (): Flow => s.project.value.flow ?? READY['shop']!.flow
 const closeUps = (): number => viewsOf(s.project.value, s.boxes.value, s.bounds.value, 1, 3).filter((v) => v.id.startsWith('part ')).length
-export const countNow = (): number => countOf(s.project.value, flowNow(), closeUps())
+export const countNow = (): number => countOf(s.project.value, flowNow(), closeUps(), s.boxes.value.size > 0)
 
-function Picks({ label, all, chosen, onChange }: { label: string; all: readonly (readonly [string, string, string?])[]; chosen: string[]; onChange: (chosen: string[]) => void }) {
+function Picks({ label, all, chosen, onChange }: { label: string; all: readonly (readonly [string, string, string?, string?])[]; chosen: string[]; onChange: (chosen: string[]) => void }) {
   return (
     <>
       <span id={`picks-${label}`}>{label}</span>
       <div role="group" aria-labelledby={`picks-${label}`}>
-        {all.map(([id, name, hint]) => {
+        {all.map(([id, name, hint, size]) => {
           const on = chosen.includes(id)
           return (
-            <button type="button" key={id} aria-pressed={on} title={hint} onClick={() => (on ? chosen.length > 1 && onChange(chosen.filter((x) => x !== id)) : onChange([...chosen, id]))}>
+            <button type="button" key={id} aria-pressed={on} title={hint} onClick={() => (on ? all.some(([x]) => x !== id && chosen.includes(x)) && onChange(chosen.filter((x) => x !== id)) : onChange([...chosen, id]))}>
               {name}
+              {size && <small>{size}</small>}
             </button>
           )
         })}
@@ -39,7 +40,7 @@ export function WholeSet() {
   const sights = SIGHTS.filter(([id]) => (id !== 'cameras' || p.shots.length > 0 || f.views.includes(id)) && (id !== 'close' || close > 0 || f.views.includes(id)))
   return (
     <>
-      <div class="sets">
+      <div class="sets" role="group" aria-label="Ready sets">
         {Object.entries(READY).map(([id, x]) => (
           <button type="button" key={id} aria-pressed={sameFlow(x.flow, f)} onClick={() => set(x.flow)}>
             <strong>{x.name}</strong>
@@ -50,7 +51,7 @@ export function WholeSet() {
       <div class="picks">
         <Picks label="From" all={sights} chosen={f.views} onChange={(views) => set({ views })} />
         <Picks label="Light" all={[['now', 'As it is now'], ...MOODS.map((m) => [m.id, m.name, m.hint] as const)]} chosen={f.lights} onChange={(lights) => set({ lights })} />
-        <Picks label="Size" all={sizesOf(p).map((x) => [x.id, x.name, `${x.width} × ${x.height}`] as const)} chosen={f.sizes} onChange={(sizes) => set({ sizes })} />
+        <Picks label="Size" all={sizesOf(p).map((x) => [x.id, x.name, undefined, `${x.width} × ${x.height}`] as const)} chosen={f.sizes} onChange={(sizes) => set({ sizes })} />
       </div>
       <div>
         {p.looks.length > 1 && <Tick label={`All ${p.looks.length} looks`} value={f.looks === 'all'} onChange={(all) => set({ looks: all ? 'all' : 'now' })} />}
@@ -58,8 +59,8 @@ export function WholeSet() {
         <Tick label="Also a page that visitors turn" value={f.turning} onChange={(turning) => set({ turning })} />
         {canFilm() && <Tick label="Also a film" value={f.film} onChange={(film) => set({ film })} hint="Yours, or one turn around the product when there is none" />}
       </div>
-      <p class="quiet">
-        {count} {count === 1 ? 'picture' : 'pictures'} in one zip file{more.length > 0 && `, and ${more.join(' and ')}`}.{f.lights.some((x) => x !== 'now') && ' The lamps are hung for your product, and go around it with the camera.'}
+      <p class="quiet" aria-live="polite">
+        {count} {count === 1 ? 'picture' : 'pictures'} in one zip file{more.length > 0 && `, and ${more.join(' and ')}`}.{f.lights.some((x) => x !== 'now' && isLight(x)) && ' The lamps are hung for your product, and go around it with the camera.'}
       </p>
     </>
   )

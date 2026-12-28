@@ -613,7 +613,7 @@ export function spotIn(x: Pattern, box: Box, matrix: Mat4, part = ''): Spot {
     return { size, middle, along: [best === 0 ? 1 : 0, best === 1 ? 1 : 0, best === 2 ? 1 : 0], piece }
   }
   const scene: Vec3 = x.axis === 'x' ? [1, 0, 0] : x.axis === 'z' ? [0, 0, 1] : [0, 1, 0]
-  return { size, middle, along: normalize(transformDirection(invert(matrix), scene)), piece }
+  return { size, middle, along: normalize(times(transformDirection(invert(matrix), scene), size)), piece }
 }
 
 /** Writes down how a material with a pattern is calculated. */

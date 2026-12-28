@@ -339,7 +339,7 @@ export function cleanMaterial(raw: unknown): Material {
       if (Number.isFinite(value)) out[key] = Math.min(hi, Math.max(lo, value))
     } else if (key === 'color' || key === 'fuzzColor') {
       if (/^#[0-9a-f]{6}$/i.test(value as string)) out[key] = (value as string).toLowerCase()
-    } else out[key] = value
+    } else out[key] = typeof value === 'string' ? value.slice(0, 1000) : value
   }
   if (typeof r.image === 'string') out.image = r.image
   if (r.skin && typeof r.skin === 'object') out.skin = cleanSkin(r.skin as Record<string, unknown>)

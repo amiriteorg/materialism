@@ -67,6 +67,12 @@ const brightness = (c: readonly number[]): number => 0.2126 * c[0]! + 0.7152 * c
 /** How clearly things are mirrored in it, 0 to 1. */
 const shineOf = (m: Material): number => clamp(Math.max(m.metal * (1.15 - 1.5 * m.rough), m.coat * (0.7 - m.coatRough), m.clear * (0.8 - m.rough)), 0, 1)
 
+/** How bright a material should look, 0 to 1. Mirrors have no brightness of their own, only that of what they show. */
+function goalOf(m: Material): number {
+  const own = brightness(linear(m.color)) ** 0.45
+  return shineOf(m) > 0.5 && m.clear < 0.5 ? 0.3 + 0.35 * own : 0.1 + 0.78 * own
+}
+
 /** What the camera sees at every third point across and down. */
 export function survey(camera: Camera, targets: Target[], materialOf: (part: string) => Material | undefined, width: number, height: number, step = 3): Point[] {
   const [across, down] = [Math.floor(width / step), Math.floor(height / step)]
@@ -162,13 +168,7 @@ export function mix(mood: Mood, points: Point[], list: Candidate[], pictures: Fl
     for (const k of x.beside) if (!points[k]!.material) outline.push([i, k])
   })
   const whole = Math.max(1, n - paperAt.length)
-  const kinds = [...groups].map(([m, at]) => {
-    const shine = shineOf(m)
-    const own = brightness(linear(m.color))
-    // Mirrors have no brightness of their own
-    const goal = mood.level * (shine > 0.5 && m.clear < 0.5 ? 0.3 + 0.35 * own ** 0.45 : 0.1 + 0.78 * own ** 0.45)
-    return { at, share: at.length / whole, shine, own, goal, clear: m.clear, glows: m.glow > 0 }
-  })
+  const kinds = [...groups].map(([m, at]) => ({ at, share: at.length / whole, shine: shineOf(m), own: brightness(linear(m.color)), goal: mood.level * goalOf(m), clear: m.clear, glows: m.glow > 0 }))
   // A white product would drown in light grey paper. Except where white or black is what is asked for, the paper gets out of its way
   const mean = kinds.reduce((sum, k) => sum + k.share * k.goal, 0)
   const away = [mean - 0.24, mean + 0.24].filter((x) => x >= 0.28 && x <= 0.82).sort((a, b) => Math.abs(a - mood.paper) - Math.abs(b - mood.paper))[0]
@@ -302,9 +302,16 @@ export function lightFor(mood: Mood, { powers, paper }: Mixture, list: Candidate
   }
 }
 
-/** So many stops brighter or darker the picture has to be, for the product to look as bright as its materials are. */
-export function exposureFor(points: Point[], picture: Float32Array, level = 1): number {
-  const goals = points.map(({ material: m }) => (m && m.glow === 0 && m.clear < 0.5 && shineOf(m) <= 0.5 ? 0.1 + 0.78 * brightness(linear(m.color)) ** 0.45 : -1))
+/**
+ * So many stops brighter or darker the picture has to be, for the product to look as bright as its materials are. Null when
+ * nothing in it can say so: glass shows what is behind it, and what glows is as bright as it likes.
+ */
+export function exposureFor(points: Point[], picture: Float32Array, level = 1): number | null {
+  const solid = (m: Material | null): m is Material => !!m && m.glow === 0 && m.clear < 0.5
+  // What mirrors only counts when there is nothing else
+  const matt = points.some(({ material: m }) => solid(m) && shineOf(m) <= 0.5)
+  const goals = points.map(({ material: m }) => (solid(m) && (!matt || shineOf(m) <= 0.5) ? goalOf(m) : -1))
+  if (!goals.some((x) => x >= 0)) return null
   const off = (stops: number): number => {
     let bad = 0
     points.forEach((x, i) => {

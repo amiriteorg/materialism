@@ -66,3 +66,39 @@ test('a ready set is recognised whatever the order of what is in it', () => {
   assert.ok(sameFlow(flow, { ...flow, views: [...flow.views].reverse() }))
   assert.ok(!sameFlow(flow, { ...flow, film: true }))
 })
+
+test('no two files have the same name on a computer that takes A for a', () => {
+  const p = project()
+  p.parts['knob']!.name = 'front'
+  const names = plan(p, { ...READY['shop']!.flow, looks: 'now' }, boxes, whole, lights(p)).map((x) => x.name.toLowerCase())
+  assert.equal(new Set(names).size, names.length, names.join())
+})
+
+test('the picture as it is now stays as it is, with its blur', () => {
+  const p = project()
+  p.camera = { ...p.camera, position: [0, 60, 1500], target: [40, 60, 0], fstop: 2.8, focus: null }
+  const [own] = plan(p, READY['colors']!.flow, boxes, whole, lights(p))
+  assert.deepEqual(own!.project.camera, p.camera)
+  // In another shape it shows all of the product again, and stays as sharp or blurred
+  const [banner, side] = plan(p, { ...READY['colors']!.flow, views: ['now', 'front'], sizes: ['banner'] }, boxes, whole, lights(p))
+  assert.equal(banner!.project.camera.fstop, 2.8)
+  assert.equal(side!.project.camera.fstop, 0)
+})
+
+test('lamps that were found from another side are turned to where the camera is', () => {
+  const p = project()
+  const all = lights(p)
+  const from = sideOf(p.camera) - 180
+  all.set('white', { ...all.get('white')!, side: from })
+  const [x] = plan(p, { ...READY['shop']!.flow, views: ['now'], looks: 'now' }, boxes, whole, all)
+  const turned = lightOf(x!.project).lamps[0]!.turn - all.get('white')!.light.lamps[0]!.turn
+  assert.ok(Math.abs(Math.abs(turned) - 180) < 0.1, `${turned} degrees`)
+})
+
+test('only what a set can make is counted', () => {
+  const p = project()
+  const odd: Flow = { ...READY['colors']!.flow, views: ['now', 'from-the-moon'], lights: ['now', 'moonlight'] }
+  assert.equal(countOf(p, odd, 1), plan(p, odd, boxes, whole, lights(p)).length)
+  // Nothing can be seen, so there are no sides of it either
+  assert.equal(countOf(p, { ...READY['shop']!.flow, views: ['front', 'back'] }, 0, false), 0)
+})

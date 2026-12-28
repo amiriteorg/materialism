@@ -141,7 +141,7 @@ export function saveFilm(quality: Quality, height: number, asPictures: boolean, 
   const { film } = p
   const count = frameCount(film)
   const size = filmSize(p, height)
-  const boxes = s.boxes.value
+  const boxes = s.boxesOf(p)
   return run('Making the film', async (signal, onProgress, preview) => {
     const at = (i: number) => {
       const t = i / film.fps
@@ -229,7 +229,7 @@ export function saveTurning(quality: Quality, looks: string[], long: number, way
   const chosen = p.looks.filter((l) => looks.includes(l.id))
   // A part that is left out in one look mustn't change where the camera stands: all looks lie exactly on top of each other
   const seen = Object.values(p.parts).filter((x) => chosen.some((l) => !l.hidden.includes(x.id))).flatMap((x) => s.boxOf(x) ?? [])
-  const views = around(p.camera, seen, size.width / size.height, way, s.boxes.value.values())
+  const views = around(p.camera, seen, size.width / size.height, way, s.boxesOf(p).values())
   const rows = views.length / way.steps
   // Without a backdrop the picture is as see-through as with that choice
   const clear = transparent || light.backdrop === 'none'

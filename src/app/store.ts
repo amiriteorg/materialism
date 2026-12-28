@@ -234,20 +234,22 @@ export function boxOf(part: Part): Box | null {
   const s = assets.shapes.get(part.shape)
   return s ? transformBox(part.matrix, s.box) : null
 }
-export const boxes = computed<Map<string, Box>>(() => {
+/** The boxes of the parts that can be seen, for a project as it was when a longer job began. */
+export function boxesOf(p: Project): Map<string, Box> {
+  const { hidden } = edit.lookOf(p)
   const out = new Map<string, Box>()
-  for (const part of Object.values(project.value.parts)) {
-    const box = hiddenParts.value.has(part.id) ? null : boxOf(part)
+  for (const part of Object.values(p.parts)) {
+    const box = hidden.includes(part.id) ? null : boxOf(part)
     if (box) out.set(part.id, box)
   }
   return out
-})
+}
+export const boxes = computed<Map<string, Box>>(() => boxesOf(project.value))
 export const bounds = computed<Box>(() => [...boxes.value.values()].reduce(union, emptyBox()))
 
 /** What can be clicked, where it stands in the picture now. In the film that isn't where it stands in the product. */
-export function targets(): Target[] {
-  const { project: p, passing } = shown.value
-  return [...boxes.value.keys()].flatMap((id) => {
+export function targets({ project: p, passing }: { project: Project; passing: Passing } = shown.value): Target[] {
+  return [...boxesOf(p).keys()].flatMap((id) => {
     const part = p.parts[id]!
     const s = assets.shapes.get(part.shape)
     const moved = passing.moved?.get(id)
@@ -492,6 +494,11 @@ function reset(p: Project, a: Assets): void {
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
 async function mayLeave(): Promise<boolean> {
+  // The pictures that are being made still need its shapes
+  if (saving.value) {
+    say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
+    return false
+  }
   if (edits === filed || Object.keys(project.value.parts).length === 0) return true
   const answer = await new Promise<'save' | 'drop' | 'stay'>((done) => (leaving.value = done))
   leaving.value = null

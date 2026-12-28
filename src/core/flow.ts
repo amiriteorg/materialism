@@ -1,5 +1,6 @@
 // A whole set of pictures in one go: which sides, in which light, which looks, and in which sizes. The lamps go around the
 // product together with the camera, so that every side is lit as well as the one they were hung for.
+import { MOODS } from './autolight.ts'
 import { frame, needed, cornersOf } from './camera.ts'
 import { newId } from './id.ts'
 import { distance } from './math.ts'
@@ -65,8 +66,13 @@ export interface Planned {
   project: Project
 }
 
-/** What the lights that belong to a set are called, and how they shine. 'now' is the light that is on. */
-export type Lights = Map<string, { name: string; light: Light }>
+/**
+ * What the lights that belong to a set are called, how they shine, and from which side the camera looked when they were hung.
+ * 'now' is the light that is on.
+ */
+export type Lights = Map<string, { name: string; light: Light; side?: number }>
+/** Whether this version knows the light. A project from a newer one may ask for others. */
+export const isLight = (id: string): boolean => id === 'now' || MOODS.some((m) => m.id === id)
 
 const safe = (name: string): string => name.replace(/[\\/:*?"<>|]/g, '-').replace(/^[.\s]+/, '').trim() || 'Picture'
 
@@ -81,11 +87,11 @@ export function plan(p: Project, flow: Flow, boxes: Map<string, Box>, whole: Box
     const shape = size.width / size.height
     const all = viewsOf(p, boxes, whole, shape, 3)
     const sights: { name: string; camera: Camera; light?: Light }[] = flow.views.flatMap((v) => {
-      // A picture that shows the whole product shows all of it in every shape
-      if (v === 'now') return [{ name: 'View', camera: wholeNow ? { ...frame(p.camera, whole, shape), focus: p.camera.focus } : p.camera }]
-      if (v === 'close') return all.filter((x) => x.id.startsWith('part ')).map((x) => ({ name: x.name || 'Close-up', camera: x.camera }))
+      // A picture that shows the whole product shows all of it in every other shape too
+      if (v === 'now') return [{ name: 'View', camera: wholeNow && Math.abs(shape - aspect) > 1e-3 ? { ...frame(p.camera, whole, shape), focus: p.camera.focus } : p.camera }]
+      if (v === 'close') return all.filter((x) => x.id.startsWith('part ')).map((x) => ({ name: x.name || 'Close-up', camera: { ...x.camera, fstop: 0 } }))
       if (v === 'cameras') return p.shots.map((x) => ({ name: x.name, camera: x.camera, light: p.lights.find((l) => l.id === x.light)! }))
-      return all.filter((x) => x.id === v).map((x) => ({ name: x.name, camera: x.camera }))
+      return all.filter((x) => x.id === v).map((x) => ({ name: x.name, camera: { ...x.camera, fstop: 0 } }))
     })
     for (const look of looks)
       for (const sight of sights)
@@ -93,17 +99,21 @@ export function plan(p: Project, flow: Flow, boxes: Map<string, Box>, whole: Box
           const found = lights.get(key)
           if (!found) continue
           // A camera that was kept has its own light, unless another one is asked for
-          const light = key === 'now' && sight.light ? sight.light : turnLight(found.light, sideOf(sight.camera) - sideOf(p.camera))
-          const parts = [looks.length > 1 && look.name, sight.name, flow.lights.length > 1 && found.name, flow.sizes.length > 1 && size.name].filter((x): x is string => !!x)
+          const light = key === 'now' && sight.light ? sight.light : turnLight(found.light, sideOf(sight.camera) - (found.side ?? sideOf(p.camera)))
+          const parts = [looks.length > 1 && look.name, sight.name, flow.lights.filter(isLight).length > 1 && found.name, flow.sizes.length > 1 && size.name].filter((x): x is string => !!x)
           let name = safe(parts.join(' - '))
-          for (let i = 2; taken.has(name); i++) name = `${safe(parts.join(' - '))} ${i}`
-          taken.add(name)
-          out.push({ name, width: size.width, height: size.height, project: { ...edit.useLight(p, { ...light, id: newId('light') }), look: look.id, camera: { ...sight.camera, fstop: sight.camera.focus ? sight.camera.fstop : 0 } } })
+          // For most computers "Front" and "front" are the same name
+          for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${safe(parts.join(' - '))} ${i}`
+          taken.add(name.toLowerCase())
+          out.push({ name, width: size.width, height: size.height, project: { ...edit.useLight(p, { ...light, id: newId('light') }), look: look.id, camera: sight.camera } })
         }
   }
   return out
 }
 
-/** How many pictures a set has, without working all of them out. */
-export const countOf = (p: Project, flow: Flow, closeUps: number): number =>
-  sizesOf(p).filter((x) => flow.sizes.includes(x.id)).length * (flow.looks === 'all' ? p.looks.length : 1) * flow.lights.length * flow.views.reduce((n, v) => n + (v === 'close' ? closeUps : v === 'cameras' ? p.shots.length : 1), 0)
+/** How many pictures a set has, without working all of them out. When nothing can be seen, it has no sides either. */
+export function countOf(p: Project, flow: Flow, closeUps: number, seen = true): number {
+  const of = (v: string): number => (v === 'close' ? closeUps : v === 'cameras' ? p.shots.length : v === 'now' || (seen && SIGHTS.some(([id]) => id === v)) ? 1 : 0)
+  const looks = flow.looks === 'all' ? p.looks.length : 1
+  return sizesOf(p).filter((x) => flow.sizes.includes(x.id)).length * looks * flow.lights.filter(isLight).length * flow.views.reduce((n, v) => n + of(v), 0)
+}

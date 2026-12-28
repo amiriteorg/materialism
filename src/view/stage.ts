@@ -84,7 +84,7 @@ const TONES = { film: { curve: 'aces', level: 0.8 }, true: { curve: 'linear', le
 const MORE = 6
 
 /** How many mm one unit of a part's own space has. A GLB file counts in metres, and people make a model larger or smaller. */
-const unitOf = (part: Part): number => Number(Math.cbrt(sizeOf(part.matrix).reduce((a, b) => a * b, 1)).toPrecision(5))
+const unitOf = (part: Part): number => Number(Math.cbrt(sizeOf(part.matrix).reduce((a, b) => a * b, 1)).toPrecision(5)) || 1
 
 export class Stage {
   readonly engine: Engine
@@ -192,7 +192,7 @@ export class Stage {
     const key = [part.shape, lines, ...(spot ? [...spot.along, ...spot.middle].map((x) => x.toFixed(4)) : [])].join()
     let geometry = this.geometries.get(key)
     if (!geometry) {
-      geometry = toGeometry(s, lines ? linesAlong(s, spot && { along: spot.along, middle: spot.middle.map((x, i) => x / spot.size[i]!) as Vec3 }) : null)
+      geometry = toGeometry(s, lines ? linesAlong(s, spot && { along: spot.along, middle: spot.middle.map((x, i) => x / (spot.size[i] || 1)) as Vec3 }) : null)
       this.geometries.set(key, geometry)
     }
     return { geometry, key }

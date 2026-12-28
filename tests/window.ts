@@ -638,7 +638,7 @@ const jobs: [string, () => Promise<void>][] = [
       const bright: number[] = []
       for (const wrong of ['3', '-2']) {
         await slide('Exposure', wrong)
-        await page.getByRole('button', { name: 'Measure', exact: true }).last().click()
+        await button('Measure the brightness').click()
         for (let i = 0; i < 100 && Math.abs((await store<number>('return s.currentLight.value.exposure')) - Number(wrong)) < 0.05; i++) await page.waitForTimeout(100)
         bright.push(await store<number>('return s.currentLight.value.exposure'))
       }
@@ -1382,14 +1382,14 @@ const jobs: [string, () => Promise<void>][] = [
       await page.getByRole('radio', { name: 'A whole set' }).click()
       await page.getByRole('radio', { name: 'Draft' }).click()
       const kind = (name: string) => page.locator('.sets').getByRole('button', { name: new RegExp(`^${name}`) })
-      const pick = (label: string, name: string) => page.getByRole('group', { name: label }).getByRole('button', { name, exact: true })
+      const pick = (label: string, name: string | RegExp) => page.getByRole('group', { name: label }).getByRole('button', { name, exact: true })
       await kind('Website').click()
       assert.equal(await kind('Website').getAttribute('aria-pressed'), 'true')
       await shot('9-set')
       // Two views in two lights and two sizes
       await pick('From', 'Back').click()
       await pick('Light', 'As it is now').click()
-      await pick('Size', 'Wide').click()
+      await pick('Size', /^Wide/).click()
       await page.getByRole('switch', { name: 'Also a page that visitors turn' }).uncheck()
       assert.equal(await kind('Website').getAttribute('aria-pressed'), 'false')
       assert.match((await page.locator('dialog.save').textContent()) ?? '', /8 pictures in one zip file\./)

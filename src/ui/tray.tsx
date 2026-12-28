@@ -14,7 +14,7 @@ import type { Light as LightOf, Material } from '../core/types.ts'
 import { viewsOf } from '../core/views.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
-import { found, lightIt, suits, trying } from '../app/autolight.ts'
+import { lightIt, own, suits, trying } from '../app/autolight.ts'
 import { scouted, views } from '../app/scout.ts'
 import { ACCENT, hitAt } from './viewport.tsx'
 import { filterOf, vignetteOf } from './grade.tsx'
@@ -172,28 +172,29 @@ const place = signal<'All' | Place | typeof OWN>('All')
 
 function Lights() {
   const light = s.currentLight.value
-  const own = found.value?.lights
-  const shown = place.value === OWN && !own ? 'All' : place.value
+  const mine = own.value
+  const shown = place.value === OWN && !mine ? 'All' : place.value
   const list = STUDIOS.filter((x) => shown === 'All' || x.place === shown)
   const far = trying.value
   const start = async (): Promise<void> => {
-    await lightIt()
-    if (found.value) place.value = OWN
+    if (await lightIt()) place.value = OWN
   }
   return (
     <div class="tray">
       <nav class="tabs" aria-label="Kinds of light">
         <h2>Lighting</h2>
-        {([...(own ? [OWN] : []), 'All', 'Studio', 'Indoors', 'Outdoors'] as ('All' | Place | typeof OWN)[]).map((n) => (
+        {([...(mine ? [OWN] : []), 'All', 'Studio', 'Indoors', 'Outdoors'] as ('All' | Place | typeof OWN)[]).map((n) => (
           <button type="button" key={n} aria-pressed={shown === n} onClick={() => (place.value = n)}>{n}</button>
         ))}
-        <button type="button" class="own" disabled={far !== null || s.saving.value} onClick={() => void start()} title="Tries lamps around your product, and keeps the lights that suit it">
-          {far === null ? <Light /> : <progress value={far} aria-label="Trying lamps" />}
-          {far !== null ? 'Trying lamps' : own && suits() ? 'Use the best one' : own ? 'Light it again' : 'Light it for me'}
+        {/* It keeps the keyboard while it works, which a disabled button would lose */}
+        <button type="button" class="own" disabled={s.saving.value} aria-disabled={far !== null} onClick={() => void start()} title="Tries lamps around your product, and keeps the lights that suit it">
+          {far === null ? <Light /> : <progress value={far} aria-hidden="true" />}
+          {far !== null ? 'Trying lamps' : mine && suits() ? 'Use the best one' : mine ? 'Light it again' : 'Light it for me'}
         </button>
+        <span class="unseen" role="status">{far !== null ? 'Trying lamps around your product' : shown === OWN ? `${mine!.length} lights for this product` : ''}</span>
       </nav>
       <ul class="tiles" onWheel={sideways}>
-        {shown === OWN && own!.map((x) => <Tile key={x.id} name={x.light.name} hint={x.hint} on={sameLight(light, x.light)} image={scouted.value.get(`light own ${x.id}`)} onClick={() => s.takeLight(x.light)} />)}
+        {shown === OWN && mine!.map((x) => <Tile key={x.id} name={x.light.name} hint={x.hint} on={sameLight(light, x.light)} image={scouted.value.get(`light own ${x.id}`)} onClick={() => s.takeLight(x.light)} />)}
         {shown !== OWN && list.map((x) => <Tile key={x.id} name={x.name} on={light.name === x.name} image={scouted.value.get(`light ${x.id}`)} onClick={() => s.useStudio(x.id)} />)}
       </ul>
     </div>

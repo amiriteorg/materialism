@@ -72,8 +72,10 @@ export function bent(bend: number, aspect: number, x: number, y: number): [numbe
   const [a, b] = halves(aspect)
   const far = Math.hypot((2 * x - 1) * a, (2 * y - 1) * b)
   let r = far
-  // What is far outside the picture has no place in it any more. It stays outside
-  for (let i = 0; i < 12; i++) r -= (r * (1 + bend * r * r) - far) / Math.max(0.2, 1 + 3 * bend * r * r)
+  // Bent inwards, the picture ends at a rim. What a perfect lens draws beyond that isn't in it at all, and stays outside
+  const rim = bend < 0 ? 1 / Math.sqrt(-3 * bend) : Infinity
+  if (far >= (2 / 3) * rim) r = Math.max(rim, far)
+  else for (let i = 0; i < 12; i++) r -= (r * (1 + bend * r * r) - far) / Math.max(0.2, 1 + 3 * bend * r * r)
   const k = far > 1e-9 ? r / far : 1
   return [0.5 + (x - 0.5) * k, 0.5 + (y - 0.5) * k]
 }

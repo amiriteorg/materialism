@@ -116,13 +116,26 @@ test('the exposure makes up for a picture that is too dark, and for one that is 
   const { points } = setUp('plastic-red')
   const own = linear(material('plastic-red').color)
   const picture = (much: number): Float32Array => Float32Array.from({ length: 120 * 80 * 3 }, (_, i) => own[i % 3]! * much)
-  const right = exposureFor(points, readPoints(picture(1), points))
-  assert.ok(Math.abs(exposureFor(points, readPoints(picture(0.25), points)) - right - 2) < 0.11)
-  assert.ok(Math.abs(exposureFor(points, readPoints(picture(4), points)) - right + 2) < 0.11)
+  const right = exposureFor(points, readPoints(picture(1), points))!
+  assert.ok(Math.abs(exposureFor(points, readPoints(picture(0.25), points))! - right - 2) < 0.11)
+  assert.ok(Math.abs(exposureFor(points, readPoints(picture(4), points))! - right + 2) < 0.11)
 })
 
 test('the colour of a product is found, and grey has none', () => {
   const hue = (id: string): number | null => hueOf(survey(camera, [box()], () => material(id), 60, 40))
   assert.ok(Math.abs(((hue('plastic-red')! + 180) % 360) - 180) < 25, `red is ${hue('plastic-red')}`)
   assert.equal(hue('plastic-white'), null)
+})
+
+test('what has no brightness of its own is measured by what it mirrors, and glass is left alone', () => {
+  const measured = (id: string): number | null => {
+    const { points } = setUp(id)
+    // Half as bright as white paper, with one point that shines
+    const picture = new Float32Array(120 * 80 * 3).fill(0.4)
+    const at = points.find((x) => x.material)!.at
+    picture.fill(5, at * 3, at * 3 + 3)
+    return exposureFor(points, readPoints(picture, points))
+  }
+  for (const id of ['chrome', 'steel-polished']) assert.ok(Math.abs(measured(id)!) < 1.5, `${id}: ${measured(id)}`)
+  for (const id of ['glass-clear', 'glow-white']) assert.equal(measured(id), null)
 })

@@ -630,6 +630,15 @@ test('a lens that bends lines can be calculated back', () => {
   near(unbent(0.1, 1.5, 1, 1)[0], 1.05)
 })
 
+test('what a bent lens has no place for stays outside the picture, at a place that is a number', () => {
+  for (const bend of [-0.2, -0.12, -0.02, 0.2])
+    for (const [x, y] of [[2, 2], [-3, 0.5], [40, -40], [0, 0]] as const) {
+      const at = bent(bend, 1.5, x, y)
+      assert.ok(at.every((v) => Number.isFinite(v) && Math.abs(v) < 100), `${bend} at ${x}, ${y}: ${at}`)
+      if (x !== 0) assert.ok(at.some((v) => v < 0 || v > 1), `${bend} at ${x}, ${y}: ${at} is in the picture`)
+    }
+})
+
 test('what is clicked with a bent lens is what is drawn there', () => {
   const c: Camera = { ...camera, optics: { ...PERFECT, bend: 0.08 } }
   for (const [x, y] of [[0.1, 0.15], [0.5, 0.5], [0.95, 0.7]] as const) {

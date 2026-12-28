@@ -71,3 +71,11 @@ test('a pattern has its size in mm in a file that counts in metres, and runs alo
   // A turned part is turned around the axis with two equal sides beside it
   near(spotIn(newPattern('spun'), { min: [-5, -20, -20], max: [5, 20, 20] }, identity()).along, [1, 0, 0])
 })
+
+test('a pattern follows the scene on a part that was turned and made longer', () => {
+  const box = { min: [-1, -1, -1] as Vec3, max: [1, 1, 1] as Vec3 }
+  const c = Math.SQRT1_2
+  // Ten times as long, then turned by 45 degrees
+  const long: Mat4 = [10 * c, 10 * c, 0, 0, -c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  near(spotIn(newPattern('stripes', { axis: 'y' }), box, long).along, [c, c, 0], 1e-4)
+})

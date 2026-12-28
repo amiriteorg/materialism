@@ -1,8 +1,10 @@
 // Makes a whole set of pictures without anybody at the computer: it hangs the lamps, goes around the product, and saves it all.
 import { MOODS } from '../core/autolight.ts'
-import { plan } from '../core/flow.ts'
+import { isLight, plan, turnLight } from '../core/flow.ts'
 import type { Lights } from '../core/flow.ts'
+import { emptyBox, union } from '../core/math.ts'
 import * as edit from '../core/project.ts'
+import { sideOf } from '../core/sweep.ts'
 import type { Flow } from '../core/types.ts'
 import { findLight, found, suits } from './autolight.ts'
 import { ENDINGS, QUALITY, canFilm, dressed, filmHeight, jobFor, run, saveFilm, saveTurning, zipped } from './output.ts'
@@ -11,17 +13,20 @@ import * as s from './store.ts'
 
 export async function saveSet(flow: Flow, quality: Quality): Promise<void> {
   const p = s.project.value
+  // What changes while the pictures are made comes after them
+  const boxes = s.boxesOf(p)
+  const bounds = [...boxes.values()].reduce(union, emptyBox())
   const lights: Lights = new Map([['now', { name: 'Light', light: edit.lightOf(p) }]])
   let count = 0
+  let began = false
   const ready = await run('Making the pictures', async (signal, onProgress, preview, name) => {
-    if (flow.lights.some((x) => x !== 'now')) {
-      if (!suits()) {
-        name('Trying lamps')
-        await findLight(signal)
-      }
-      for (const x of found.value!.lights) lights.set(x.id, { name: MOODS.find((m) => m.id === x.id)?.name ?? x.light.name, light: x.light })
+    began = true
+    if (flow.lights.some((x) => x !== 'now' && isLight(x))) {
+      if (!suits(p)) name('Trying lamps')
+      const own = suits(p) ? found.value! : await findLight(p, signal)
+      for (const x of own.lights) lights.set(x.id, { name: MOODS.find((m) => m.id === x.id)?.name ?? x.light.name, light: x.light, side: own.side })
     }
-    const list = plan(p, flow, s.boxes.value, s.bounds.value, lights)
+    const list = plan(p, flow, boxes, bounds, lights)
     if (list.length === 0) throw new Error('This set has no pictures.')
     count = list.length
     name(`Making ${count} ${count === 1 ? 'picture' : 'pictures'}`)
@@ -51,9 +56,11 @@ export async function saveSet(flow: Flow, quality: Quality): Promise<void> {
     s.give(await zipped(files), `${p.name} - pictures.zip`)
     s.say(count === 1 ? 'The picture is in your downloads' : `${count} pictures are in your downloads`)
   })
-  s.theStage()?.loop.start()
+  // The trial of the lamps had stopped it. When something else is being made, that has the graphics card
+  if (began) s.theStage()?.loop.start()
   if (!ready) return
-  const lit = edit.useLight(p, lights.get(flow.lights[0] ?? 'now')?.light ?? edit.lightOf(p))
+  const first = lights.get(flow.lights.find((x) => lights.has(x)) ?? 'now')!
+  const lit = edit.setPicture(edit.useLight(p, turnLight(first.light, first.side === undefined ? 0 : sideOf(p.camera) - first.side)), { transparent: flow.clear })
   const looks = flow.looks === 'all' ? p.looks.map((l) => l.id) : [p.look]
   if (flow.turning && !(await saveTurning(quality, looks, 1200, { steps: 36, rows: 1 }, lit))) return
   if (flow.film && canFilm()) {
