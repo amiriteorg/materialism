@@ -266,6 +266,8 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature.',
     replace: [
       ["{ label: 'denoisedAlpha', type: 'f32', data: 0 }", "{ label: 'denoisedAlpha', type: 'f32', data: 0 },\n{ label: 'lensParams', type: 'vec4f', data: [0, 1, 1, 0] }"],
+      // Without the glow of the picture before, until there is a new one
+      ['bloomTex: bloomEnabled && bloomPass ? bloomPass.getOutput() : colorTexture', 'bloomTex: (bloomEnabled && bloomPass?.getOutput()) || colorTexture'],
       ['fsDefine: linearToSrgbDefine,', `fsDefine: linearToSrgbDefine + \`${GRAIN}\`,`],
       ["composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);", "composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);\ncompositeDenoiseDisplayPass.setUniform('lensParams', [Math.max(0, temperature), Math.max(1, contrast), Math.max(1, saturation), 0]);"],
       ['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrops?.get(flatColor.slice(0, 3).join()) ?? flatColor).slice(0, 3), 1]'],
@@ -279,17 +281,17 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   {
     file: /mutracer\/lib\/renderer\/ScratchPool\.js$/,
     why: 'The same.',
-    replace: [['    getMemoryBytes() {', '    shrink() { for (const item of this.resources.values()) item.shrink?.(); }\n    getMemoryBytes() {']],
+    replace: [['    getMemoryBytes() {', '    shrink() { for (const item of this.resources.values()) { item.shrink?.(); if (item.owner) item.owner = undefined; } }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUScratchBuffer\.js$/,
-    why: 'The same. Up to four million points are kept, for the next picture.',
-    replace: [['    getMemoryBytes() {', '    shrink() { if (this.buffer?.size > 4e6 * 16) { this.buffer.destroy(); this.buffer = undefined; } }\n    getMemoryBytes() {']],
+    why: 'The same. Up to four million points are kept, for the next picture. The rest goes when the graphics card has done what it was given, as everywhere in MuTracer.',
+    replace: [['    getMemoryBytes() {', '    shrink() { if (this.buffer?.size > 4e6 * 16) { const { buffer } = this; this.buffer = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy()); } }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUScratchTexture\.js$/,
     why: 'The same.',
-    replace: [['    getMemoryBytes() {', '    shrink() { if (this.texture && this.texture.width * this.texture.height > 4e6) { this.texture.destroy(); this.texture = undefined; } }\n    getMemoryBytes() {']],
+    replace: [['    getMemoryBytes() {', '    shrink() { if (this.texture && this.texture.width * this.texture.height > 4e6) { const { texture } = this; this.texture = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => texture.destroy()); } }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUFullQuadPass\.js$/,
@@ -299,7 +301,8 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
         '    getMemoryBytes() {',
         `    shrink() {
         if (this._capacityWidth * this._capacityHeight <= 4e6) return;
-        for (const texture of new Set(Object.values(this._outputTextures))) if (!this._retainedOutputs.has(texture)) texture.destroy();
+        const textures = [...new Set(Object.values(this._outputTextures))].filter((texture) => !this._retainedOutputs.has(texture));
+        void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => textures.forEach((texture) => texture.destroy()));
         this._outputTextures = {};
         this._capacityWidth = this._capacityHeight = this._width = this._height = 0;
         this._needsUpdateOutputTextures = this._needsUpdatePipeline = true;
@@ -316,7 +319,8 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
         '    getMemoryBytes() {',
         `    shrink() {
         if (this._capacityWidth * this._capacityHeight <= 4e6) return;
-        for (const buffer of Object.values(this._outputBuffers)) buffer.destroy();
+        const buffers = Object.values(this._outputBuffers);
+        void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffers.forEach((buffer) => buffer.destroy()));
         this._outputBuffers = {};
         this._capacityWidth = this._capacityHeight = this._width = this._height = 0;
         this._needsUpdatePipeline = true;
@@ -324,6 +328,11 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     getMemoryBytes() {`,
       ],
     ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUBloomPass\.js$/,
+    why: 'The same for the glow, which had 1.5 GB of its own.',
+    replace: [['    getMemoryBytes() {', '    shrink() { for (const pass of [this._brightPass, ...this._downsamplePasses, ...this._blurHPasses, ...this._blurVPasses, ...this._blendPasses]) pass.shrink(); }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/cameraUniform\.js$/,

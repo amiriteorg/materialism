@@ -113,7 +113,7 @@ export function Viewport() {
       })
     }
 
-    /** The graphics card has stopped, and hasn't drawn anything since. */
+    /** The graphics card has stopped, and there has been no new picture here since. */
     let stopped = false
     // A project that can't be shown is no reason not to show the next one
     off.push(

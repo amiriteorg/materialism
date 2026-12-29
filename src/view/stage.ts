@@ -321,6 +321,10 @@ export class Stage {
     const look = lookOf(p)
     const meshes = this.pending
     const on = new Map<string, number>()
+    // Light goes on a little above or under what it met, and the further from the zero point, the more. A label has to
+    // lie higher than that. In steps, so that it isn't made again for every millimetre
+    const { middle, size } = this.room(p)
+    const above = (1.5 * 2 ** Math.ceil(Math.log2(Math.max(...middle.map(Math.abs)) + size / 2))) / 65536
     for (const label of p.labels) {
       const part = p.parts[label.part]
       const image = this.library.image(label.image)
@@ -329,10 +333,10 @@ export class Stage {
       // Later labels lie on top of earlier ones
       const layer = (on.get(part.id) ?? 0) + 1
       on.set(part.id, layer)
-      const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, layer, part.matrix])
+      const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, layer, part.matrix, Math.max(0.01, above)])
       let shown = this.labels.get(label.id)
       if (shown?.key !== key) {
-        const geometry = this.labelGeometry(label, shape, part.matrix, layer)
+        const geometry = this.labelGeometry(label, shape, part.matrix, layer, above)
         if (!geometry) continue
         const material = shown?.material ?? new OpenPBRMaterial()
         if (shown) shown.mesh.geometry = geometry
@@ -405,12 +409,10 @@ export class Stage {
     return Math.min(low, this.bounds.min[1])
   }
 
-  private labelGeometry(label: Label, shape: Shape, matrix: Mat4, layer: number): Geometry | null {
+  private labelGeometry(label: Label, shape: Shape, matrix: Mat4, layer: number, above: number): Geometry | null {
     const frame = decalFrame(transformNormal(invert(matrix), label.normal), label.angle)
-    // Light goes on a little above or under what it met, and the further from the middle of the room, the more
-    const at = transform(matrix, label.at)
-    const lift = Math.max(0.01, label.width * 0.0004, Math.max(...at.map(Math.abs)) / 16384) * layer
-    const d = makeDecal(shape, matrix, at, frame, label.width, label.width / label.ratio, lift)
+    const lift = Math.max(0.01, label.width * 0.0004, above) * layer
+    const d = makeDecal(shape, matrix, transform(matrix, label.at), frame, label.width, label.width / label.ratio, lift)
     if (d.indices.length === 0) return null
     return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })
   }

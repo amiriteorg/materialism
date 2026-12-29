@@ -635,7 +635,7 @@ async function keepNow(leaving = false): Promise<void> {
   writing = null
 }
 
-/** Loads the page again, but not before the browser has the project. If it can't keep it, a person has to save it first. */
+/** Loads the page again, but not before the browser has what a person made. If it can't keep that, they have to save it to a file first. */
 export async function loadAgain(): Promise<void> {
   warned = false
   await keepNow()
