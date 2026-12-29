@@ -53,8 +53,8 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - Glass and silicone need a thickness. On a part that is a single sheet they look wrong, on one side white.
 - Cloth with real depth opens a little along sharp edges of a part. Rounded edges stay closed.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
-- Large pictures need a graphics card with much memory. 2400 by 1600 points took up to 1.4 GB, 4961 by 3508 (A3) 5.5 GB, and the largest,
-  8192 by 5461, 13.4 GB.
+- Large pictures need a graphics card with much memory. On 29 December 2026, in Chrome 159 on a Mac, the program asked for up to
+  1.4 GB for 2400 by 1600 points, 5.5 GB for A3 (4961 by 3508) and 13.4 GB for 8192 by 5461. It gives them back afterwards.
 - Without WebGPU it uses WebGL 2. A draft of 2400 by 1600 points took 12 times as long there, 195 seconds instead of 17, and it had some
   grain. A pattern is one plain colour there, the backdrop doesn't get darker towards its edges, and the ten
   cameras don't bend lines or show grain.

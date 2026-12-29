@@ -14,7 +14,7 @@ export interface Open {
 }
 
 /** Which browser the tests use, such as BROWSER=msedge. A Windows laptop with two graphics cards needs BROWSER_FLAGS=--force-high-performance-gpu for the faster one. */
-export const LAUNCH = { channel: process.env.BROWSER ?? 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', ...(process.env.BROWSER_FLAGS?.split(' ') ?? [])] }
+export const LAUNCH = { channel: process.env.BROWSER ?? 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', ...(process.env.BROWSER_FLAGS?.split(' ').filter(Boolean) ?? [])] }
 /** What Chrome says about every program on Windows that asks for the faster graphics card. */
 export const isKnown = (said: string): boolean => said.includes('The powerPreference option is currently ignored')
 

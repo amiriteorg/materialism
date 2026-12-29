@@ -222,12 +222,12 @@ try {
     })
     await page.getByRole('heading', { name: 'The graphics card stopped' }).waitFor({ timeout: 30000 })
     await page.screenshot({ path: join(folder, 'smoke-gone.png') })
+    // It was told what had happened
+    said.splice(before)
     await page.getByRole('button', { name: 'Load the page again' }).click()
     await page.waitForFunction(() => GPU.prototype.requestAdapter.toString().includes('native'))
     await samples(20)
     assert.deepEqual(await page.locator('.part').allTextContents(), parts)
-    // It was told what had happened
-    said.splice(before)
     console.log('gone: a graphics card that stays away is reported, and the project is there after loading the page again')
   }
 

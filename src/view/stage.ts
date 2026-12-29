@@ -407,7 +407,8 @@ export class Stage {
 
   private labelGeometry(label: Label, shape: Shape, matrix: Mat4, layer: number): Geometry | null {
     const frame = decalFrame(transformNormal(invert(matrix), label.normal), label.angle)
-    const lift = Math.max(0.01, label.width * 0.0004) * layer
+    // Light goes on a little above or under what it met, and the further from the middle of the room, the more
+    const lift = Math.max(0.01, label.width * 0.0004, Math.max(...label.at.map(Math.abs)) / 16384) * layer
     const d = makeDecal(shape, matrix, transform(matrix, label.at), frame, label.width, label.width / label.ratio, lift)
     if (d.indices.length === 0) return null
     return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })

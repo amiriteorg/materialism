@@ -63,7 +63,7 @@ const PATCHES: Patch[] = [
       ['fn ui(position:vec3f,geometricNormal:vec3f,direction:vec3f)->vec3f{', 'fn ui(position:vec3f,geometricNormal:vec3f,direction:vec3f,start:vec3f)->vec3f{'],
       [
         'let sw=vec3i(256.0*normal);\nlet bits=bitcast<vec3i>(position);\nlet shifted=bitcast<vec3f>(bits+select(sw,-sw,position<vec3f(0.0)));\nreturn select(shifted,position+normal/65536.0,abs(position)<vec3f(1.0/32.0));',
-        'let far=max(max(abs(position.x),abs(position.y)),abs(position.z));\nlet away=max(max(abs(start.x),abs(start.y)),abs(start.z));\nreturn position+normal*max(max(far,1.0)/65536.0,away/1048576.0);',
+        'let far=max(max(abs(position.x),abs(position.y)),abs(position.z));\nlet away=max(max(abs(start.x),abs(start.y)),abs(start.z));\nreturn position+normal*max(max(far,1.0)/65536.0,away/2097152.0);',
       ],
     ],
   },
@@ -85,9 +85,9 @@ const PATCHES: Patch[] = [
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/sampleMaterial\.wgsl\.js$/,
     why: 'The same. And light that goes on from a surface starts as far from it as light that goes to a lamp. Half a micrometre is nothing for a balcony of three metres: it hit the same surface again, and an even wall got stripes.',
     replace: [
-      ['(*path).ray.o=(*si).position+EPS*cT;\n', '(*path).ray.o=ui((*si).position,(*si).faceNormal,cT,(*path).ray.o);\n'],
+      ['(*path).ray.o=(*si).position+EPS*cT;\n', 'let cameFrom=(*path).ray.o;\n(*path).ray.o=ui((*si).position,(*si).faceNormal,cT,cameFrom);\n'],
       ['eZ=ui((*si).position,(*si).faceNormal,lightDir);', 'eZ=ui((*si).position,(*si).faceNormal,lightDir,(*path).ray.o);'],
-      ['(*path).ray.o=(*si).position+EPS*select(-${originalFace}, ${originalFace},dot(${originalFace},cT)>=0.0);', '(*path).ray.o=ui((*si).position,${originalFace},cT,(*path).ray.o);'],
+      ['(*path).ray.o=(*si).position+EPS*select(-${originalFace}, ${originalFace},dot(${originalFace},cT)>=0.0);', '(*path).ray.o=ui((*si).position,${originalFace},cT,cameFrom);'],
       ['(*path).isNextRefraction=isNextRefraction;', '(*path).isNextRefraction=isNextRefraction;\n(*path).hasBounced=(*path).hasBounced|!isNextRefraction;'],
       ['(*path).isNextRefraction=false;', '(*path).isNextRefraction=false;\n(*path).hasBounced=true;'],
       ['if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)){', 'if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)&!(*path).hasBounced){'],
@@ -96,6 +96,11 @@ const PATCHES: Patch[] = [
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/intersect\.wgsl\.js$/,
     why: 'Where a picture begins again was decided once for all pictures of a material, by the size of its finish. Fingerprints have a size of their own, so only a corner of them was seen, again and again like tiles. Every picture begins again by itself anyway.',
+    replace: [['if(uvProjection== ${uvProjectionConstants.triplanar}){\nuv=fract(uv);\n}\n', '']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/wgsl\/chunks\/intersectionAlpha\.wgsl\.js$/,
+    why: 'The same for the shadow of what has holes.',
     replace: [['if(uvProjection== ${uvProjectionConstants.triplanar}){\nuv=fract(uv);\n}\n', '']],
   },
   {

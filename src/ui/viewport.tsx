@@ -49,8 +49,10 @@ export function Viewport() {
   const sheet = useRef<HTMLDivElement>(null)
   const lines = useRef<HTMLCanvasElement>(null)
   const size = useSignal({ width: 0, height: 0 })
-  /** Why there is no picture. A graphics card that has drawn before can do it, so then it has stopped. */
+  /** Why there is no picture at all. */
   const failed = useSignal<{ why: string; stopped?: boolean } | null>(null)
+  /** Why only this project can't be shown. */
+  const stumbled = useSignal<string | null>(null)
   const goal = useSignal({ samples: 400, slow: false })
   const label = useSignal<{ x: number; y: number; name: string } | null>(null)
   /** The point that a click would measure from or to. */
@@ -111,20 +113,18 @@ export function Viewport() {
       })
     }
 
+    /** The graphics card has stopped, and hasn't drawn anything since. */
+    let stopped = false
     // A project that can't be shown is no reason not to show the next one
-    let stumbled = false
-    let worked = false
     off.push(
       effect(() => {
         const { project, passing } = s.shown.value
         try {
           stage.show(project, passing)
-          if (stumbled) failed.value = null
-          stumbled = false
+          stumbled.value = null
         } catch (e) {
           console.error(e)
-          failed.value = { why: String(e) }
-          stumbled = true
+          stumbled.value = String(e)
         }
       }),
       // Only the lines depend on where the mouse is. The picture would begin again each time
@@ -144,21 +144,22 @@ export function Viewport() {
       stage.loop.on('status', ({ status }) => (s.pointing.value = { samples: stage.loop.samples, status })),
       stage.loop.on('sample', ({ samples }) => {
         // It draws again, so whatever went wrong before is over
-        if (failed.value && !stumbled) failed.value = null
-        worked = true
+        if (failed.value) failed.value = null
+        stopped = false
         // Several can come at once, so the count may step over any particular number
         if (s.poster.value === 'on' && samples >= CLEAN * (stage.withoutFilter ? 6 : 1)) s.poster.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'fading'
         const said = s.pointing.value.samples
         if (samples < said || samples < 8 || samples >= said + 8) s.pointing.value = { samples, status: stage.loop.status }
       }),
+      stage.engine.on('devicelost', () => void (stopped = true)),
       stage.engine.on('error', (e) => {
         console.error(e)
-        failed.value = { why: e.message, stopped: worked }
+        failed.value = { why: e.message, stopped }
       }),
     )
     stage.start().then(
       () => (goal.value = { samples: stage.loop.final.maxSamples, slow: stage.withoutFilter }),
-      (e: unknown) => (failed.value = { why: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => (failed.value = { why: e instanceof Error ? e.message : String(e), stopped }),
     )
 
     // The pointer
@@ -387,7 +388,7 @@ export function Viewport() {
         <i class="corners" aria-hidden="true" />
         {s.guides.value && <i class="guides" aria-hidden="true" />}
         {focus && <i class="focus-mark" style={{ left: `${focus.x * 100}%`, top: `${focus.y * 100}%` }} title={`Sharp at ${Math.round(focusDistance(camera))} mm`} />}
-        {waiting && !failed.value && s.poster.value === 'off' && <p class="starting">Preparing the picture. The first time takes a few seconds.</p>}
+        {waiting && !failed.value && !stumbled.value && s.poster.value === 'off' && <p class="starting">Preparing the picture. The first time takes a few seconds.</p>}
       </div>
       <canvas ref={lines} class="lines" aria-hidden="true" />
       {measuring && (
@@ -435,6 +436,13 @@ export function Viewport() {
           <p class="quiet">{failed.value.why}</p>
         </div>
       )}
+      {stumbled.value && !failed.value && (
+        <div class="failed" role="alert">
+          <h2>This can't be shown</h2>
+          <p>Undo the last step, or open another project.</p>
+          <p class="quiet">{stumbled.value}</p>
+        </div>
+      )}
       {failed.value?.stopped && (
         <div class="failed" role="alert">
           <h2>The graphics card stopped</h2>
@@ -442,12 +450,12 @@ export function Viewport() {
           {navigator.userAgent.includes('Windows') && (
             <p>If your laptop has two graphics cards, the browser may be using the weaker one. You can change that in Windows: Settings, System, Display, Graphics. Add this browser there and choose “High performance”.</p>
           )}
-          <button type="button" class="button main" onClick={() => location.reload()}>Load the page again</button>
+          <button type="button" class="button main" onClick={() => void s.loadAgain()}>Load the page again</button>
         </div>
       )}
       <p class="progress" aria-live="off" title="How often each point of the picture has been calculated. It gets cleaner by itself while you leave it alone.">
-        {status === 'finished' ? 'Finished' : waiting || failed.value ? '' : samples > 0 ? `${samples} of ${goal.value.samples}` : 'Moving'}
-        {goal.value.slow && ', slower without WebGPU'}
+        {failed.value || stumbled.value ? '' : status === 'finished' ? 'Finished' : waiting ? '' : samples > 0 ? `${samples} of ${goal.value.samples}` : 'Moving'}
+        {goal.value.slow && !failed.value && !stumbled.value && ', slower without WebGPU'}
       </p>
     </div>
   )
