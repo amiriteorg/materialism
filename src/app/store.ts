@@ -134,6 +134,8 @@ let changed = 0
 /** Counts the steps that change the product, and what it was when the project was last a file. Looking around is no change. */
 let edits = 0
 let filed = 0
+/** What it was when the sample came. */
+let atFirst = -1
 function show(p: Project): void {
   project.value = p
   steps.value = { undo: history.canUndo, redo: history.canRedo }
@@ -529,7 +531,11 @@ function reset(p: Project, a: Assets): void {
   void readImages(a.images.values())
 }
 
-const isEmpty = (): boolean => Object.keys(project.value.parts).length === 0
+/** The sample or the new project as it came, before anybody did something. */
+let came: Project | null = project.value
+/** Nobody has made anything yet: there is no product, and all else is as it came. Where the camera is doesn't matter. */
+const isUntouched = (p = project.value): boolean =>
+  Object.keys(p.parts).length === 0 && !!came && (['name', 'lights', 'shots', 'picture', 'film', 'grade'] as const).every((k) => edit.sameValue(p[k], came![k]))
 
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
@@ -539,7 +545,7 @@ async function mayLeave(): Promise<boolean> {
     say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
     return false
   }
-  if (edits === filed || (isEmpty() && edit.lightOf(project.value) === given)) return true
+  if (edits === filed || isUntouched()) return true
   const answer = await new Promise<'save' | 'drop' | 'stay'>((done) => (leaving.value = done))
   leaving.value = null
   if (answer === 'save') await download()
@@ -551,6 +557,7 @@ export async function openOwn(file: File): Promise<void> {
   await working(`Opening ${file.name}`, async () => {
     const { project: p, assets: a } = await openProject(new Uint8Array(await file.arrayBuffer()))
     sample.value = false
+    came = null
     reset(p, a)
     filed = edits
   })
@@ -561,6 +568,7 @@ export async function startNew(): Promise<void> {
   sample.value = false
   const p = edit.newProject()
   given = edit.lightOf(p)
+  came = p
   reset(p, noAssets())
   filed = edits
 }
@@ -573,9 +581,9 @@ export async function openSample(): Promise<void> {
     const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
     if (!answer.ok) throw new Error('The sample could not be loaded.')
     const { project: p, assets: a } = await openProject(new Uint8Array(await answer.arrayBuffer()))
-    given = edit.lightOf(p)
+    came = p
     reset(p, a)
-    filed = edits
+    filed = atFirst = edits
     sample.value = true
     poster.value = 'loading'
     return true
@@ -626,7 +634,9 @@ const unkept = (): boolean => changed !== written && edits !== filed
 let warned = false
 /** Once is enough. Saving to a file still works. */
 function cannotKeep(): void {
-  if (!warned) say("This browser can't keep your project. Save it to a file before you close the page.", true)
+  // What stands there can be the reason why somebody wants to load the page again
+  const now = note.value?.bad && note.value.action ? note.value : null
+  if (!warned) say(`${now ? `${now.text} ` : ''}This browser can't keep your project. Save it to a file before you close the page.`, true, now?.action)
   warned = true
 }
 
@@ -635,14 +645,14 @@ async function keepNow(leaving = false): Promise<void> {
   clearTimeout(timer)
   if (writing && !leaving) await writing
   // The sample as it comes doesn't have to be kept
-  if (changed === written || (sample.value && edits === filed)) return
+  if (changed === written || (sample.value && edits === atFirst)) return
   if (!tab) return cannotKeep()
   const mark = changed
   const p = project.value
   const large = new Map<string, unknown>()
   for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
   for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
-  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh: edits === filed && isEmpty() && edit.lightOf(p) === given }, large).then(
+  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh: isUntouched(p) }, large).then(
     () => void (written = Math.max(written, mark)),
     // A full disk or a private window
     cannotKeep,
@@ -690,6 +700,8 @@ async function begin(): Promise<void> {
       const p = cleanProject(last.project, (x) => !!a.shapes.get(x), (x) => !!a.images.get(x))
       // Somebody may have set up the light before there was a product
       if (Object.keys(p.parts).length > 0 || last.fresh === false) {
+        came = null
+        atFirst = -1
         reset(p, a)
         filed = last.filed ? edits : -1
         written = changed

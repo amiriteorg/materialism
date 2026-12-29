@@ -287,15 +287,16 @@ try {
     await closed.route(/STLLoader/, (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
     await closed.goto(`http://127.0.0.1:${port}/`)
     await closed.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 60000 })
-    await closed.getByRole('button', { name: 'Graphite', exact: true }).click()
     {
       await closed.locator('.file').click()
       const [chooser] = await Promise.all([closed.waitForEvent('filechooser'), closed.getByRole('menuitem', { name: 'Open a file' }).click()])
-      await chooser.setFiles([{ name: 'part.stl', mimeType: 'application/octet-stream', buffer: Buffer.from('solid a\nendsolid a\n') }])
-      await closed.getByRole('button', { name: "Don't save" }).click()
+      await chooser.setFiles([{ name: 'part.stl', mimeType: 'application/octet-stream', buffer: Buffer.from('solid a\nendsolid a\n') }, { name: 'three.obj', mimeType: 'text/plain', buffer: Buffer.from(threeParts(false)) }])
     }
+    // Both reasons stand there, and neither covers the other
+    await closed.locator('.note[data-bad]', { hasText: /A part of the program did not load.*Save it to a file before you close the page/ }).waitFor({ timeout: 30000 })
     await closed.getByRole('button', { name: 'Load again' }).click()
-    await closed.locator('.note[data-bad]', { hasText: 'Save it to a file before you close the page' }).waitFor({ timeout: 5000 })
+    await closed.locator('.note[data-bad]', { hasText: /^This browser can't keep your project/ }).waitFor({ timeout: 5000 })
+    assert.equal(await closed.locator('.tree .part').count(), 3)
     await closed.context().close()
     console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
   }

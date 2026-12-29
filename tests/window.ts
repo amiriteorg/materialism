@@ -361,7 +361,9 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await light(), 'Rim light')
       // Also when they come from a project that has nothing else in it
       await menu('New project')
-      await store("s.useStudio('noir'); return import('/src/io/file.ts').then(async (f) => s.openFiles([new File([await f.saveProject(s.project.value, f.noAssets())], 'light.materialism')]))")
+      const opened = store("s.useStudio('noir'); return import('/src/io/file.ts').then(async (f) => s.openFiles([new File([await f.saveProject(s.project.value, f.noAssets())], 'light.materialism')]))")
+      await page.getByRole('dialog').getByRole('button', { name: "Don't save" }).click()
+      await opened
       await page.waitForFunction(() => document.querySelectorAll('.tree .part').length === 0 && document.querySelector('.file span')?.textContent === 'Untitled')
       await openFiles([radio])
       await partCount(26)
@@ -1980,6 +1982,16 @@ const jobs: [string, () => Promise<void>][] = [
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click({ timeout: 10000 })
         assert.deepEqual(await store("return [s.project.value.name, s.currentLight.value.shadow, Object.keys(s.project.value.parts).length]"), ['Only a light', 0.37, 0])
       }
+      // What was saved to a file comes back as it was saved, not as it was before
+      await store("return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: 0.74 })))")
+      await saveProject()
+      assert.deepEqual(await after(() => store('return s.loadAgain()').catch(() => undefined)), ['Only a light', 0.74])
+      // A new project that has only a name and a film
+      await menu('New project')
+      await store("s.change({ ...s.project.value, name: 'Launch', film: { ...s.project.value.film, fps: 60 } })")
+      await saveProject()
+      assert.equal((await after(() => store('return s.loadAgain()').catch(() => undefined)))[0], 'Launch')
+      assert.equal(await store<number>('return s.project.value.film.fps'), 60)
       await sampleAgain()
     },
   ],
