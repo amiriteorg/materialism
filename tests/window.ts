@@ -1950,6 +1950,19 @@ const jobs: [string, () => Promise<void>][] = [
         assert.deepEqual(questions, ['beforeunload'])
         assert.equal(await store<string>('return s.currentLook.value.name'), other)
       }
+      // A light that was set up before there is a product stays too. An untouched new project makes room for the sample
+      const isEmpty = (yes: boolean): Promise<unknown> => page.waitForFunction((yes) => (document.querySelectorAll('.tree .part').length === 0) === yes && !!document.querySelector('.file'), yes, { timeout: 60000 })
+      await saveProject()
+      await menu('New project')
+      await store("s.change({ ...s.project.value, name: 'Only a light' })")
+      await store('await s.loadAgain()').catch(() => undefined)
+      await page.waitForFunction("import('/src/app/store.ts').then((s) => s.ready.value)", undefined, { timeout: 60000 })
+      assert.equal(await store<string>('return s.project.value.name'), 'Only a light')
+      await menu('New project')
+      await page.waitForTimeout(1500)
+      await page.reload()
+      await isEmpty(false)
+      assert.equal(await store<string>('return s.project.value.name'), 'Table radio')
     },
   ],
   [

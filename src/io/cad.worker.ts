@@ -2,14 +2,22 @@
 /// <reference lib="webworker" />
 import { arrange } from './cad.ts'
 import type { CadAnswer, CadRequest, Occt } from './cad.ts'
+import { MISSING } from '../core/missing.ts'
 
 declare const self: DedicatedWorkerGlobalScope
 
 let library: Promise<Occt> | null = null
 
 async function load(base: string): Promise<Occt> {
-  const module = (await import(/* @vite-ignore */ new URL('cad/occt.js', base).href)) as { default: (o: object) => Promise<Occt> }
-  return module.default({ locateFile: (name: string) => new URL(`cad/${name}`, base).href })
+  const at = (name: string): string => new URL(`cad/${name}`, base).href
+  try {
+    const module = (await import(/* @vite-ignore */ at('occt.js'))) as { default: (o: object) => Promise<Occt> }
+    return await module.default({ locateFile: at })
+  } catch (error) {
+    // OpenCascade words this in its own way, and differently in each browser. So look whether its files can be had
+    const there = await Promise.all(['occt.js', 'occt-import-js.wasm'].map((name) => fetch(at(name), { method: 'HEAD' }).then((r) => r.ok, () => false)))
+    throw there.every(Boolean) ? error : new Error(MISSING)
+  }
 }
 
 self.onmessage = async (event: MessageEvent<CadRequest>) => {

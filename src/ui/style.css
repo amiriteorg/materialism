@@ -30,7 +30,7 @@ html, body, #app { height: 100% }
 body { overflow: hidden; overscroll-behavior: none }
 #app { display: grid; grid-template-rows: var(--top) minmax(0, 1fr); -webkit-user-select: none; user-select: none }
 /* In index.html. It is seen after a while when the program itself doesn't come */
-#late { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: 30em; padding: 24px; line-height: 1.5; visibility: hidden; animation: late 0s 8s forwards }
+#late { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: 30em; padding: 24px; line-height: 1.5; visibility: hidden; animation: late 0s 8s forwards !important }
 #late a { color: inherit }
 #app:not(:empty) ~ #late { display: none }
 @keyframes late { to { visibility: visible } }

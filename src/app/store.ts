@@ -183,7 +183,7 @@ export function say(text: string, bad = false, action?: { name: string; run: () 
 }
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-const sayWhy = (e: unknown): void => (isMissing(reason(e)) ? say(MISSING, true, { name: 'Load again', run: () => void loadAgain() }) : say(reason(e), true))
+export const sayWhy = (e: unknown, before = ''): void => (isMissing(e) ? say(MISSING, true, { name: 'Load again', run: () => void loadAgain() }) : say(before + reason(e), true))
 
 async function working<T>(what: string, job: () => Promise<T>): Promise<T | undefined> {
   busy.value = what
@@ -309,7 +309,9 @@ export function frameAll(): void {
 
 // Files
 
-async function readImages(list: Iterable<Image>): Promise<void> {
+/** Gives the reason when a file of the program was missing for one of them. */
+async function readImages(list: Iterable<Image>): Promise<unknown> {
+  let missing: unknown
   for (const i of list) {
     if (bitmaps.has(i.id) || lightPictures.has(i.id)) continue
     try {
@@ -321,11 +323,12 @@ async function readImages(list: Iterable<Image>): Promise<void> {
         if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
       }
     } catch (e) {
-      if (isMissing(reason(e))) sayWhy(e)
-      else say(`${i.name} could not be read: ${reason(e)}`, true)
+      if (isMissing(e)) missing = e
+      sayWhy(e, `${i.name} could not be read: `)
     }
   }
   arrived.value++
+  return missing
 }
 
 async function readPicture(i: Image): Promise<ImageBitmap> {
@@ -378,10 +381,10 @@ async function readLight(i: Image): Promise<LightPicture> {
 export async function addImage(file: File): Promise<string> {
   const image: Image = { id: newId('i'), name: file.name, type: file.type || 'application/octet-stream', bytes: new Uint8Array(await file.arrayBuffer()) }
   assets.images.set(image.id, image)
-  await readImages([image])
+  const missing = await readImages([image])
   if (!bitmaps.has(image.id) && !lightPictures.has(image.id)) {
     assets.images.delete(image.id)
-    throw new Error(`${file.name} is not a picture that a browser can read.`)
+    throw missing ?? new Error(`${file.name} is not a picture that a browser can read.`)
   }
   return image.id
 }
@@ -677,7 +680,8 @@ async function begin(): Promise<void> {
         else a.images.set(key, last.get<Image>(name)!)
       }
       const p = cleanProject(last.project, (x) => !!a.shapes.get(x), (x) => !!a.images.get(x))
-      if (Object.keys(p.parts).length > 0) {
+      // Somebody may have set up the light before there was a product
+      if (Object.keys(p.parts).length > 0 || last.filed === false) {
         reset(p, a)
         filed = last.filed ? edits : -1
         written = changed

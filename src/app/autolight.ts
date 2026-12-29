@@ -111,7 +111,7 @@ export async function lightIt(): Promise<boolean> {
     } catch (e) {
       // Changed meanwhile: from the beginning, for the product as it is now. Another product has to be asked for
       if (!asItWas() && isOf(p.parts, s.project.value) && !s.saving.value) continue
-      if (!(e instanceof DOMException && e.name === 'AbortError')) s.say((e as Error).message, true)
+      if (!(e instanceof DOMException && e.name === 'AbortError')) s.sayWhy(e)
       return false
     }
   }
@@ -135,7 +135,7 @@ export async function exposeIt(): Promise<void> {
       s.say(`The exposure is ${exposure > 0 ? '+' : ''}${(exposure as number).toFixed(2)} EV now`, false, { name: 'Undo', run: s.undo })
     }
   } catch (e) {
-    s.say((e as Error).message, true)
+    s.sayWhy(e)
   } finally {
     measuring.value = false
   }

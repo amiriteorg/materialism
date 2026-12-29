@@ -10,7 +10,10 @@ test('a file of the program that did not come is told from everything else that 
     'Importing a module script failed.',
     MISSING,
   ])
-    assert.ok(isMissing(said), said)
+    assert.ok(isMissing(new Error(said)) && isMissing(said), said)
+  // MuTracer has words of its own, and the browser's behind them
+  assert.ok(isMissing(new Error('Failed to load the WebGPU caustics renderer.', { cause: new Error('Importing a module script failed.') })))
   for (const said of ['WebGL 2.0 is required', 'This is not a Materialism project, or it is damaged.', 'GPU device was lost', 'Failed to fetch'])
-    assert.ok(!isMissing(said), said)
+    assert.ok(!isMissing(new Error(said, { cause: new Error('Something else') })), said)
+  for (const nothing of [undefined, null, '']) assert.ok(!isMissing(nothing))
 })

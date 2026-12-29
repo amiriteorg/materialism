@@ -236,13 +236,15 @@ try {
     const visitor = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
     const without = async (file: string): Promise<void> => {
       await visitor.unrouteAll()
-      await visitor.route(new RegExp(`/${file}-[^/]*\\.js$`), (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
+      await visitor.route(new RegExp(`/${file}(-[^/]*\\.js)?$`), (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
     }
     const open = async (name: string, text: string): Promise<void> => {
       await visitor.locator('.file').click()
       const [chooser] = await Promise.all([visitor.waitForEvent('filechooser'), visitor.getByRole('menuitem', { name: 'Open a file' }).click()])
       await chooser.setFiles([{ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) }])
     }
+    // Also for somebody who has asked for less movement: nothing else brings the line up
+    await visitor.emulateMedia({ reducedMotion: 'reduce' })
     await without('index')
     await visitor.goto(`http://127.0.0.1:${port}/`)
     await visitor.getByText('Materialism is still loading').waitFor({ timeout: 15000 })
@@ -254,12 +256,21 @@ try {
     await visitor.getByRole('heading', { name: "A part of the program didn't load" }).waitFor({ timeout: 60000 })
     assert.equal(await visitor.getByText('Materialism is still loading').isVisible(), false)
     await visitor.screenshot({ path: join(folder, `smoke${kind ?? ''}-missing.png`) })
-    for (const [file, name, text] of [['STLLoader', 'part.stl', 'solid a\nendsolid a\n'], ['cad\\.worker', 'part.step', 'ISO-10303-21;']] as const) {
+    for (const [file, name, text] of [['STLLoader', 'part.stl', 'solid a\nendsolid a\n'], ['cad\\.worker', 'part.step', 'ISO-10303-21;'], ['occt\\.js', 'part.step', 'ISO-10303-21;'], ['occt-import-js\\.wasm', 'part.step', 'ISO-10303-21;'], ['EXRLoader', 'sun.exr', 'v/1']] as const) {
       await without(file)
       await visitor.getByRole('button', { name: /Load (the page )?again/ }).first().click()
       await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
       await open(name, text)
       await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 30000 })
+    }
+    if (kind !== 'webgl') {
+      await without('WGPUCaustics')
+      await visitor.getByRole('button', { name: 'Load again' }).click()
+      await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+      await visitor.getByRole('button', { name: 'Render' }).click()
+      await visitor.getByText('Best', { exact: true }).first().click()
+      await visitor.getByRole('button', { name: 'Save the picture' }).click()
+      await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 60000 })
     }
     await visitor.context().close()
     console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
