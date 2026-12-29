@@ -422,7 +422,7 @@ export async function openFiles(files: File[]): Promise<void> {
       if (note.value !== before && note.value?.bad && !wrong?.action) wrong = note.value
     }
     // The next file opened well, and said so in the same place
-    if (wrong && wrong !== note.value) say(wrong.text, true, wrong.action)
+    if (wrong && wrong !== note.value) wrong.action ? sayWhy(new Error(MISSING)) : say(wrong.text, true)
     return
   }
   const light = files.find((f) => LIGHTS.includes(endingOf(f.name)))
@@ -512,7 +512,9 @@ export const sample = signal(false)
 /** A finished picture of the sample, over the real one until that is as clean. It goes at once when anything changes. */
 export const poster = signal<'loading' | 'on' | 'fading' | 'off'>('off')
 
+let resets = 0
 function reset(p: Project, a: Assets): void {
+  resets++
   // All at once: nothing may see the old project with the new shapes
   batch(() => {
     assets = a
@@ -584,10 +586,13 @@ export async function openSample(): Promise<void> {
   if (!(await mayLeave())) return
   // Over nothing it can be there at once. Over another project it has to wait until that one is gone
   if (Object.keys(project.value.parts).length === 0) poster.value = 'loading'
+  const [mark, which] = [edits, resets]
   const done = await working('Opening the sample', async () => {
     const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
     if (!answer.ok) throw new Error('The sample could not be loaded.')
     const { project: p, assets: a } = await openProject(new Uint8Array(await answer.arrayBuffer()))
+    // With a slow connection somebody may have opened a file or changed something by now
+    if (edits !== mark || resets !== which) return false
     came = p
     reset(p, a)
     filed = atFirst = edits
@@ -640,7 +645,7 @@ const unkept = (): boolean => changed !== written && edits !== filed
 
 const NOT_KEPT = "This browser can't keep your project. Save it to a file before you close the page."
 let warned = false
-/** Once is enough. Saving to a file still works. */
+/** Once is enough, as long as it goes on. Saving to a file still works. */
 function cannotKeep(): void {
   // What stands there can be the reason why somebody wants to load the page again
   const now = note.value?.bad && note.value.action ? note.value : null
@@ -663,7 +668,10 @@ async function keepNow(leaving = false): Promise<void> {
   if (!fresh) for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
   if (!fresh) for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
   writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh }, large).then(
-    () => void (written = Math.max(written, mark)),
+    () => {
+      written = Math.max(written, mark)
+      warned = false
+    },
     // A full disk or a private window
     cannotKeep,
   )

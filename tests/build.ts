@@ -283,8 +283,8 @@ try {
     await visitor.context().close()
     // A browser that keeps nothing: the click must not load the page again, and says why
     const [good, stl, step] = [['three.obj', threeParts(false)], ['part.stl', 'solid a\nendsolid a\n'], ['part.step', 'ISO-10303-21;']].map(([name, text]) => ({ name: name!, mimeType: 'application/octet-stream', buffer: Buffer.from(text!) }))
-    // The warning about the storage comes 0.6 s after the good file: once after the failure, and once before it
-    for (const [reader, late, files] of [[/STLLoader/, 0, [stl!, good!]], [/cad\.worker/, 2000, [good!, step!]]] as const) {
+    // The warning about the storage comes 0.6 s after the good file: after the failure, before it, and between two of them
+    for (const [reader, late, files] of [[/STLLoader/, 0, [stl!, good!]], [/cad\.worker/, 2000, [good!, step!]], [/STLLoader|cad\.worker/, 2000, [stl!, good!, step!]]] as const) {
       const closed = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
       await closed.addInitScript(() => Object.defineProperty(window, 'indexedDB', { get: () => { throw new Error('No storage here') } }))
       await closed.route(reader, async (r) => {
@@ -297,7 +297,8 @@ try {
       const [chooser] = await Promise.all([closed.waitForEvent('filechooser'), closed.getByRole('menuitem', { name: 'Open a file' }).click()])
       await chooser.setFiles([...files])
       // Both reasons stand there, and neither covers the other
-      await closed.locator('.note[data-bad]', { hasText: /A part of the program did not load.*Save it to a file before you close the page/ }).waitFor({ timeout: 30000 })
+      await closed.waitForFunction(() => document.querySelectorAll('.tree .part').length === 3 && !document.querySelector('.busy'), undefined, { timeout: 30000 })
+      await closed.locator('.note[data-bad]', { hasText: /A part of the program did not load.*Save it to a file before you close the page/ }).waitFor({ timeout: 5000 })
       await closed.getByRole('button', { name: 'Load again' }).click()
       await closed.locator('.note[data-bad]', { hasText: /^This browser can't keep your project/ }).waitFor({ timeout: 5000 })
       assert.equal(await closed.locator('.tree .part').count(), 3)

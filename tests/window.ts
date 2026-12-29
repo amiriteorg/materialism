@@ -2027,6 +2027,34 @@ const jobs: [string, () => Promise<void>][] = [
       assert.match(await page.locator('.note[data-bad]').innerText(), /A part of the program did not load/)
       await page.unroute(/EXRLoader/)
       await after(() => page.getByRole('button', { name: 'Load again' }).click())
+      // The storage failed once and works again: then there is nothing to warn of
+      await page.evaluate(() => {
+        const { transaction } = IDBDatabase.prototype
+        IDBDatabase.prototype.transaction = () => { throw new Error('Full') }
+        Object.assign(window, { mend: () => (IDBDatabase.prototype.transaction = transaction) })
+      })
+      await store("s.change({ ...s.project.value, name: 'Kept in the end' })")
+      await page.locator('.note[data-bad]', { hasText: "can't keep your project" }).waitFor({ timeout: 5000 })
+      await page.evaluate(() => void (window as unknown as { mend(): void }).mend())
+      await store("s.change({ ...s.project.value, name: 'Kept in the end 2' })")
+      await page.waitForTimeout(1500)
+      await store("s.sayWhy(new Error('A part of the program did not load. Check your connection, then load the page again.'))")
+      assert.equal((await page.locator('.note[data-bad]').innerText()).includes("can't keep your project"), false)
+      assert.equal((await after(() => page.getByRole('button', { name: 'Load again' }).click()))[0], 'Kept in the end 2')
+      // The sample comes late, and somebody has a file of their own open by then
+      await menu('New project')
+      await page.route(/radio\.materialism/, async (r) => {
+        await new Promise((done) => setTimeout(done, 4000))
+        await r.continue()
+      })
+      await store(`void s.openSample(); return s.openFiles([new File([${JSON.stringify(threeParts(false))}], 'three.obj')])`)
+      await store("return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: 0.37 })))")
+      await page.waitForTimeout(6000)
+      const own = (): Promise<[number, number]> => store('return [Object.keys(s.project.value.parts).length, s.currentLight.value.shadow]')
+      assert.deepEqual(await own(), [3, 0.37])
+      await page.unroute(/radio\.materialism/)
+      await after(() => page.reload())
+      assert.deepEqual(await own(), [3, 0.37])
       await sampleAgain()
     },
   ],
