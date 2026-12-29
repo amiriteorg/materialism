@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { identity, invert, multiply, rotation, transform, transformDirection } from '../src/core/math.ts'
 import { PRESETS, cleanMaterial, fromColor, fromPreset, preset } from '../src/core/materials.ts'
-import { hasGrain, turnOf, turned, turns } from '../src/core/turn.ts'
+import { assignPreset, changeMaterial, newProject } from '../src/core/project.ts'
+import { newPattern } from '../src/core/pattern.ts'
+import { hasGrain, turnOf, turned, turnsFor } from '../src/core/turn.ts'
 import type { Mat4, Vec3 } from '../src/core/types.ts'
 import { boxOf } from '../src/io/shape.ts'
 
@@ -63,7 +65,7 @@ test('a turned part stays where it is, and is not mirrored', () => {
 })
 
 test('new materials follow each part, and those of older projects stay as they were', () => {
-  for (const p of PRESETS) assert.equal(turns(fromPreset(p)), hasGrain(fromPreset(p)), p.name)
+  for (const p of PRESETS) assert.equal(turnsFor(fromPreset(p)), hasGrain(fromPreset(p)) ? 'all' : p.pattern?.kind === 'wood' ? 'slanted' : null, p.name)
   // Wood is cut along its grain, but cloth lies the same way on every cushion, and leather has no direction
   const grained = PRESETS.filter((p) => hasGrain(fromPreset(p))).map((p) => p.id)
   for (const id of ['oak-natural', 'oak-veneer', 'cumaru', 'black-veneer', 'steel-brushed', 'brass']) assert.ok(grained.includes(id), id)
@@ -71,10 +73,41 @@ test('new materials follow each part, and those of older projects stay as they w
   assert.equal(fromColor('#808080').follows, true)
   const { follows, ...older } = fromPreset(preset('cumaru'))
   assert.equal(follows, true)
-  assert.equal(turns(cleanMaterial(older)), false, 'a project from before has no word about it')
-  assert.equal(turns(cleanMaterial({ ...older, follows: true })), true)
+  assert.equal(turnsFor(cleanMaterial(older)), null, 'a project from before has no word about it')
+  assert.equal(turnsFor(cleanMaterial({ ...older, follows: true })), 'all')
   // One that came with a map of its own is laid on from six sides, too, once it is wood
-  assert.equal(turns({ ...fromPreset(preset('cumaru')), mapping: 'uv' }), true)
+  assert.equal(turnsFor({ ...fromPreset(preset('cumaru')), mapping: 'uv' }), 'all')
   // A material that somebody kept before keeps its way, too
   assert.equal(fromPreset(cleanMaterial(older)).follows, false)
+})
+
+test('solid wood is only turned on a slanted part, as it finds the longest side of the others itself', () => {
+  assert.equal(turnOf(bar([70, 1000, 30]), [1, 1, 1], 'slanted'), null)
+  const m = rotation([0, 0, 1], 35)
+  runs(turnOf(bar([700, 40, 25], m), [1, 1, 1], 'slanted'), transformDirection(m, [1, 0, 0]), 1e-3)
+  const oak = fromPreset(preset('oak-solid'))
+  assert.equal(turnsFor({ ...oak, pattern: { ...oak.pattern!, axis: 'y' } }), null, 'a direction that somebody chose stays')
+})
+
+test('an older project shares a material that is there already, and only a grain that is new follows', () => {
+  const part = (id: string): Record<string, unknown> => ({ id, name: id, shape: 's', matrix: identity() })
+  /** A project from before, with one material on the part A. */
+  const older = (id: string): ReturnType<typeof newProject> => {
+    const p = newProject()
+    const { follows: _, ...m } = fromPreset(preset(id))
+    const old = cleanMaterial(m)
+    return { ...p, parts: { a: part('a'), b: part('b') } as never, materials: { [old.id]: old }, looks: p.looks.map((l) => ({ ...l, assign: { a: old.id, b: old.id } })) }
+  }
+  const count = (id: string): number => Object.keys(assignPreset(older(id), ['b'], preset(id)).materials).length
+  for (const id of ['rubber-black', 'corduroy-ribbed', 'anodised-graphite', 'steel-polished']) assert.equal(count(id), 1, `${id} is there twice`)
+  assert.equal(count('cumaru'), 2, 'one that follows is another material')
+
+  const p = older('rubber-black')
+  const id = Object.keys(p.materials)[0]!
+  assert.equal(changeMaterial(p, id, { finish: 'brushed' }).materials[id]!.follows, true)
+  assert.equal(changeMaterial(p, id, { pattern: newPattern('wood') }).materials[id]!.follows, true)
+  const wooden = older('cumaru')
+  const wood = Object.keys(wooden.materials)[0]!
+  assert.equal(changeMaterial(wooden, wood, { rough: 0.7 }).materials[wood]!.follows, false, 'it stays as it was')
+  assert.equal(changeMaterial(wooden, wood, { finish: 'brushed' }).materials[wood]!.follows, false)
 })

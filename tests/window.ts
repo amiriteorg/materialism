@@ -1579,12 +1579,16 @@ const jobs: [string, () => Promise<void>][] = [
       const packed = unzipSync((await saveProject()).bytes)
       assert.equal(Object.keys(packed).filter((x) => x.startsWith('images/')).length, 1, 'the picture has to be in the project file')
       await sampleAgain()
+      // As the version before kept it, without a word about following
+      await page.evaluate(`Promise.all([import('/src/app/keep.ts'), import('/src/core/materials.ts')]).then(([k, m]) => { const { follows, ...old } = { ...m.fromPreset(m.preset('cumaru')), id: 'mine-old', name: 'Old rail' }; return k.rework('library', (all) => [...(all ?? []), old]) })`)
       await page.reload()
       await page.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 60000 })
       await page.locator('.tabs').getByRole('button', { name: 'Mine' }).click()
       await drag(await (async () => { const b = (await page.locator('.chip').nth(1).boundingBox())!; return [b.x + 44, b.y + 40] as [number, number] })(), await find('Front plate'))
       const m = await store<{ color: string; rough: number; finish: string; finishSize: number }>(`const p = s.project.value; const part = Object.values(p.parts).find((x) => x.name === 'Front plate'); return p.materials[s.currentLook.value.assign[part.id]]`)
       assert.deepEqual([m.color, m.rough, m.finish, m.finishSize], ['#2f6f62', 0.2, 'hammered', 30])
+      const old = await store<{ name: string; follows: boolean }>(`const of = () => Object.values(s.project.value.parts).find((x) => x.name === 'Front plate').id; s.give_(s.allPresets.value.find((x) => x.name === 'Old rail'), [of()]); return s.project.value.materials[s.currentLook.value.assign[of()]]`)
+      assert.deepEqual([old.name, old.follows], ['Old rail', false], 'what was kept before lies as it did')
     },
   ],
   [

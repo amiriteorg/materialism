@@ -11,6 +11,7 @@ import { stem, withoutNumber } from './parts.ts'
 import { SCANNED } from './scanned.ts'
 import { SCANS } from './scans.ts'
 import type { ScanId } from './scans.ts'
+import { hasGrain, hasSolidGrain } from './turn.ts'
 import type { Camera, Film, Grade, Label, Lamp, Light, Look, Material, ModelFile, Node, Part, Picture, Project, Shot } from './types.ts'
 
 export function newProject(name = 'Untitled'): Project {
@@ -75,6 +76,8 @@ export function sameMaterial(a: Material, b: Material): boolean {
   const { id: _a, ...x } = a
   const { id: _b, ...y } = b
   const keys = new Set([...Object.keys(x), ...Object.keys(y)])
+  // Without a grain there is nothing that could follow, and materials of older projects don't
+  if (!hasGrain(a) && !hasSolidGrain(a)) keys.delete('follows')
   return [...keys].every((k) => sameValue((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k]))
 }
 
@@ -88,7 +91,11 @@ export function scanned(m: Material, scan: string): Partial<Material> {
 export function changeMaterial(p: Project, id: string, change: Partial<Material>): Project {
   const old = p.materials[id]
   if (!old) return p
-  return { ...p, materials: { ...p.materials, [id]: { ...old, ...change, id } } }
+  const next = { ...old, ...change, id }
+  // A grain that is new has no look yet that has to stay
+  const grained = (m: Material): boolean => hasGrain(m) || hasSolidGrain(m)
+  if (!('follows' in change) && !grained(old) && grained(next)) next.follows = true
+  return { ...p, materials: { ...p.materials, [id]: next } }
 }
 
 /** Gives some parts a copy of their material, so that they can change without the others. */

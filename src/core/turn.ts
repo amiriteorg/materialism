@@ -3,15 +3,19 @@
 // that side lies along x. The part itself stays where it is. Cloth isn't turned: it lies the same way on every cushion.
 import { cross, normalize } from './math.ts'
 import type { Box } from './math.ts'
+import { isOwnPiece } from './pattern.ts'
 import { SCANS, isScan } from './scans.ts'
 import type { Scan } from './scans.ts'
 import type { Mat4, Material, Vec3 } from './types.ts'
 
-/** Whether a surface has a grain that can follow a part. */
-export const hasGrain = (m: Pick<Material, 'finish' | 'scan'>): boolean => m.finish === 'brushed' || m.finish === 'wood' || (m.finish === 'scan' && isScan(m.scan) && !!(SCANS[m.scan] as Scan).wood)
+type Grained = Pick<Material, 'finish' | 'scan' | 'pattern'>
+/** Whether the surface has a grain that can follow a part. */
+export const hasGrain = (m: Grained): boolean => m.finish === 'brushed' || m.finish === 'wood' || (m.finish === 'scan' && isScan(m.scan) && !!(SCANS[m.scan] as Scan).wood)
+/** Solid wood finds the longest of a part's own three directions by itself. Only for a slanted part does it need help. */
+export const hasSolidGrain = (m: Grained): boolean => !!m.pattern && isOwnPiece(m.pattern) && m.pattern.axis === 'auto'
 
-/** The ball that materials are shown on has a map of its own. */
-export const turns = (m: Material): boolean => m.follows && hasGrain(m) && m.mapping !== 'flat'
+/** Which parts are turned for a material, if any. The ball that materials are shown on has a map of its own. */
+export const turnsFor = (m: Material): 'all' | 'slanted' | null => (!m.follows || m.mapping === 'flat' ? null : hasGrain(m) ? 'all' : hasSolidGrain(m) ? 'slanted' : null)
 
 interface Solid {
   positions: Float32Array
@@ -23,10 +27,10 @@ const axis = (i: number): Vec3 => [i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1
 const rows = (a: Vec3, b: Vec3, c: Vec3): Mat4 => [a[0], b[0], c[0], 0, a[1], b[1], c[1], 0, a[2], b[2], c[2], 0, 0, 0, 0, 1]
 
 /** How to turn a part's own space, or null if it lies right. `size` is how many mm one unit of it has in each direction. */
-export function turnOf(s: Solid, size: Vec3 = [1, 1, 1]): Mat4 | null {
+export function turnOf(s: Solid, size: Vec3 = [1, 1, 1], which: 'all' | 'slanted' = 'all'): Mat4 | null {
   const even = Math.max(...size) < Math.min(...size) * 1.001
   const slanted = even ? slantOf(s) : null
-  if (slanted) return slanted
+  if (slanted || which === 'slanted') return slanted
   const long = [0, 1, 2].map((i) => (s.box.max[i]! - s.box.min[i]!) * size[i]!)
   const best = [1, 2].reduce((a, i) => (long[i]! > long[a]! * 1.001 ? i : a), 0)
   return best === 0 ? null : rows(axis(best), axis((best + 1) % 3), axis((best + 2) % 3))
