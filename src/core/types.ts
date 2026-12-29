@@ -129,6 +129,8 @@ export interface Material {
   finishSize: number
   finishDepth: number
   finishAngle: number
+  /** Wood and brushed metal run along the longest side of each part. Otherwise they lie the same way on all of them, as in projects from before 29 December 2026. */
+  follows: boolean
   /** The relief is really there, so that one sees it from the side and it throws shadows. Otherwise only the light on it is. */
   raised: boolean
   /** Fingerprints and fine scratches in the shine, 0 to 1. */

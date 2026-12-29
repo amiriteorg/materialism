@@ -219,6 +219,7 @@ async function materialsOf(all: Theirs[], gltf: GLTF | undefined, beside: Map<st
       fuzz: t.sheen ?? 0,
       ...(t.sheen ? { fuzzColor: `#${t.sheenColor.getHexString()}` } : {}),
       glow: shines ? t.emissiveIntensity : 0,
+      follows: true,
       ...(dressed ? { finish: 'skin', skin, mapping: 'uv' } : { edge: 0.15 }),
     })
   }

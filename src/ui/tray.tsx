@@ -6,7 +6,7 @@ import { STYLES, sameGrade } from '../core/grade.ts'
 import { STUDIOS, sameShine } from '../core/light.ts'
 import { CAMERAS, styleOf } from '../core/optics.ts'
 import type { Place } from '../core/light.ts'
-import { FAMILIES, oftenFirst } from '../core/materials.ts'
+import { FAMILIES, fromPreset, oftenFirst } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { clamp } from '../core/math.ts'
 import * as edit from '../core/project.ts'
@@ -61,7 +61,7 @@ function Chip({ preset, material }: { preset?: Preset; material?: Material }) {
     dragging.value = { x: e.clientX, y: e.clientY }
     const parts = partsUnder(e.clientX, e.clientY)
     const now = s.trying.value
-    if (parts.join() !== (now?.parts.join() ?? '')) s.trying.value = parts.length > 0 ? { parts, material: material ?? { ...edit.cleanMaterial(preset), id: 'trying' } } : null
+    if (parts.join() !== (now?.parts.join() ?? '')) s.trying.value = parts.length > 0 ? { parts, material: material ?? { ...fromPreset(preset!), id: 'trying' } } : null
   }
   const up = (e: PointerEvent): void => {
     const was = dragging.value

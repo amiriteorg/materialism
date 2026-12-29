@@ -178,6 +178,32 @@ const measure = (bytes: Buffer, region: Region = [0, 0, 1, 1], other: Buffer = b
     },
     { files: [bytes, other].map((b) => b.toString('base64')), region, w: 900 / coarse, h: 600 / coarse },
   )
+/** How much a picture changes along a line in the window, compared with straight across it. Grain that runs along the line gives less than 1. */
+const grainAlong = async (bytes: Buffer, [x, y]: [number, number], [dx, dy]: [number, number]): Promise<number> => {
+  const b = (await sheet.boundingBox())!
+  return page.evaluate(
+    async ({ data, x, y, dx, dy, wide }) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/*;base64,${data}`)).blob())
+      const c = new OffscreenCanvas(image.width, image.height)
+      const g = c.getContext('2d', { willReadFrequently: true })!
+      g.drawImage(image, 0, 0)
+      const px = g.getImageData(0, 0, c.width, c.height).data
+      const k = image.width / wide
+      const at = (along: number, across: number): number => {
+        const [u, v] = [Math.round((x + dx * along - dy * across) * k), Math.round((y + dy * along + dx * across) * k)]
+        const i = (v * c.width + u) * 4
+        return px[i]! + px[i + 1]! + px[i + 2]!
+      }
+      let [along, across] = [0, 0]
+      for (let i = -60; i <= 60; i++) for (let j = -10; j <= 6; j++) {
+        along += Math.abs(at(i + 4, j) - at(i, j))
+        across += Math.abs(at(i, j + 4) - at(i, j))
+      }
+      return along / across
+    },
+    { data: bytes.toString('base64'), x: x - b.x, y: y - b.y, dx, dy, wide: b.width },
+  )
+}
 /** The backdrop of the sample, and how much of it is left at a place when it fades. */
 const WALL = [0xc9, 0xc1, 0xba] as const
 const faded = (fade: number, x: number, y: number): number => {
@@ -994,6 +1020,47 @@ const jobs: [string, () => Promise<void>][] = [
       await settle(80)
       assert.equal(await materialOf('Case'), 'Oak veneer, oiled')
       assert.ok((await measure(await seen(), undefined, deep)).change < 1, 'the project looks the same after it was opened again')
+    },
+  ],
+  [
+    'grain: wood runs along each part, also along a slanted one, and can lie the same way on all',
+    async () => {
+      const slant = (35 * Math.PI) / 180
+      /** A bar of 400 by 40 by 20 mm on the floor, turned around the vertical, or one that stands. */
+      const bars: [string, (l: number, w: number, h: number) => number[]][] = [
+        ['Sideways', (l, w, h) => [l, h, w + 260]],
+        ['Inwards', (l, w, h) => [w + 440, h, 300 - l]],
+        ['Slanted', (l, w, h) => [l * Math.cos(slant) + w * Math.sin(slant), h, w * Math.cos(slant) - l * Math.sin(slant) + 160]],
+        ['Post', (l, w, h) => [w + 560, l, h + 260]],
+      ]
+      const obj = bars.map(([name, to], n) => `o ${name}\n${[0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => `v ${to(a * 400, c * 40, b * 20).join(' ')}`))).join('\n')}\n${['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f.split(' ').map((i) => Number(i) + n * 8).join(' ')}`).join('\n')}\n`).join('')
+      await menu('New project')
+      await openFiles([{ name: 'bars.obj', mimeType: 'text/plain', buffer: Buffer.from(obj) }])
+      await partCount(4)
+      await store("return import('/src/core/materials.ts').then((m) => { const all = Object.keys(s.project.value.parts); s.give_({ ...m.preset('cumaru'), marks: 0, edge: 0 }, all) })")
+      const ways: Record<string, [number, number]> = { Sideways: [1, 0], Inwards: [0, 1], Slanted: [Math.cos(slant), -Math.sin(slant)], Post: [0, 1] }
+      const grain = async (view: string, names: string[]): Promise<Record<string, number>> => {
+        await mode('Camera')
+        await button(view).click()
+        await settle(160)
+        const picture = await seen()
+        const out: Record<string, number> = {}
+        for (const name of names) out[name] = Number((await grainAlong(picture, await find(name), ways[name]!)).toFixed(2))
+        return out
+      }
+      const above = await grain('Top', ['Sideways', 'Inwards', 'Slanted'])
+      await shot('14-grain')
+      const before = await grain('Front', ['Post'])
+      console.log(`    along compared with across: ${JSON.stringify({ ...above, ...before })}`)
+      for (const [name, v] of Object.entries({ ...above, ...before })) assert.ok(v < 0.85, `the grain doesn't run along ${name}: ${v}`)
+      // The same way on all of them, as in projects from before
+      await mode('Materials')
+      await store("s.choose(Object.values(s.project.value.parts).filter((x) => x.name === 'Inwards').map((x) => x.id))")
+      await page.getByRole('switch', { name: 'Follow each part' }).uncheck()
+      const same = await grain('Top', ['Sideways', 'Inwards'])
+      console.log(`    the same way on all: ${JSON.stringify(same)}`)
+      assert.ok(same.Sideways! < 0.85 && same.Inwards! > 1.3, `without following it runs ${JSON.stringify(same)}`)
+      await sampleAgain()
     },
   ],
   [

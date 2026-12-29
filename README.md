@@ -20,6 +20,7 @@ It is free and open source, and it is made to be an alternative to KeyShot. It i
 | Find your way in large files | Many copies of a part share one row, so that a balcony of 216 parts is a list of 17 |
 | Update it when the CAD file changes | Parts keep their materials, labels and movements, also when some have new names |
 | Put a material on a part | Drag one of 200 onto it. Parts that share a material change together. A flat piece of the surface shows how large its grain is |
+| Let the grain follow the part | Wood and brushed metal run along the longest side of each part, also along a slanted one such as the leg of a chair. Projects from before keep their look, and one switch changes that |
 | Use photographed materials | 29 of them come from photographs of real veneer, leather, cloth and stone, in their real size. Coarse cloth and leather have real depth, which you see along the edges |
 | Make it look used | Fingerprints, fine scratches and worn edges, as much or as little as you like |
 | Change what it is made of | 21 patterns are calculated right through the part, so they have no seams and never repeat: marble, terrazzo, solid wood, forged carbon, turned metal, rust. On top of it comes one of 22 surfaces, from brushed to quilted |

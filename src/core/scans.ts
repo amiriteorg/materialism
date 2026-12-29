@@ -8,6 +8,8 @@ export interface Scan {
   source: string
   /** How many mm our picture shows. Less than the source, so that it stays sharp from close by. */
   size: number
+  /** Wood: its grain runs sideways in our picture. */
+  wood?: boolean
   /** Turned by a quarter, so that wood runs sideways like our own. */
   turned?: boolean
   /** Has colours of its own, that stay as they are. */
@@ -19,16 +21,16 @@ export interface Scan {
 }
 
 export const SCANS = {
-  oak: { name: 'Oak veneer', source: 'white_oak_veneer', size: 500, turned: true },
-  walnut: { name: 'Walnut veneer', source: 'walnut_veneer_02', size: 500 },
-  'walnut-smoked': { name: 'Smoked walnut veneer', source: 'smoked_walnut_veneer', size: 500 },
-  teak: { name: 'Teak veneer', source: 'teak_veneer', size: 500 },
-  maple: { name: 'Maple veneer', source: 'white_maple_veneer', size: 500 },
-  cherry: { name: 'Cherry veneer', source: 'cherry_veneer', size: 500 },
-  rosewood: { name: 'Rosewood veneer', source: 'rosewood_veneer_02', size: 500 },
-  'black-wood': { name: 'Black veneer', source: 'flamed_black_veneer', size: 500 },
-  sapele: { name: 'Sapele veneer', source: 'sapele_veneer', size: 500, turned: true },
-  cumaru: { name: 'Cumaru', source: 'sapele_veneer', size: 500, turned: true, dyed: 'cumaru' },
+  oak: { name: 'Oak veneer', source: 'white_oak_veneer', size: 500, wood: true, turned: true },
+  walnut: { name: 'Walnut veneer', source: 'walnut_veneer_02', size: 500, wood: true },
+  'walnut-smoked': { name: 'Smoked walnut veneer', source: 'smoked_walnut_veneer', size: 500, wood: true },
+  teak: { name: 'Teak veneer', source: 'teak_veneer', size: 500, wood: true },
+  maple: { name: 'Maple veneer', source: 'white_maple_veneer', size: 500, wood: true },
+  cherry: { name: 'Cherry veneer', source: 'cherry_veneer', size: 500, wood: true },
+  rosewood: { name: 'Rosewood veneer', source: 'rosewood_veneer_02', size: 500, wood: true },
+  'black-wood': { name: 'Black veneer', source: 'flamed_black_veneer', size: 500, wood: true },
+  sapele: { name: 'Sapele veneer', source: 'sapele_veneer', size: 500, wood: true, turned: true },
+  cumaru: { name: 'Cumaru', source: 'sapele_veneer', size: 500, wood: true, turned: true, dyed: 'cumaru' },
   leather: { name: 'Leather, fine grain', source: 'leather_white', size: 300 },
   'leather-worn': { name: 'Leather, worn', source: 'brown_leather', size: 300, deep: true },
   'leather-pebbled': { name: 'Leather, pebbled', source: 'leather_red_02', size: 300, deep: true },

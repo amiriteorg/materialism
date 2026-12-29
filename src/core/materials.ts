@@ -27,6 +27,7 @@ export const PLAIN: Omit<Material, 'id' | 'name' | 'family'> = {
   finishSize: 20,
   finishDepth: 0.5,
   finishAngle: 0,
+  follows: false,
   raised: false,
   marks: 0,
   mapping: 'box',
@@ -298,12 +299,12 @@ export function preset(id: string): Preset {
 
 /** A material of the project's own, made from a preset. */
 export function fromPreset(p: Preset): Material {
-  return { ...PLAIN, ...p, id: newId('m') }
+  return { ...PLAIN, follows: true, ...p, id: newId('m') }
 }
 
 /** A plain material in the colour that the CAD program gave a part. */
 export function fromColor(color: string): Material {
-  return { ...PLAIN, id: newId('m'), name: 'From the file', family: 'Plastic', color, edge: 0.15 }
+  return { ...PLAIN, follows: true, id: newId('m'), name: 'From the file', family: 'Plastic', color, edge: 0.15 }
 }
 
 const LIMITS: Partial<Record<keyof Material, [number, number]>> = {
