@@ -8,6 +8,7 @@ test('a file of the program that did not come is told from everything else that 
     'OpenPBR energy table loading failed: Failed to fetch dynamically imported module: https://materialism.app/assets/openPbrEnergyLut-COAo.js',
     'error loading dynamically imported module: https://materialism.app/assets/STLLoader-CQ2b.js',
     'Importing a module script failed.',
+    'Failed to load Material Graph compiler/runtime.',
     MISSING,
   ])
     assert.ok(isMissing(new Error(said)) && isMissing(said), said)

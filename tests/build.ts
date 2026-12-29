@@ -304,6 +304,16 @@ try {
       assert.equal(await closed.locator('.tree .part').count(), 3)
       await closed.context().close()
     }
+    // A pattern is drawn as one plain colour until its file is there, so without that file nobody would know
+    const plain = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+    await plain.route(/\/runtime(-[^/]*\.js)?$/, (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
+    await plain.goto(`http://127.0.0.1:${port}/`)
+    await plain.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 60000 })
+    await plain.unrouteAll()
+    await plain.getByRole('button', { name: 'Load again' }).click()
+    await plain.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+    assert.equal(await plain.locator('.note').count(), 0)
+    await plain.context().close()
     console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
   }
 
