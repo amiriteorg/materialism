@@ -240,15 +240,17 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/renderer\/TileRender\.js$/,
-    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now the first piece is only as large as fits the slowest material of late, and small when nothing is known, and no piece at all is larger than what takes 0.35 seconds at that speed. MuTracer guesses from two or three times how large the pieces can be, and one odd time could make them thirty times larger. Always small would cost a fast card a sixth more time: the size changes after a whole sample, and the first one of a large picture would be hundreds of pieces.',
+    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now the first piece is only as large as fits the slowest material of late, and small when nothing is known, and no piece at all is larger than what takes 0.35 seconds at that speed, or 16,384 points where even those take longer. MuTracer guesses from two or three times how large the pieces can be, and one odd time could make them thirty times larger. Always small would cost a fast card a sixth more time: the size changes after a whole sample, and the first one of a large picture would be hundreds of pieces.',
     replace: [
-      // In ms per point, for all renderers of the page: they share one graphics card. It fades by half in some 350 pieces, so
-      // that one odd time is forgotten, and that glass isn't when the camera looks away from it for a moment
-      ['const initialProbePixels = 262144;', `let slowest = 0;
-const initialProbePixels = () => slowest > 0 ? clamp(40 / slowest, 16384, 98304) : 16384;
+      // In ms per point, for all renderers of the page: they share one graphics card. A time only counts when the next one says
+      // the same, because a saved picture has one for each sample, and an odd one would be remembered for the rest of it. It
+      // fades by half in 14 samples, so that glass isn't forgotten when the camera looks away from it for a moment. The first
+      // piece is what takes 16 ms at that speed: on a slow card, silicone takes twenty times longer than the easiest material
+      ['const initialProbePixels = 262144;', `let slowest = 0, before = 0;
+const initialProbePixels = () => slowest > 0 ? clamp(16 / slowest, 16384, 98304) : 16384;
 function atMost(points, grid, width, height, maxNumTiles) {
     let { columns, rows } = grid;
-    while (width * height > points * columns * rows)
+    while (Math.ceil(width / columns) * Math.ceil(height / rows) > points)
         width / columns > height / rows ? columns++ : rows++;
     const numTiles = columns * rows;
     return numTiles === grid.numTiles || numTiles > maxNumTiles ? grid : { ...grid, columns, rows, numTiles,
@@ -258,7 +260,7 @@ function atMost(points, grid, width, height, maxNumTiles) {
       ['initialProbePixels / aspectRatio', 'initialProbePixels() / aspectRatio'],
       ['if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {', 'result = atMost(lastTraceTime >= 0 && slowest > 0 ? Math.max(16384, 350 / slowest) : initialProbePixels(), result, width, height, maxNumTiles);\n            if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {'],
       // The time of a tiny piece is mostly that of starting it, and says nothing about its points
-      ['lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;', 'const points = width * height / (timedColumns * timedRows);\n            if (points >= 4096) slowest = Math.max(slowest * 0.998, time / points);\n            lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;'],
+      ['lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;', 'const points = width * height / (timedColumns * timedRows);\n            if (points >= 4096) {\n                slowest = Math.max(lastFrameTraceTimeValidCount ? slowest : slowest * 0.95, Math.min(time / points, before));\n                before = time / points;\n            }\n            lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;'],
       ['let pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;', 'let longest = 0, pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;'],
       ['function reset() {', 'function reset() {\n        longest = 0;\n        if (gl?.canvas.pieces) {\n            pixelsPerTile = Math.min(pixelsPerTile, 65536);\n            if (width) calcTileDimensions();\n        }'],
       ['totalElapsedMs += elapsedFrameMs;', 'totalElapsedMs += elapsedFrameMs;\n            longest = Math.max(longest, elapsedFrameMs);'],
@@ -288,6 +290,33 @@ function atMost(points, grid, width, height, maxNumTiles) {
       ['fsDefine: linearToSrgbDefine,', `fsDefine: linearToSrgbDefine + \`${GRAIN}\`,`],
       ["composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);", "composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);\ncompositeDenoiseDisplayPass.setUniform('lensParams', [Math.max(0, temperature), Math.max(1, contrast), Math.max(1, saturation), 0]);"],
       ['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrops?.get(flatColor.slice(0, 3).join()) ?? flatColor).slice(0, 3), 1]'],
+      // Not every browser says how long the graphics card worked: Firefox doesn't. Pieces of 600,000 points were made then. Now
+      // it is the time until all pieces that were handed over together are done, for each of them. One question at a time,
+      // because some browsers only look now and then what is done, and answer all questions at once
+      ['timeQuery ? makeTileRenderWithPredict(WORKGROUP_SIZE) : undefined', 'makeTileRenderWithPredict(WORKGROUP_SIZE)'],
+      ['    function sample(clear, tiles) {', `    let untimed = [], timing = false, doneAt = 0;
+    function timePieces() {
+        const sent = untimed, last = sent.at(-1);
+        untimed = [];
+        timing = sent.length > 0;
+        if (timing) device.queue.onSubmittedWorkDone().then(() => {
+            const now = performance.now(), ms = (now - Math.max(sent[0].at, doneAt)) / sent.length;
+            doneAt = now;
+            if (!disposed && !isFirstFrame && last.view === tileTimingGeneration && sent[0].view === last.view && sent[0].tiles.join() === last.tiles.join())
+                tileRenderWithPredict.setLastTraceTime(ms, ...last.tiles);
+            timePieces();
+        }, () => { timing = false; });
+    }
+    function sample(clear, tiles) {`],
+      ['device.queue.submit([encoder.finish()]);\n        if (graphTimestamp) {', `device.queue.submit([encoder.finish()]);
+        if (!timeQuery) {
+            untimed.push({ at: performance.now(), view: tileTimingGeneration, tiles });
+            if (!timing) {
+                timing = true;
+                queueMicrotask(timePieces);
+            }
+        }
+        if (graphTimestamp) {`],
     ],
   },
   {

@@ -36,9 +36,10 @@ const AIM = 21
 
 /**
  * Takes a picture on a card that needs `start` ms for each piece and `each` µs for each point. The times come two pieces
- * late, as they do in a browser. Gives the time and the points of every piece.
+ * late, as they do in a browser. A saved picture has only the time of one piece of each sample. Gives the time and the
+ * points of every piece.
  */
-function take(p: Pieces, width: number, height: number, samples: number, start: number, each: number, odd = (_i: number): number => 1): { ms: number; points: number }[] {
+function take(p: Pieces, width: number, height: number, samples: number, start: number, each: number, odd = (_i: number, _s: number): number => 1, saved = false): { ms: number; points: number }[] {
   const all: { ms: number; points: number }[] = []
   const late: [number, number, number][] = []
   p.reset()
@@ -49,11 +50,11 @@ function take(p: Pieces, width: number, height: number, samples: number, start: 
     for (let i = 0, count = 1; i < count; i++) {
       const { columns, rows } = p.nextTile()
       count = columns * rows
-      const points = (width * height) / count
-      const ms = (start + (points / 1000) * each) * odd(all.length)
+      const points = Math.ceil(width / columns) * Math.ceil(height / rows)
+      const ms = (start + (points / 1000) * each) * odd(all.length, s)
       all.push({ ms, points })
-      late.push([ms, columns, rows])
-      if (late.length > 2) p.setLastTraceTime(...late.shift()!)
+      if (!saved || i === 0) late.push([ms, columns, rows])
+      if (late.length > (saved ? 0 : 2)) p.setLastTraceTime(...late.shift()!)
     }
   return all
 }
@@ -68,6 +69,14 @@ test('a slow graphics card never gets a large piece, also when only easy materia
   take(p, 1440, 960, 8, 4, OAK)
   const after = longest(take(p, 2400, 1600, 6, 4, SILICONE))
   assert.ok(after < 400, `after oak a piece took ${after} ms`)
+  // Silicone is the first thing after plastic. In the pictures of the materials, where nothing else is, it takes even longer
+  for (const [width, height, each] of [[2400, 1600, SILICONE], [224, 224, 20]] as const) {
+    const q = await pieces()
+    for (let i = 0; i < 6; i++) take(q, 224, 224, 16, 4, 0.4)
+    take(q, 1440, 960, 20, 4, 0.4)
+    const first = longest(take(q, width, height, 4, 4, each))
+    assert.ok(first < 550, `after plastic a piece took ${first} ms`)
+  }
   // Not even after a picture in which there was nearly nothing to do
   for (let i = 0; i < 9; i++) take(p, 1440, 960, 8, 1, 0.05)
   const next = longest(take(p, 2400, 1600, 3, 4, SILICONE))
@@ -81,20 +90,20 @@ test('no piece gets larger than the limit, whatever the times and the shape of t
   p.setSize(2400, 1600)
   p.setDesiredMsPerTile(AIM)
   p.needsUpdatePredicting()
-  let slowest = 0
+  let [slowest, before] = [0, 0]
   for (let s = 0; s < 8; s++)
     for (let i = 0, count = 1; i < count; i++) {
       const { columns, rows } = p.nextTile()
       count = columns * rows
       const points = (2400 * 1600) / count
-      if (slowest) assert.ok(points <= Math.max(16384, 360 / slowest), `sample ${s}: ${points} points`)
+      if (slowest) assert.ok(Math.ceil(2400 / columns) * Math.ceil(1600 / rows) <= Math.max(16384, 350 / slowest), `sample ${s}: ${points} points`)
       const ms = times[Math.min(s, 2)]!
       p.setLastTraceTime(ms, columns, rows)
       // The time of a tiny piece says little about its points
-      if (points >= 4096) slowest = Math.max(slowest * 0.998, ms / points)
+      if (points >= 4096) [slowest, before] = [Math.max(i ? slowest : slowest * 0.95, Math.min(ms / points, before)), ms / points]
     }
   // The number of pieces was rounded, and the first one of a square picture was twice as large as meant
-  for (const [width, height] of [[464, 464], [600, 200], [1000, 333], [90, 1200]] as const) {
+  for (const [width, height] of [[464, 464], [600, 200], [1000, 333], [90, 1200], [990, 893], [2399, 1601]] as const) {
     p = await pieces()
     take(p, 300, 300, 3, 0.1, 0)
     assert.ok(take(p, width, height, 1, 0.1, 0)[0]!.points <= 98304, `${width} by ${height}`)
@@ -111,13 +120,21 @@ test('no piece gets larger than the limit, whatever the times and the shape of t
 
 test('a fast graphics card does not work in tiny pieces', async () => {
   const p = await pieces()
-  take(p, 720, 480, 4, 4, 0.1)
+  // What the screen has shown before somebody saves a picture
+  take(p, 1440, 960, 20, 4, 0.1)
   // Each piece costs 4 ms before it begins: 234 of them for the first sample would be a second
   const count = (): number => take(p, 2400, 1600, 1, 4, 0.1).length
   assert.ok(count() <= 48)
-  // One long moment is forgotten again
+  // One long moment changes nothing for the next picture. After three in a row, the pieces grow again within the same one
   take(p, 2400, 1600, 1, 4, 0.1, (i) => (i === 3 ? 100 : 1))
-  assert.ok(count() > 60)
-  for (let i = 0; i < 12; i++) take(p, 2400, 1600, 12, 4, 0.1)
+  assert.ok(count() <= 48)
+  const few = (long: number, most: number): void => {
+    const all = take(p, 2400, 1600, 80, 4, 0.1, (_, s) => (s >= 10 && s < 10 + long ? 100 : 1), true)
+    const last = all.at(-1)!.points
+    assert.ok(all.length < 80 * most && last > 60000, `${all.length} pieces, the last one of ${last} points`)
+  }
+  few(1, 24)
+  few(3, 60)
+  for (let i = 0; i < 4; i++) take(p, 2400, 1600, 12, 4, 0.1, undefined, true)
   assert.ok(count() <= 48, `${count()} pieces`)
 })
