@@ -267,6 +267,60 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     ],
   },
   {
+    file: /mutracer\/lib\/renderer\/renderPipeline\.js$/,
+    why: 'The room that a large picture needs on the graphics card was kept until the page was loaded again: 4.9 GB after one of 8,192 points. Now it is given back when the picture is done.',
+    replace: [['target.dispose();\n        } },', 'target.dispose();\n            scratch?.shrink();\n        } },']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/ScratchPool\.js$/,
+    why: 'The same.',
+    replace: [['    getMemoryBytes() {', '    shrink() { for (const item of this.resources.values()) item.shrink?.(); }\n    getMemoryBytes() {']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUScratchBuffer\.js$/,
+    why: 'The same. Up to four million points are kept, for the next picture.',
+    replace: [['    getMemoryBytes() {', '    shrink() { if (this.buffer?.size > 4e6 * 16) { this.buffer.destroy(); this.buffer = undefined; } }\n    getMemoryBytes() {']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUScratchTexture\.js$/,
+    why: 'The same.',
+    replace: [['    getMemoryBytes() {', '    shrink() { if (this.texture && this.texture.width * this.texture.height > 4e6) { this.texture.destroy(); this.texture = undefined; } }\n    getMemoryBytes() {']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUFullQuadPass\.js$/,
+    why: 'The same. The next picture sets its size, and gets textures that fit it.',
+    replace: [
+      [
+        '    getMemoryBytes() {',
+        `    shrink() {
+        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        for (const texture of new Set(Object.values(this._outputTextures))) if (!this._retainedOutputs.has(texture)) texture.destroy();
+        this._outputTextures = {};
+        this._capacityWidth = this._capacityHeight = this._width = this._height = 0;
+        this._needsUpdateOutputTextures = this._needsUpdatePipeline = true;
+    }
+    getMemoryBytes() {`,
+      ],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUComputePass\.js$/,
+    why: 'The same.',
+    replace: [
+      [
+        '    getMemoryBytes() {',
+        `    shrink() {
+        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        for (const buffer of Object.values(this._outputBuffers)) buffer.destroy();
+        this._outputBuffers = {};
+        this._capacityWidth = this._capacityHeight = this._width = this._height = 0;
+        this._needsUpdatePipeline = true;
+    }
+    getMemoryBytes() {`,
+      ],
+    ],
+  },
+  {
     file: /mutracer\/lib\/renderer\/cameraUniform\.js$/,
     why: 'Room for what the lens does.',
     replace: [
