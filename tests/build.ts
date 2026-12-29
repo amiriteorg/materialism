@@ -222,8 +222,8 @@ try {
     })
     await page.getByRole('heading', { name: 'The graphics card stopped' }).waitFor({ timeout: 30000 })
     await page.screenshot({ path: join(folder, 'smoke-gone.png') })
-    // It was told what had happened
-    said.splice(before)
+    // It was told what had happened, and nothing else
+    assert.deepEqual(said.splice(before).filter((x) => !isKnown(x) && !/WebGL 2\.0 is required|[Dd]evice|external Instance/.test(x)), [])
     await page.getByRole('button', { name: 'Load the page again' }).click()
     await page.waitForFunction(() => GPU.prototype.requestAdapter.toString().includes('native'))
     await samples(20)

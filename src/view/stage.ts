@@ -2,7 +2,8 @@
 import { GeometryAttribute as Attribute, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, RectLight, Render, RenderLoop, Texture } from '@meimu/mutracer'
 import type { CausticSettings, RenderLoopStatus } from '@meimu/mutracer'
 import { fieldOfView, focusDistance, seeing, sensorHeight, standBack } from '../core/camera.ts'
-import { decalFrame, makeDecal } from '../core/decal.ts'
+import { canTouch, decalFrame, makeDecal } from '../core/decal.ts'
+import type { Place } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
 import { NEAR, forRenderer, paintedLight, panelFor, sameShine } from '../core/light.ts'
 import type { Room } from '../core/light.ts'
@@ -320,7 +321,7 @@ export class Stage {
   private showLabels(p: Project): void {
     const look = lookOf(p)
     const meshes = this.pending
-    const on = new Map<string, number>()
+    const lying: (Place & { part: string; lift: number })[] = []
     // Light goes on a little above or under what it met. How much depends on how far that is from the zero point, and on
     // how far away the camera is: see ui() in build-patches.ts. A label has to lie higher than that. In steps, so that it
     // isn't made again for every millimetre
@@ -331,9 +332,11 @@ export class Stage {
       const image = this.library.image(label.image)
       const shape = part && this.library.shape(part.shape)
       if (!part || !image || !shape) continue
-      // Later labels lie on top of earlier ones, also a small one on a large one
-      const lift = (on.get(part.id) ?? 0) + Math.max(least, label.width * 0.0004)
-      on.set(part.id, lift)
+      // Where labels can touch, later ones lie on top of earlier ones, also a small one on a large one
+      const place = { at: transform(part.matrix, label.at), normal: transformNormal(invert(part.matrix), label.normal), width: label.width, height: label.width / label.ratio }
+      const under = lying.filter((l) => l.part === part.id && canTouch(l, place))
+      const lift = Math.max(0, ...under.map((l) => l.lift)) + Math.max(least, label.width * 0.0004)
+      lying.push({ ...place, part: part.id, lift })
       const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, lift, part.matrix])
       let shown = this.labels.get(label.id)
       if (shown?.key !== key) {
