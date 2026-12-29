@@ -34,12 +34,12 @@ export interface Place {
 
 /**
  * Whether two labels could cover the same spot of a part. It may say yes for two that don't, but never no for two that
- * do. On a round bottle that can be so for labels that face away from each other: both have to face the spot, not one
- * another.
+ * do, not even by rounding. On a round bottle that can be so for labels that face away from each other: both have to face
+ * the spot, not one another.
  */
 export function canTouch(a: Place, b: Place): boolean {
   const size = (p: Place): number => Math.hypot(p.width / 2, p.height / 2, reachOf(p.width, p.height))
-  return dot(normalize(a.normal), normalize(b.normal)) >= 2 * FACING ** 2 - 1 && distance(a.at, b.at) <= size(a) + size(b)
+  return dot(normalize(a.normal), normalize(b.normal)) >= 2 * FACING ** 2 - 1 - 1e-6 && distance(a.at, b.at) <= size(a) + size(b) + 1e-6
 }
 
 interface Corner {
