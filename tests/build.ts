@@ -61,6 +61,7 @@ await page.addInitScript((webgl) => {
   }
   interface Pieces { drawn: () => Promise<void>; next: (isFirst: boolean) => number }
   const now = new WeakMap<HTMLCanvasElement, Pieces | undefined>()
+  let wasRead = false
   Object.defineProperty(HTMLCanvasElement.prototype, 'pieces', {
     get(this: HTMLCanvasElement) {
       return now.get(this)
@@ -68,6 +69,8 @@ await page.addInitScript((webgl) => {
     set(this: HTMLCanvasElement, it: Pieces | undefined) {
       now.set(this, it)
       if (!it) return
+      // The errors of before are cleared at the start of a picture. What was read then doesn't count for this one
+      wasRead = false
       let begun = 0
       let count = 0
       const { next, drawn } = it
@@ -83,7 +86,6 @@ await page.addInitScript((webgl) => {
       }
     },
   })
-  let wasRead = false
   const { readPixels, getError } = WebGL2RenderingContext.prototype
   WebGL2RenderingContext.prototype.readPixels = function (this: WebGL2RenderingContext, ...a: unknown[]) {
     if ((a[2] as number) > 1 && card.stop === ((this.canvas as HTMLCanvasElement).isConnected ? 'reading' : 'reading beside')) stop(this)
