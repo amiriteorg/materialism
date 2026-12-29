@@ -2,11 +2,12 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { PRESETS } from '../src/core/materials.ts'
 import type { Lab } from '../src/lab.ts'
 import { openPage } from './browser.ts'
 
-const root = new URL('..', import.meta.url).pathname
+const root = fileURLToPath(new URL('..', import.meta.url))
 const only = process.argv.slice(2)
 const wanted = PRESETS.filter((p) => only.length === 0 || only.includes(p.id) || only.includes(p.family)).map((p) => p.id)
 const out = join(root, 'public/chips')

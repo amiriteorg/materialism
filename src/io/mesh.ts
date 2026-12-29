@@ -112,7 +112,10 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
         described = new Set(Object.keys(materials.materialsInfo))
         loader.setMaterials(materials)
       }
-      return { root: loader.parse(text), unit: 1, up: 'y', said: (m) => described.has(m.name) }
+      const root = loader.parse(text)
+      // Without normals in the file, three.js gives each triangle one of its own, and a ball looks like a cut stone
+      if (!/^[ \t]*vn[ \t]/m.test(text)) root.traverse((o) => void (o as Mesh).geometry?.deleteAttribute('normal'))
+      return { root, unit: 1, up: 'y', said: (m) => described.has(m.name) }
     }
     case 'stl': {
       const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js')

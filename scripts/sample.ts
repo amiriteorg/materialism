@@ -1,11 +1,12 @@
 // Makes the project that the program opens with: node scripts/sample.ts [folder for test pictures]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Lab } from '../src/lab.ts'
 import type { Project, Vec3 } from '../src/core/types.ts'
 import { openPage } from './browser.ts'
 
-const root = new URL('..', import.meta.url).pathname
+const root = fileURLToPath(new URL('..', import.meta.url))
 const pictures = process.argv[2]
 const bytes = (url: string): Buffer => Buffer.from(url.split(',')[1]!, 'base64')
 const o = await openPage('lab.html', { width: 900, height: 600 })

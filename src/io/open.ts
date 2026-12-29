@@ -6,7 +6,7 @@ import type { Mat4, Material, ModelFile, Node } from '../core/types.ts'
 import type { CadAnswer, CadNode, CadRequest } from './cad.ts'
 import type { Image } from './file.ts'
 import type { Shape } from './shape.ts'
-import { boxOf, joinShapes, makeNormals } from './shape.ts'
+import { boxOf, joinShapes, makeNormals, outward } from './shape.ts'
 
 export interface Opened {
   file: ModelFile
@@ -87,6 +87,7 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
     if (mesh.isMesh && mesh.geometry.getAttribute('position')) {
       const theirs = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       const groups = mesh.geometry.groups.length > 0 && Array.isArray(mesh.material) ? mesh.geometry.groups : [{ start: 0, count: Infinity, materialIndex: 0 }]
+      const fresh: Shape[] = []
       for (const group of groups) {
         const material = theirs[group.materialIndex ?? 0]
         const key = `${mesh.geometry.uuid} ${group.start} ${group.count}`
@@ -95,7 +96,7 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
           const s = shapeFrom(mesh.geometry, group.start, group.count)
           if (!s) continue
           shape = newId('s')
-          shapes.push({ ...s, id: shape })
+          fresh.push({ ...s, id: shape })
           known.set(key, shape)
         }
         const partName = groups.length > 1 && material?.name ? `${name || 'Part'}, ${material.name}` : name || material?.name || 'Part'
@@ -104,6 +105,8 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
         parts.push({ name: partName, path: [...path, partName], shape, matrix: [...matrix.elements] as Mat4, ...(material && materials[material.uuid] ? { material: material.uuid } : {}), ...(color instanceof Color ? { color: `#${color.getHexString()}` } : {}) })
         own.push({ id: newId('n'), name: partName, part: String(parts.length - 1), children: [] })
       }
+      if (fresh.length > 0) outward(fresh)
+      shapes.push(...fresh)
     }
     const below = o.children.flatMap((c) => visit(c, name ? [...path, name] : path))
     if (below.length === 0) return own

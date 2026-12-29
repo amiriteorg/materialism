@@ -5,15 +5,15 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { crc32, deflateSync } from 'node:zlib'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Download, Page } from 'playwright-core'
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import { openPage } from '../scripts/browser.ts'
-import { SIZE, blocks, exr, hdr, twins } from './files.ts'
+import { BALL, SIZE, blocks, exr, hdr, threeParts, twins } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), ...only] = process.argv.slice(2)
 mkdirSync(folder, { recursive: true })
-const root = new URL('..', import.meta.url).pathname
+const root = fileURLToPath(new URL('..', import.meta.url))
 const step = readFileSync(join(root, 'samples/radio.step'), 'utf8')
 
 const o = await openPage('', { width: 1440, height: 900 })
@@ -1060,6 +1060,42 @@ const jobs: [string, () => Promise<void>][] = [
       const same = await grain('Top', ['Sideways', 'Inwards'])
       console.log(`    the same way on all: ${JSON.stringify(same)}`)
       assert.ok(same.Sideways! < 0.85 && same.Inwards! > 1.3, `without following it runs ${JSON.stringify(same)}`)
+      await sampleAgain()
+    },
+  ],
+  [
+    'inside out: a part whose faces point inwards looks like any other, and so does the back of a sheet',
+    async () => {
+      const pictures: Record<string, Buffer> = {}
+      const which: Record<string, string[]> = { 'plastic-black': ['Block', 'Ball', 'Sheet'], oak: ['Block', 'Ball', 'Sheet'], 'glass-clear': ['Block', 'Ball'], 'silicone-white': ['Block', 'Ball'] }
+      await menu('New project')
+      for (const side of ['out', 'in']) {
+        // The second file takes the place of the first one, so light and camera stay
+        await openFiles([text('three.obj', threeParts(side === 'in'))])
+        await partCount(3)
+        if (side === 'out') {
+          // A ball without normals in its file is round, not cut like a stone
+          const off = await store<number>(`
+            const part = Object.values(s.project.value.parts).find((x) => x.name === 'Ball'); const { positions: p, normals: n } = s.shapeOf(part.shape)
+            let worst = 0
+            for (let i = 0; i < p.length; i += 3) if (n[i] || n[i + 1] || n[i + 2]) { const r = [0, 1, 2].map((k) => p[i + k] - ${JSON.stringify(BALL)}[k]); worst = Math.max(worst, Math.acos(Math.min(1, (r[0] * n[i] + r[1] * n[i + 1] + r[2] * n[i + 2]) / Math.hypot(...r)))) }
+            return worst * 180 / Math.PI`)
+          console.log(`    the normals of the ball are at most ${off.toFixed(1)}° off`)
+          assert.ok(off < 3, `the ball isn't round: ${off}`)
+          await store(`const p = s.project.value; s.change({ ...p, picture: { ...p.picture, width: 720, height: 360 }, camera: { ...p.camera, position: [150, 120, 420], target: [90, 18, 20], lens: 60, fstop: 0 } })`)
+        }
+        for (const [id, names] of Object.entries(which)) {
+          await store(`return import('/src/core/materials.ts').then((m) => { const p = Object.values(s.project.value.parts); const of = (all) => p.filter((x) => all.includes(x.name)).map((x) => x.id); s.give_(m.preset('plastic-grey'), of(['Sheet'])); s.give_(m.preset('${id}'), of(${JSON.stringify(names)})) })`)
+          const { bytes } = await saved(() => page.evaluate("import('/src/app/output.ts').then((o) => void o.savePicture('draft'))"))
+          pictures[`${id} ${side}`] = bytes
+          writeFileSync(join(folder, `15-inside-out-${id}-${side}.png`), bytes)
+        }
+      }
+      for (const id of Object.keys(which)) {
+        const { change } = await measure(pictures[`${id} in`]!, undefined, pictures[`${id} out`]!)
+        console.log(`    ${id}: ${change.toFixed(2)} of 255 between the two`)
+        assert.ok(change < 0.6, `${id} looks different from inside out: ${change}`)
+      }
       await sampleAgain()
     },
   ],
