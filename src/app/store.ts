@@ -13,6 +13,7 @@ import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { diagonal, emptyBox, multiply, transformBox, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
+import { MISSING, isMissing } from '../core/missing.ts'
 import { PERFECT, gradeOf } from '../core/optics.ts'
 import type { CameraStyle } from '../core/optics.ts'
 import { matchParts } from '../core/parts.ts'
@@ -182,13 +183,14 @@ export function say(text: string, bad = false, action?: { name: string; run: () 
 }
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const sayWhy = (e: unknown): void => (isMissing(reason(e)) ? say(MISSING, true, { name: 'Load again', run: () => void loadAgain() }) : say(reason(e), true))
 
 async function working<T>(what: string, job: () => Promise<T>): Promise<T | undefined> {
   busy.value = what
   try {
     return await job()
   } catch (e) {
-    say(reason(e), true)
+    sayWhy(e)
     return undefined
   } finally {
     busy.value = null
@@ -319,7 +321,8 @@ async function readImages(list: Iterable<Image>): Promise<void> {
         if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
       }
     } catch (e) {
-      say(`${i.name} could not be read: ${reason(e)}`, true)
+      if (isMissing(reason(e))) sayWhy(e)
+      else say(`${i.name} could not be read: ${reason(e)}`, true)
     }
   }
   arrived.value++

@@ -29,6 +29,11 @@
 html, body, #app { height: 100% }
 body { overflow: hidden; overscroll-behavior: none }
 #app { display: grid; grid-template-rows: var(--top) minmax(0, 1fr); -webkit-user-select: none; user-select: none }
+/* In index.html. It is seen after a while when the program itself doesn't come */
+#late { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: 30em; padding: 24px; line-height: 1.5; visibility: hidden; animation: late 0s 8s forwards }
+#late a { color: inherit }
+#app:not(:empty) ~ #late { display: none }
+@keyframes late { to { visibility: visible } }
 button, input, select { font: inherit; color: inherit }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left }
 button:disabled { opacity: .4; cursor: default }
@@ -365,6 +370,7 @@ button.bar[data-on] { border-color: var(--orange); background: var(--chosen) }
 .note { position: fixed; left: calc(50% + (var(--left) - var(--right)) / 2); bottom: calc(var(--tray) + 76px); translate: -50% 0; display: flex; align-items: center; gap: 12px; background: var(--raised); border: 1px solid var(--track); border-radius: 9px; padding: 6px 6px 6px 16px; max-width: min(620px, calc(100vw - 32px)); z-index: 15; box-shadow: 0 10px 30px #0008 }
 .note[data-bad] { border-color: var(--bad) }
 .note[data-bad] p { color: var(--bad) }
+.note .text { flex: none }
 .busy { position: fixed; left: calc(50% + (var(--left) - var(--right)) / 2); top: 42%; translate: -50% -50%; background: var(--raised); border: 1px solid var(--track); padding: 14px 20px; border-radius: 9px; display: flex; gap: 12px; align-items: center; z-index: 16; box-shadow: 0 10px 30px #0006 }
 .busy i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--track); border-top-color: var(--orange); animation: around .8s linear infinite }
 @keyframes around { to { rotate: 1turn } }

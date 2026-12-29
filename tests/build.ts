@@ -231,6 +231,40 @@ try {
     console.log('gone: a graphics card that stays away is reported, and the project is there after loading the page again')
   }
 
+  // One file of the program after the other doesn't come, as when a new version was put online since the page was opened
+  {
+    const visitor = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+    const without = async (file: string): Promise<void> => {
+      await visitor.unrouteAll()
+      await visitor.route(new RegExp(`/${file}-[^/]*\\.js$`), (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
+    }
+    const open = async (name: string, text: string): Promise<void> => {
+      await visitor.locator('.file').click()
+      const [chooser] = await Promise.all([visitor.waitForEvent('filechooser'), visitor.getByRole('menuitem', { name: 'Open a file' }).click()])
+      await chooser.setFiles([{ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) }])
+    }
+    await without('index')
+    await visitor.goto(`http://127.0.0.1:${port}/`)
+    await visitor.getByText('Materialism is still loading').waitFor({ timeout: 15000 })
+    const box = await visitor.getByText('Materialism is still loading').boundingBox()
+    assert.ok(box && box.y > 0 && box.y + box.height < 900, `the line lies outside of the window, at ${box?.y}`)
+    await visitor.screenshot({ path: join(folder, `smoke${kind ?? ''}-late.png`) })
+    await without('openPbrEnergyLut')
+    await visitor.getByRole('link', { name: 'load the page again' }).click()
+    await visitor.getByRole('heading', { name: "A part of the program didn't load" }).waitFor({ timeout: 60000 })
+    assert.equal(await visitor.getByText('Materialism is still loading').isVisible(), false)
+    await visitor.screenshot({ path: join(folder, `smoke${kind ?? ''}-missing.png`) })
+    for (const [file, name, text] of [['STLLoader', 'part.stl', 'solid a\nendsolid a\n'], ['cad\\.worker', 'part.step', 'ISO-10303-21;']] as const) {
+      await without(file)
+      await visitor.getByRole('button', { name: /Load (the page )?again/ }).first().click()
+      await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+      await open(name, text)
+      await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 30000 })
+    }
+    await visitor.context().close()
+    console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
+  }
+
   await page.goto(`http://127.0.0.1:${port}/about.html`)
   await page.locator('iframe').scrollIntoViewIfNeeded()
   const turned = page.frameLocator('iframe').getByRole('slider', { name: 'Table radio' })

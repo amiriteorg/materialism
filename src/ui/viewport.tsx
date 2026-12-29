@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'preact/hooks'
 import { eyeFor, focusDistance, lookAt, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
 import { lampFor, nearLampFor, toDirection } from '../core/light.ts'
 import { add, diagonal, distance, multiply, scale, transform } from '../core/math.ts'
+import { isMissing } from '../core/missing.ts'
 import { pick } from '../core/pick.ts'
 import type { Hit } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
@@ -429,7 +430,14 @@ export function Viewport() {
       )}
       {measuring && s.measured.value.length === 0 && <p class="aim">Click two points of the product</p>}
       {s.aim.value === 'lamp' && <p class="aim">Click the product where this lamp should shine back at you</p>}
-      {failed.value && !failed.value.stopped && (
+      {failed.value && !failed.value.stopped && isMissing(failed.value.why) && (
+        <div class="failed" role="alert">
+          <h2>A part of the program didn't load</h2>
+          <p>The connection may have broken off, or a new version has just been put online. Your project is still here.</p>
+          <button type="button" class="button main" onClick={() => void s.loadAgain()}>Load the page again</button>
+        </div>
+      )}
+      {failed.value && !failed.value.stopped && !isMissing(failed.value.why) && (
         <div class="failed" role="alert">
           <h2>The picture can't be drawn here</h2>
           <p>Materialism needs a browser with WebGPU or WebGL 2 and a graphics card. A current Chrome, Edge, Safari or Firefox has it.</p>
