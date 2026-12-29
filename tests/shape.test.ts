@@ -18,9 +18,8 @@ const sheet = (): Some => made([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], [0,
 const copy = (s: Some): Some => ({ ...s, normals: s.normals.slice(), indices: s.indices.slice() })
 const against = (s: Some): Some => ({ ...copy(s), normals: s.normals.map((v) => -v) })
 
-/** How often the faces and the normals point away from the middle of a cube. */
-function outside(s: Some): [number, number] {
-  const m = s.box.min.map((v, i) => (v + s.box.max[i]!) / 2)
+/** How often the faces and the normals of a cube point away from its middle. */
+function outside(s: Some, m = s.box.min.map((v, i) => (v + s.box.max[i]!) / 2)): [number, number] {
   const p = (i: number): Vec3 => [0, 1, 2].map((k) => s.positions[i * 3 + k]! - m[k]!) as Vec3
   let [faces, normals] = [0, 0]
   for (let t = 0; t < s.indices.length; t += 3) {
@@ -34,27 +33,66 @@ function outside(s: Some): [number, number] {
   return [faces, normals]
 }
 
+/** The same, after its pieces went through `outward`. */
+const after = (...pieces: Some[]): Some[] => {
+  const out = pieces.map(copy)
+  outward(out)
+  return out
+}
+const INSIDE = reversed(OUT)
+
 test('a closed part whose faces point inwards is turned outwards, and its normals with it', () => {
   const right = cube(10)
   assert.deepEqual(outside(right), [12, 12])
-  assert.deepEqual(outward(copy(right)), right, 'nothing is wrong with this one')
-  assert.deepEqual(outside(cube(10, reversed(OUT))), [0, 0])
-  assert.deepEqual(outside(outward(cube(10, reversed(OUT)))), [12, 12])
-  assert.deepEqual(outside(outward(against(right))), [12, 12], 'only the normals were wrong')
-  assert.deepEqual(outside(outward(against(cube(10, reversed(OUT))))), [12, 12], 'only the faces were wrong')
+  assert.deepEqual(after(right), [right], 'nothing is wrong with this one')
+  assert.deepEqual(outside(cube(10, INSIDE)), [0, 0])
+  assert.deepEqual(outside(after(cube(10, INSIDE))[0]!), [12, 12])
+  assert.deepEqual(outside(after(against(cube(10, INSIDE)))[0]!), [12, 12], 'only the faces were wrong')
+  const small = cube(0.0004, INSIDE, [0.01, 0.02, 0.03])
+  assert.deepEqual(outside(after(small)[0]!), [12, 12], 'a file that counts in metres')
 })
 
-test('the inside of a hollow part keeps pointing into the hollow', () => {
-  const hollow = joinShapes([cube(10), cube(9, reversed(OUT))])
-  assert.deepEqual(outward(copy(hollow)), hollow)
-  const wrong = joinShapes([cube(10, reversed(OUT)), cube(9)])
-  const [faces] = outside(outward(wrong))
-  assert.equal(faces, 12, 'the outer cube points outwards, the inner one inwards')
+test('a hollow goes with the part around it, and other bodies have their own way', () => {
+  const [first, second] = [(s: Some): Some => ({ ...s, indices: s.indices.slice(0, 36) }), (s: Some): Some => ({ ...s, indices: s.indices.slice(36) })]
+  const middle = [900, 40, -300]
+  for (const hollow of [joinShapes([cube(10), cube(9, INSIDE)]), joinShapes([cube(10, INSIDE), cube(9)])]) {
+    const [s] = after(hollow)
+    assert.deepEqual([outside(first(s!), middle), outside(second(s!), middle)], [[12, 12], [0, 0]])
+  }
+  // A large one that is inside out, beside a small one that isn't
+  const [s] = after(joinShapes([cube(10, INSIDE), cube(3, OUT, [950, 40, -300])]))
+  assert.deepEqual([outside(first(s!), middle), outside(second(s!), [950, 40, -300])], [[12, 12], [12, 12]])
 })
 
-test('a sheet has no inside: its faces follow its normals', () => {
-  assert.deepEqual(outward(copy(sheet())), sheet())
-  const s = outward(against(sheet()))
-  assert.deepEqual([...s.indices], reversed([...sheet().indices]))
-  assert.deepEqual(s.normals, against(sheet()).normals)
+test('a part that is cut up by material is looked at as a whole', () => {
+  const [lid, rest] = [cube(10, INSIDE.slice(0, 6)), cube(10, INSIDE.slice(6))]
+  const box = cube(10).box
+  const [a, b] = after({ ...lid, box }, { ...rest, box })
+  assert.deepEqual([outside(a!), outside(b!)], [[2, 2], [10, 10]])
+})
+
+test('what is open stays as it is: a sheet, the wall of a hole, both sides of a slot, a box without a lid', () => {
+  const ring = (i: number, y: number): Vec3 => [20 * Math.cos((i / 32) * 2 * Math.PI), y, 20 * Math.sin((i / 32) * 2 * Math.PI)]
+  const hole = made(Array.from({ length: 32 }, (_, i) => [ring(i, 0), ring(i + 1, 0), ring(i + 1, 40), ring(i, 40)]).flat(), Array.from({ length: 32 }, (_, i) => [0, 1, 2, 0, 2, 3].map((k) => i * 4 + k)).flat())
+  assert.ok(hole.normals[0]! < -0.9, 'the wall faces into the hole')
+  const slot = cube(10, INSIDE.slice(0, 12))
+  for (const s of [sheet(), against(sheet()), hole, slot, cube(10, INSIDE.slice(6)), cube(10, INSIDE.slice(3))]) assert.deepEqual(after(s), [s])
+})
+
+test('a ball without normals is round, whatever its file counts in', () => {
+  for (const size of [24, 0.005, 0.0002]) {
+    const on = (i: number, j: number): Vec3 => {
+      const [a, b] = [(i / 48) * 2 * Math.PI, (j / 24) * Math.PI]
+      return [size * (3 + Math.sin(b) * Math.sin(a)), size * Math.cos(b), -size * Math.sin(b) * Math.cos(a)]
+    }
+    const squares = Array.from({ length: 48 * 24 }, (_, n) => [n % 48, Math.floor(n / 48)] as const)
+    const s = made(squares.flatMap(([i, j]) => [on(i, j), on(i + 1, j), on(i + 1, j + 1), on(i, j + 1)]), squares.flatMap(([, j], n) => [...(j > 0 ? [0, 1, 2] : []), ...(j < 23 ? [0, 2, 3] : [])].map((k) => n * 4 + k)))
+    let worst = 1
+    for (let i = 0; i < s.normals.length; i += 3) {
+      const r = [s.positions[i]! - 3 * size, s.positions[i + 1]!, s.positions[i + 2]!]
+      const n = s.normals.subarray(i, i + 3)
+      worst = Math.min(worst, (r[0]! * n[0]! + r[1]! * n[1]! + r[2]! * n[2]!) / Math.hypot(...r))
+    }
+    assert.ok(worst > Math.cos((2 * Math.PI) / 180), `${size}: up to ${((Math.acos(worst) * 180) / Math.PI).toFixed(1)}° off`)
+  }
 })

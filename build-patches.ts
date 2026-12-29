@@ -97,7 +97,7 @@ const PATCHES: Patch[] = [
     replace: [
       [
         'fn bX(\ntangent:vec3f,\nmaterial:OpenPbrResolvedMaterial,\nbF:vec3f,\nnormal:vec3f\n)->OpenPbrPreparedBsdf{\n',
-        'fn bX(\ntangent:vec3f,\ngiven:OpenPbrResolvedMaterial,\nbF:vec3f,\nnormal:vec3f\n)->OpenPbrPreparedBsdf{\nvar material=given;\nif(material.inside&&material.transmissionWeight<=0.0&&material.subsurfaceWeight<=0.0){material.inside=false;material.relativeIor=1.0/material.specularIor;}\n',
+        'fn bX(\ntangent:vec3f,\ngiven:OpenPbrResolvedMaterial,\nbF:vec3f,\nnormal:vec3f\n)->OpenPbrPreparedBsdf{\nvar material=given;\nif(material.inside&&(material.baseMetalness>=1.0||(material.transmissionWeight<=0.0&&material.subsurfaceWeight<=0.0))){material.inside=false;material.relativeIor=1.0/material.specularIor;}\n',
       ],
     ],
   },
@@ -107,7 +107,7 @@ const PATCHES: Patch[] = [
     replace: [
       [
         'OpenPbrPreparedBsdf bX(\nvec3 tangent,\nOpenPbrResolvedMaterial material,\nvec3 bF,\nvec3 normal\n){\n',
-        'OpenPbrPreparedBsdf bX(\nvec3 tangent,\nOpenPbrResolvedMaterial material,\nvec3 bF,\nvec3 normal\n){\nif(material.inside&&material.transmissionWeight<=0.0&&material.subsurfaceWeight<=0.0){material.inside=false;material.relativeIor=1.0/material.specularIor;}\n',
+        'OpenPbrPreparedBsdf bX(\nvec3 tangent,\nOpenPbrResolvedMaterial material,\nvec3 bF,\nvec3 normal\n){\nif(material.inside&&(material.baseMetalness>=1.0||(material.transmissionWeight<=0.0&&material.subsurfaceWeight<=0.0))){material.inside=false;material.relativeIor=1.0/material.specularIor;}\n',
       ],
     ],
   },
