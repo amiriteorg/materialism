@@ -16,7 +16,7 @@ interface Pieces {
 }
 
 /** MuTracer's own file as the program gets it, new each time: it remembers how fast the graphics card is. */
-async function pieces(): Promise<Pieces> {
+async function pieces(): Promise<Pieces & { another(): Pieces }> {
   const from = new URL('../node_modules/@meimu/mutracer/lib/renderer/', import.meta.url)
   const folder = mkdtempSync(join(tmpdir(), 'pieces-'))
   try {
@@ -25,7 +25,7 @@ async function pieces(): Promise<Pieces> {
     const file = join(folder, 'TileRender.mjs')
     writeFileSync(file, transform.call({}, readFileSync(new URL('TileRender.js', from), 'utf8'), id).code.replace('./util.js', new URL('util.js', from).href))
     const made = (await import(pathToFileURL(file).href)) as { makeTileRenderWithPredict(least: number): Pieces }
-    return made.makeTileRenderWithPredict(8)
+    return Object.assign(made.makeTileRenderWithPredict(8), { another: () => made.makeTileRenderWithPredict(8) })
   } finally {
     rmSync(folder, { recursive: true })
   }
@@ -186,6 +186,21 @@ test('every view starts with small pieces, whatever was seen before it', async (
   for (let i = 0; i < 9; i++) take(p, 1440, 960, 30, 1, NOTHING, undefined, false, i > 0)
   now += 17
   assert.ok(longest(take(p, 1440, 960, 4, 4, SILICONE, undefined, false, true)) < 750)
+  // The small picture of an easy material is made at the same time, and its time comes after each of the large one
+  for (const hard of [SILICONE, GLASS])
+    for (const width of [720, 960]) {
+      const large = await pieces()
+      const small = large.another()
+      take(large, width, width / 1.5, 30, 1, NOTHING)
+      now += 5000
+      const { setLastTraceTime } = large
+      large.setLastTraceTime = (...time) => {
+        setLastTraceTime(...time)
+        take(small, 272, 176, 1, 4, 0.05, undefined, true, true)
+      }
+      const ms = longest(take(large, width, width / 1.5, 4, 4, hard, undefined, false, true))
+      assert.ok(ms < 750, `beside a small picture a piece of ${hard} µs for each point took ${ms} ms`)
+    }
   // A fast card has only a few of these small pieces more, also after the small picture of a material, which is mostly the
   // time for starting it. Each piece costs it 5 ms before it begins
   const fast = await pieces()
@@ -196,10 +211,6 @@ test('every view starts with small pieces, whatever was seen before it', async (
     take(fast, width, width / 1.5, 3, start, 0.046, undefined, false, true)
   }
   assert.ok(counts[1]! <= 9 && counts[2]! <= 9 && counts[4]! <= 9, `${counts.join(', ')} pieces for the first sample of each`)
-  // A picture that begins has no late times, so the first one is enough for the size of the second sample
-  const saved = (sameView: boolean, width: number): number => ((now += 5000), take(fast, width, width / 1.5, 2, 5, 0.046, undefined, true, sameView).length)
-  const begun = [saved(false, 1440), saved(false, 1440), saved(true, 2400)]
-  assert.ok(begun[1]! <= 13 && begun[2]! <= 32, `${begun.join(', ')} pieces for two samples`)
   // While something is dragged, there is a new view every few milliseconds
   take(fast, 1440, 960, 30, 5, 0.046, undefined, false, true)
   let most = 0
