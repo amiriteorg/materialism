@@ -744,6 +744,8 @@ export class Stage {
           samples,
           // A large picture on a slow computer takes as long as it takes
           timeoutMs: Infinity,
+          // It handed eight samples at a time to the graphics card: seconds of work that nobody can stop, and too much for a weak one
+          targetBatchTimeMs: 250,
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })

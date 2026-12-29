@@ -49,7 +49,8 @@ export function Viewport() {
   const sheet = useRef<HTMLDivElement>(null)
   const lines = useRef<HTMLCanvasElement>(null)
   const size = useSignal({ width: 0, height: 0 })
-  const failed = useSignal<string | null>(null)
+  /** Why there is no picture. A graphics card that has drawn before can do it, so then it has stopped. */
+  const failed = useSignal<{ why: string; stopped?: boolean } | null>(null)
   const goal = useSignal({ samples: 400, slow: false })
   const label = useSignal<{ x: number; y: number; name: string } | null>(null)
   /** The point that a click would measure from or to. */
@@ -112,6 +113,7 @@ export function Viewport() {
 
     // A project that can't be shown is no reason not to show the next one
     let stumbled = false
+    let worked = false
     off.push(
       effect(() => {
         const { project, passing } = s.shown.value
@@ -121,7 +123,7 @@ export function Viewport() {
           stumbled = false
         } catch (e) {
           console.error(e)
-          failed.value = String(e)
+          failed.value = { why: String(e) }
           stumbled = true
         }
       }),
@@ -143,6 +145,7 @@ export function Viewport() {
       stage.loop.on('sample', ({ samples }) => {
         // It draws again, so whatever went wrong before is over
         if (failed.value && !stumbled) failed.value = null
+        worked = true
         // Several can come at once, so the count may step over any particular number
         if (s.poster.value === 'on' && samples >= CLEAN * (stage.withoutFilter ? 6 : 1)) s.poster.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'fading'
         const said = s.pointing.value.samples
@@ -150,12 +153,12 @@ export function Viewport() {
       }),
       stage.engine.on('error', (e) => {
         console.error(e)
-        failed.value = e.message
+        failed.value = { why: e.message, stopped: worked }
       }),
     )
     stage.start().then(
       () => (goal.value = { samples: stage.loop.final.maxSamples, slow: stage.withoutFilter }),
-      (e: unknown) => (failed.value = e instanceof Error ? e.message : String(e)),
+      (e: unknown) => (failed.value = { why: e instanceof Error ? e.message : String(e) }),
     )
 
     // The pointer
@@ -425,15 +428,25 @@ export function Viewport() {
       )}
       {measuring && s.measured.value.length === 0 && <p class="aim">Click two points of the product</p>}
       {s.aim.value === 'lamp' && <p class="aim">Click the product where this lamp should shine back at you</p>}
-      {failed.value && (
+      {failed.value && !failed.value.stopped && (
         <div class="failed" role="alert">
           <h2>The picture can't be drawn here</h2>
           <p>Materialism needs a browser with WebGPU or WebGL 2 and a graphics card. A current Chrome, Edge, Safari or Firefox has it.</p>
-          <p class="quiet">{failed.value}</p>
+          <p class="quiet">{failed.value.why}</p>
+        </div>
+      )}
+      {failed.value?.stopped && (
+        <div class="failed" role="alert">
+          <h2>The graphics card stopped</h2>
+          <p>Your project is still here. Load the page again to go on with it.</p>
+          {navigator.userAgent.includes('Windows') && (
+            <p>If your laptop has two graphics cards, the browser may be using the weaker one. You can change that in Windows: Settings, System, Display, Graphics. Add this browser there and choose “High performance”.</p>
+          )}
+          <button type="button" class="button main" onClick={() => location.reload()}>Load the page again</button>
         </div>
       )}
       <p class="progress" aria-live="off" title="How often each point of the picture has been calculated. It gets cleaner by itself while you leave it alone.">
-        {status === 'finished' ? 'Finished' : waiting ? '' : samples > 0 ? `${samples} of ${goal.value.samples}` : 'Moving'}
+        {status === 'finished' ? 'Finished' : waiting || failed.value ? '' : samples > 0 ? `${samples} of ${goal.value.samples}` : 'Moving'}
         {goal.value.slow && ', slower without WebGPU'}
       </p>
     </div>

@@ -7,13 +7,14 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
+import { isKnown, LAUNCH } from '../scripts/browser.ts'
 
 const [folder = join(tmpdir(), 'materialism'), kind] = process.argv.slice(2)
 mkdirSync(folder, { recursive: true })
 const root = fileURLToPath(new URL('..', import.meta.url))
 const server = await preview({ root, preview: { port: 0, host: '127.0.0.1' }, logLevel: 'error' })
 const { port } = server.httpServer.address() as { port: number }
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: kind === 'webgl' ? ['--disable-features=WebGPU', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist'] })
+const browser = await chromium.launch(kind === 'webgl' ? { ...LAUNCH, args: LAUNCH.args.map((x) => (x === '--enable-unsafe-webgpu' ? '--disable-features=WebGPU' : x)) } : LAUNCH)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 /** When the graphics card is stopped on purpose: while a picture is drawn, or at the worst moment, when it is ready and about to be read. */
 type Stop = '' | 'drawing' | 'reading' | 'reading beside' | 'no room'
@@ -182,7 +183,8 @@ try {
     await after.saveAs(second)
     assert.ok(statSync(second).size > 5e4, `${stop}: the picture after that is empty`)
     await inPieces(`the picture after that (${stop})`, 20)
-    await page.evaluate(() => Reflect.deleteProperty(document, 'hidden'))
+    // The browser says when a tab can be seen again, and only then the picture on the screen goes on
+    await page.evaluate(() => Reflect.deleteProperty(document, 'hidden') && document.dispatchEvent(new Event('visibilitychange')))
     given = 0
     console.log(`${stop}: a stopped graphics card is reported, and the next picture is saved`)
   }
@@ -210,6 +212,25 @@ try {
     console.log('beside: a stopped graphics card is reported, and the next try finds a light')
   }
 
+  if (kind !== 'webgl') {
+    // Chrome doesn't always give it back. Then the page says so, and has the same project after it was loaded again
+    const before = said.length
+    const parts = await page.locator('.part').allTextContents()
+    await page.evaluate(() => {
+      GPU.prototype.requestAdapter = async () => null
+      Object.assign(window, { stop: 'drawing' })
+    })
+    await page.getByRole('heading', { name: 'The graphics card stopped' }).waitFor({ timeout: 30000 })
+    await page.screenshot({ path: join(folder, 'smoke-gone.png') })
+    await page.getByRole('button', { name: 'Load the page again' }).click()
+    await page.waitForFunction(() => GPU.prototype.requestAdapter.toString().includes('native'))
+    await samples(20)
+    assert.deepEqual(await page.locator('.part').allTextContents(), parts)
+    // It was told what had happened
+    said.splice(before)
+    console.log('gone: a graphics card that stays away is reported, and the project is there after loading the page again')
+  }
+
   await page.goto(`http://127.0.0.1:${port}/about.html`)
   await page.locator('iframe').scrollIntoViewIfNeeded()
   const turned = page.frameLocator('iframe').getByRole('slider', { name: 'Table radio' })
@@ -222,7 +243,7 @@ try {
   assert.ok((await (await fetch(`http://127.0.0.1:${port}/licences.txt`)).text()).includes('Open CASCADE'))
   assert.deepEqual([...asked], [`127.0.0.1:${port}`], 'it asked another address for something')
   // With WebGL, MuTracer sometimes binds a table one moment before it is filled. Chrome says so, and the picture is right
-  assert.deepEqual(said.filter((x) => !(kind === 'webgl' && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
+  assert.deepEqual(said.filter((x) => !isKnown(x) && !(kind === 'webgl' && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
   console.log('ok')
 } catch (e) {
   console.log(said)
