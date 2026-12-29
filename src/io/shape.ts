@@ -173,7 +173,8 @@ export function outward(pieces: Omit<Shape, 'id'>[]): void {
     const { normals } = pieces[s]!
     for (const i of [a, b, c]) {
       const k = (i - starts[s]!) * 3
-      body.same += x * normals[k]! + y * normals[k + 1]! + z * normals[k + 2]! || 0
+      const same = x * normals[k]! + y * normals[k + 1]! + z * normals[k + 2]!
+      if (Number.isFinite(same)) body.same += same
       grow(body.box, [p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!])
     }
   })
@@ -182,12 +183,11 @@ export function outward(pieces: Omit<Shape, 'id'>[]): void {
   // The largest first. What lies in another body is a hollow of it, and goes with it
   const long = ({ min, max }: Box): number => Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2])
   const holds = (o: Box, i: Box): boolean => [0, 1, 2].every((k) => o.min[k]! < i.min[k]! && o.max[k]! > i.max[k]!)
-  const sorted = [...bodies.values()].sort((a, b) => long(b.box) - long(a.box))
+  const sorted = [...bodies.values()].filter((b) => b.closed).sort((a, b) => long(b.box) - long(a.box))
   sorted.forEach((body, i) => {
-    if (!body.closed) return
     // With very many bodies, looking for the one around each would take minutes
     let o = sorted.length < 20000 ? i - 1 : -1
-    while (o >= 0 && !(sorted[o]!.closed && holds(sorted[o]!.box, body.box))) o--
+    while (o >= 0 && !holds(sorted[o]!.box, body.box)) o--
     body.turn = o < 0 ? body.volume < 0 : sorted[o]!.turn
   })
   const seen = new Uint8Array(p.length / 3)
@@ -246,13 +246,15 @@ export function makeNormals(positions: Float32Array, indices: Uint32Array): { po
     const corner = indices[i]!
     const at = place[corner]!
     const least = limit * long[t / 3]!
-    let x = 0
-    let y = 0
-    let z = 0
-    for (let n = starts[at]!, end = starts[at + 1]!; n < end; n++) {
+    // Where more than a thousand triangles meet, comparing each with all others takes too long
+    const crowded = starts[at + 1]! - starts[at]! > 1000
+    let x = crowded ? flat[t]! : 0
+    let y = crowded ? flat[t + 1]! : 0
+    let z = crowded ? flat[t + 2]! : 0
+    for (let n = starts[at]!, end = crowded ? n : starts[at + 1]!; n < end; n++) {
       const o = around[n]!
       const l = long[o / 3]!
-      if (l > 0 && flat[t]! * flat[o]! + flat[t + 1]! * flat[o + 1]! + flat[t + 2]! * flat[o + 2]! >= least * l) {
+      if (l > 0 && l < Infinity && flat[t]! * flat[o]! + flat[t + 1]! * flat[o + 1]! + flat[t + 2]! * flat[o + 2]! >= least * l) {
         x += flat[o]!
         y += flat[o + 1]!
         z += flat[o + 2]!

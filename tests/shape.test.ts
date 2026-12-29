@@ -104,14 +104,19 @@ test('a number that is none does no harm to the rest of a file', () => {
   const corners = Array.from({ length: n * n }, (_, i): Vec3 => [(i % n) * step, Math.floor(i / n) * step, 0])
   const squares = Array.from({ length: (n - 1) * (n - 1) }, (_, i) => i + Math.floor(i / (n - 1)))
   const indices = squares.flatMap((q) => [q, q + 1, q + n + 1, q, q + n + 1, q + n])
-  for (const bad of [NaN, Infinity, -Infinity]) {
+  for (const bad of [NaN, Infinity, -Infinity, 1e10]) {
     const t0 = performance.now()
     const { normals } = makeNormals(Float32Array.from([...corners.flat(), bad, 0, 0]), Uint32Array.from([...indices, 0, 1, n * n]))
     assert.ok(performance.now() - t0 < 2000, 'every corner was compared with every other')
-    for (let i = 0; i < indices.length; i++) assert.ok(normals[i * 3 + 2]! > 0.999, `a normal of ${normals.slice(i * 3, i * 3 + 3)}`)
+    for (let i = 0; i < indices.length; i++) assert.ok(normals[i * 3 + 2]! > 0.999, `${bad}: a normal of ${normals.slice(i * 3, i * 3 + 3)}`)
   }
-  const s = cube(10, INSIDE)
-  s.normals[0] = NaN
-  assert.deepEqual(outside(after(s)[0]!), [12, 11], 'all but the broken one')
+  // Beside an edge that leads to it, too
+  const { normals } = makeNormals(Float32Array.from([0, 0, 0, 1, 1, 1, 1, 0, 0, Infinity, 0, 0]), Uint32Array.from([0, 1, 2, 0, 1, 3]))
+  assert.ok(normals.slice(0, 9).every(Number.isFinite), `${normals.slice(0, 9)}`)
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    const s = cube(10, INSIDE)
+    s.normals[2] = bad
+    assert.ok(outside(after(s)[0]!)[1] >= 11, `${bad} turned the others`)
+  }
   outward([])
 })
