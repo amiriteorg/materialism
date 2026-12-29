@@ -27,7 +27,7 @@ import { endingOf, openModel, MODELS } from '../io/open.ts'
 import type { Opened } from '../io/open.ts'
 import type { Shape } from '../io/shape.ts'
 import type { Library, Passing, Stage } from '../view/stage.ts'
-import { claim, keep, kept, rework } from './keep.ts'
+import { another, claim, keep, kept, rework } from './keep.ts'
 
 export type Mode = 'materials' | 'light' | 'camera' | 'film'
 export type Picked = { kind: 'parts'; ids: string[] } | { kind: 'label'; id: string } | { kind: 'lamp'; id: string } | { kind: 'move'; id: string } | null
@@ -582,17 +582,30 @@ export async function startNew(): Promise<void> {
   filed = edits
 }
 
+/** Tells whether somebody has opened or changed something since this was called. Moving the camera doesn't count. */
+function watch(): () => boolean {
+  const [mark, which] = [edits, resets]
+  return () => edits !== mark || resets !== which
+}
+
 export async function openSample(): Promise<void> {
   if (!(await mayLeave())) return
   // Over nothing it can be there at once. Over another project it has to wait until that one is gone
   if (Object.keys(project.value.parts).length === 0) poster.value = 'loading'
-  const [mark, which] = [edits, resets]
+  const late = watch()
   const done = await working('Opening the sample', async () => {
-    const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
-    if (!answer.ok) throw new Error('The sample could not be loaded.')
-    const { project: p, assets: a } = await openProject(new Uint8Array(await answer.arrayBuffer()))
-    // With a slow connection somebody may have opened a file or changed something by now
-    if (edits !== mark || resets !== which) return false
+    const read = async (): ReturnType<typeof openProject> => {
+      const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
+      if (!answer.ok) throw new Error('The sample could not be loaded.')
+      return openProject(new Uint8Array(await answer.arrayBuffer()))
+    }
+    // With a slow connection somebody may have something of their own by now. Then nobody misses the sample
+    const found = await read().catch((e) => {
+      if (late()) return null
+      throw e
+    })
+    if (!found || late()) return false
+    const { project: p, assets: a } = found
     came = p
     reset(p, a)
     filed = atFirst = edits
@@ -633,6 +646,7 @@ export function give(blob: Blob, name: string): void {
 // The browser keeps the project, so that closing the tab loses nothing
 
 let tab = ''
+let claimed = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let written = 0
 let writing: Promise<void> | null = null
@@ -649,7 +663,7 @@ let warned = false
 function cannotKeep(): void {
   // What stands there can be the reason why somebody wants to load the page again
   const now = note.value?.bad && note.value.action ? note.value : null
-  if (!warned) say(now ? `${now.text} ${NOT_KEPT}` : NOT_KEPT, true, now?.action)
+  if (!warned) say(now ? `${now.text.replace(` ${NOT_KEPT}`, '')} ${NOT_KEPT}` : NOT_KEPT, true, now?.action)
   warned = true
 }
 
@@ -660,6 +674,8 @@ async function keepNow(leaving = false): Promise<void> {
   // The sample as it comes doesn't have to be kept, but it takes the place of what this tab has kept before
   const asItCame = sample.value && edits === atFirst
   if (changed === written || (asItCame && written === 0)) return
+  // Not before it is known which project this tab has. begin() asks again then
+  if (!claimed) return
   if (!tab) return cannotKeep()
   const mark = changed
   const p = project.value
@@ -691,8 +707,6 @@ export const ready = signal(false)
 
 export async function start(): Promise<void> {
   void readLibrary()
-  await begin()
-  ready.value = true
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) void keepNow(true)
     else void readLibrary()
@@ -702,13 +716,17 @@ export async function start(): Promise<void> {
     void keepNow(true)
     e.preventDefault()
   })
+  await begin()
+  ready.value = true
 }
 
 async function begin(): Promise<void> {
+  const late = watch()
   try {
     const { id, last } = await claim()
-    tab = id
-    if (last) {
+    // Somebody was quicker and has something else already. Then what was kept stays as it is, for another tab
+    tab = last && late() ? await another() : id
+    if (last && !late()) {
       const a = noAssets()
       for (const name of last.large) {
         const [kind, key] = name.split(' ') as [string, string]
@@ -729,8 +747,11 @@ async function begin(): Promise<void> {
     }
   } catch {
     // Nothing can be kept here, or it can't be read any more: begin with the sample, and say so at the first change
+  } finally {
+    claimed = true
+    soon()
   }
-  await openSample()
+  if (!late()) await openSample()
 }
 
 // Materials

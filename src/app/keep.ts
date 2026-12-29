@@ -132,6 +132,15 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
   return { id, last: { ...found, get: <T>(name: string) => large.get(name) as T | undefined } }
 }
 
+/** Gives this tab a project of its own beside the one that it has claimed. */
+export async function another(): Promise<string> {
+  const id = newId('p')
+  await take(id)
+  sessionStorage.setItem(NAME, id)
+  there = new Set()
+  return id
+}
+
 /** Writes a project, and those of its shapes and pictures that aren't there yet. */
 export async function keep(project: Omit<Kept, 'at' | 'large'>, large: Map<string, unknown>): Promise<void> {
   const names = [...large.keys()]

@@ -2088,6 +2088,33 @@ const jobs: [string, () => Promise<void>][] = [
       await opened(third)
       assert.equal(await name(third), 'Second tab')
       await third.close()
+      // Somebody opens a file before the browser knows which project belongs to the tab. Both stay
+      const fourth = await page.context().newPage()
+      await fourth.addInitScript(() => {
+        const { request } = LockManager.prototype
+        LockManager.prototype.request = async function (this: LockManager, ...all: unknown[]) {
+          await new Promise((done) => setTimeout(done, 1500))
+          return (request as (...all: unknown[]) => Promise<unknown>).apply(this, all)
+        } as typeof request
+      })
+      await fourth.goto(page.url())
+      await fourth.evaluate(`import('/src/app/store.ts').then((s) => s.openFiles([new File([${JSON.stringify(threeParts(false))}], 'three.obj')]))`)
+      const parts = (): Promise<number> => fourth.locator('.tree .part').count()
+      assert.equal(await parts(), 3)
+      await fourth.waitForTimeout(6000)
+      assert.equal(await parts(), 3)
+      await fourth.reload()
+      await fourth.waitForFunction(() => document.querySelectorAll('.tree .part').length > 0, undefined, { timeout: 60000 })
+      assert.equal(await parts(), 3)
+      const all = await fourth.evaluate(() => new Promise<string[]>((done) => {
+        const db = indexedDB.open('materialism')
+        db.onsuccess = () => {
+          const r = db.result.transaction('projects').objectStore('projects').getAll() as IDBRequest<{ project: { name: string } }[]>
+          r.onsuccess = () => done((db.result.close(), r.result.map((x) => x.project.name)))
+        }
+      }))
+      assert.ok(all.includes('Second tab') && all.includes('First tab, later'), all.join())
+      await fourth.close()
       await page.bringToFront()
     },
   ],
