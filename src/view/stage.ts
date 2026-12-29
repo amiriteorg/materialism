@@ -27,12 +27,20 @@ import type { Pictures } from './surface.ts'
 declare global {
   /** Read by our patch for MuTracer, see build-patches.ts. */
   var exactBackdrops: Map<string, number[]> | undefined
-  /** The same. While a picture is made without WebGPU: how long the last piece of it took, and what waits for the next one. */
-  interface Pieces {
-    pieces?: { ms: number; drawn: () => Promise<void> } | undefined
+  /** The same, while a picture is made without WebGPU. */
+  interface InPieces {
+    pieces?: Pieces | undefined
   }
-  interface HTMLCanvasElement extends Pieces {}
-  interface OffscreenCanvas extends Pieces {}
+  interface HTMLCanvasElement extends InPieces {}
+  interface OffscreenCanvas extends InPieces {}
+}
+
+/** Without WebGPU a picture is drawn piece by piece, and each piece is waited for. */
+interface Pieces {
+  /** Called before each piece. How many ms the last one took, or 0 when that says nothing. */
+  next: (isFirst: boolean) => number
+  /** Waits until the piece is drawn. */
+  drawn: () => Promise<void>
 }
 
 export interface Library extends Pictures {
@@ -91,16 +99,16 @@ const TONES = { film: { curve: 'aces', level: 0.8 }, true: { curve: 'linear', le
 
 const MORE = 6
 
-const GAVE_UP = 'the graphics card gave up. Try it again, or make a smaller picture.'
+const GAVE_UP = 'The graphics card gave up. Try it again. It can help to close other programs that need it.'
+const TOO_LARGE = "It doesn't fit on the graphics card. Make a smaller picture."
 
-/** The next moment in which something else can happen. In a tab that nobody looks at, timers only run once a second. */
-const soon = (): Promise<unknown> =>
+/** Lets everything else happen that is waiting. In a tab that nobody looks at, timers only run once a second. */
+const breath = (): Promise<void> =>
   new Promise((done) => {
-    if (!document.hidden) return void setTimeout(done)
     const { port1, port2 } = new MessageChannel()
     port1.onmessage = () => {
       port1.close()
-      done(null)
+      done()
     }
     port2.postMessage(null)
   })
@@ -570,20 +578,81 @@ export class Stage {
   /** The graphics card stopped since the last picture was begun. */
   private lost = false
 
-  /** Waits until the graphics card has drawn all that it was given. Only for WebGL: with WebGPU, MuTracer waits by itself. */
-  private async drawn(): Promise<void> {
-    const gl = this.engine.display.canvas.getContext('webgl2') as WebGL2RenderingContext
-    const end = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-    gl.flush()
-    while (end && !gl.isContextLost() && gl.clientWaitSync(end, 0, 0) === gl.TIMEOUT_EXPIRED) await soon()
-    if (gl.isContextLost()) throw new Error(GAVE_UP)
-    gl.deleteSync(end)
+  private get gl(): WebGL2RenderingContext {
+    return this.engine.display.canvas.getContext('webgl2') as WebGL2RenderingContext
   }
 
-  /** From a graphics card that stopped comes an empty picture, and no error. */
+  /** After the graphics card has stopped, it takes a moment until it is there again and is known. */
+  private async known(signal?: AbortSignal): Promise<void> {
+    if (this.engine.info) return
+    let timer
+    await Promise.race([
+      this.engine.init(),
+      new Promise((_, no) => {
+        timer = setTimeout(() => no(new Error(GAVE_UP)), 20000)
+        signal?.addEventListener('abort', () => no(signal.reason), { once: true })
+      }),
+    ])
+    clearTimeout(timer)
+  }
+
+  /** Waits until the graphics card has drawn all that it was given. Only for WebGL: with WebGPU, MuTracer waits by itself. */
+  private async drawn(): Promise<void> {
+    const { gl } = this
+    if (document.hidden) {
+      // Nobody looks, so the program may simply stand still until a point is read that is only drawn after all the rest
+      const was = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null
+      const point = gl.createRenderbuffer()
+      const frame = gl.createFramebuffer()
+      gl.bindRenderbuffer(gl.RENDERBUFFER, point)
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 1, 1)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame)
+      gl.framebufferRenderbuffer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, point)
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was)
+      gl.deleteFramebuffer(frame)
+      gl.deleteRenderbuffer(point)
+      await breath()
+    } else {
+      const end = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      gl.flush()
+      while (end && !gl.isContextLost() && gl.clientWaitSync(end, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise((r) => setTimeout(r))
+      gl.deleteSync(end)
+    }
+    if (gl.isContextLost()) throw new Error(GAVE_UP)
+  }
+
+  private pieces(): Pieces {
+    let from = performance.now()
+    let begun = from
+    let ms = 0
+    let wasFirst = true
+    return {
+      next: (isFirst) => {
+        // With the first one, the model also goes to the graphics card
+        const took = wasFirst ? 0 : ms
+        wasFirst = isFirst
+        begun = performance.now()
+        return took
+      },
+      drawn: async () => {
+        await this.drawn()
+        const now = performance.now()
+        ms = now - from
+        from = now
+        if (now - begun > 300000) throw new Error("The graphics card doesn't get ready for it.")
+      },
+    }
+  }
+
+  /** From a graphics card that stopped, or that has no room left, comes an empty picture and no error. */
   private async picture(render: Render): Promise<Blob> {
     const picture = await this.engine.display.toBlob(render)
-    if (this.withoutFilter) await this.drawn()
+    if (this.withoutFilter) {
+      await this.drawn()
+      const { gl } = this
+      for (let e = gl.getError(); e; e = gl.getError()) if (e === gl.OUT_OF_MEMORY || e === gl.INVALID_FRAMEBUFFER_OPERATION) throw new Error(TOO_LARGE)
+    }
     if (this.lost) throw new Error(GAVE_UP)
     return picture
   }
@@ -627,33 +696,29 @@ export class Stage {
   private async draw(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (render: Render, project: Project, index: number) => Promise<void>): Promise<void> {
     if (this.taking) throw new Error('Another picture is being made.')
     this.taking = true
-    this.lost = false
     this.loop.stop()
     const { canvas } = this.engine.display
-    if (this.withoutFilter) {
-      let from = 0
-      canvas.pieces = {
-        ms: 0,
-        drawn: async () => {
-          await this.drawn()
-          const now = performance.now()
-          canvas.pieces!.ms = now - from
-          from = now
-        },
-      }
-    }
-    const samples = job.samples * (this.withoutFilter ? (job.more ?? MORE) : 1)
-    const render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0, ...(this.withoutFilter ? { timeBudgetMs: 60 } : {}) })
-    this.pictureWidth = 2048
-    this.around = job.around ?? 1
+    let render: Render | undefined
     try {
+      await this.known(job.signal)
+      this.lost = false
+      const inPieces = this.withoutFilter
+      const samples = job.samples * (inPieces ? (job.more ?? MORE) : 1)
+      // The time is for the slowest piece
+      render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0, ...(inPieces ? { timeBudgetMs: 120 } : {}) })
+      this.pictureWidth = 2048
+      this.around = job.around ?? 1
       await this.denoise(render, 'converged')
       for (let i = 0; i < count; i++) {
         job.signal?.throwIfAborted()
+        if (inPieces) {
+          canvas.pieces = this.pieces()
+          while (this.gl.getError());
+        }
         const { project, passing } = at(i)
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
-        if (job.gathers && !this.withoutFilter) render.caustics = gathering(project)
+        if (job.gathers && !inPieces) render.caustics = gathering(project)
         // A photographed material that nothing has shown yet is only fetched now
         await this.library.ready()
         put()
@@ -661,17 +726,21 @@ export class Stage {
         await this.patterns(render, job.signal)
         await render.converge({
           samples,
+          // A large picture on a slow computer takes as long as it takes
           timeoutMs: Infinity,
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })
+        await canvas.pieces?.drawn()
         await use(render, project, i)
       }
     } catch (e) {
+      // With WebGPU, the reason can come a moment after the error
+      await breath()
       throw this.lost ? new Error(GAVE_UP) : e
     } finally {
       canvas.pieces = undefined
-      render.dispose()
+      render?.dispose()
       this.pictureWidth = 1024
       this.taking = false
       if (this.wanted) {
@@ -692,7 +761,7 @@ export class Stage {
     const ready = this.engine.waitForMaterialGraphs(signal ? { signal } : {}).then(() => void (waiting = false))
     while (waiting) {
       if (render.refine() === 'error') break
-      if (this.withoutFilter) await this.drawn()
+      await this.engine.display.canvas.pieces?.drawn()
       await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
     }
     signal?.throwIfAborted()

@@ -14,39 +14,79 @@ const server = await preview({ root, preview: { port: 0, host: '127.0.0.1' }, lo
 const { port } = server.httpServer.address() as { port: number }
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: kind === 'webgl' ? ['--disable-features=WebGPU', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+/** When the graphics card is stopped on purpose: while a picture is drawn, or at the worst moment, when it is ready and about to be read. */
+type Stop = '' | 'drawing' | 'reading' | 'reading beside' | 'no room'
+interface Card {
+  /** How long the graphics card was busy with each piece of work, without WebGPU: for the large picture, and for the small ones beside it. */
+  pieces: number[]
+  beside: number[]
+  stop: Stop
+}
 await page.addInitScript((webgl) => {
-  const on = Object.assign(window, { pieces: 0, longest: 0, stopCard: false })
-  if (webgl) {
-    Object.defineProperty(navigator, 'gpu', { value: undefined })
-    // Looks at how long the graphics card is busy at a time, once its programs are ready
-    setInterval(() => {
-      const ms = [...document.querySelectorAll('canvas')].map((c) => (c as { pieces?: { ms: number } }).pieces?.ms ?? 0).find((x) => x > 0)
-      if (ms && ++on.pieces > 20) on.longest = Math.max(on.longest, ms)
-    }, 50)
-    // Stops the card at the worst moment: the picture is drawn, and is about to be read
-    const read = WebGL2RenderingContext.prototype.readPixels as (...a: unknown[]) => void
-    WebGL2RenderingContext.prototype.readPixels = function (this: WebGL2RenderingContext, ...a: unknown[]) {
-      if (on.stopCard && (this.canvas as HTMLCanvasElement).isConnected) {
-        on.stopCard = false
-        const card = this.getExtension('WEBGL_lose_context')!
-        card.loseContext()
-        setTimeout(() => card.restoreContext(), 1000)
-      }
-      read.apply(this, a)
-    } as typeof WebGL2RenderingContext.prototype.readPixels
-  } else {
+  const card: Card = Object.assign(window, { pieces: [], beside: [], stop: '' as Stop })
+  if (!webgl) {
+    const devices: GPUDevice[] = []
     const ask = GPUAdapter.prototype.requestDevice
-    const cards: GPUDevice[] = []
     GPUAdapter.prototype.requestDevice = async function (what) {
-      const card = await ask.call(this, what)
-      cards.push(card)
-      return card
+      const device = await ask.call(this, what)
+      devices.push(device)
+      return device
     }
-    setInterval(() => {
-      if (!on.stopCard) return
-      on.stopCard = false
-      for (const card of cards.splice(0)) card.destroy()
-    }, 50)
+    const stop = (): void => {
+      card.stop = ''
+      for (const device of devices.splice(0)) device.destroy()
+    }
+    setInterval(() => void (card.stop === 'drawing' && stop()), 50)
+    const map = GPUBuffer.prototype.mapAsync
+    GPUBuffer.prototype.mapAsync = function (...a) {
+      if (card.stop === 'reading' && this.size > 480 * 320 * 4) stop()
+      return map.apply(this, a)
+    }
+    return
+  }
+  Object.defineProperty(navigator, 'gpu', { value: undefined })
+  const stop = (gl: WebGL2RenderingContext): void => {
+    card.stop = ''
+    const it = gl.getExtension('WEBGL_lose_context')!
+    it.loseContext()
+    setTimeout(() => it.restoreContext(), 1000)
+  }
+  interface Pieces { drawn: () => Promise<void>; next: (isFirst: boolean) => number }
+  const now = new WeakMap<HTMLCanvasElement, Pieces | undefined>()
+  Object.defineProperty(HTMLCanvasElement.prototype, 'pieces', {
+    get(this: HTMLCanvasElement) {
+      return now.get(this)
+    },
+    set(this: HTMLCanvasElement, it: Pieces | undefined) {
+      now.set(this, it)
+      if (!it) return
+      let begun = 0
+      let count = 0
+      const { next, drawn } = it
+      it.next = (isFirst) => {
+        begun = performance.now()
+        if (card.stop === 'drawing' && this.isConnected && ++count === 5) stop(this.getContext('webgl2')!)
+        return next(isFirst)
+      }
+      it.drawn = async () => {
+        await drawn()
+        if (begun) card[this.isConnected ? 'pieces' : 'beside'].push(performance.now() - begun)
+        begun = 0
+      }
+    },
+  })
+  let wasRead = false
+  const { readPixels, getError } = WebGL2RenderingContext.prototype
+  WebGL2RenderingContext.prototype.readPixels = function (this: WebGL2RenderingContext, ...a: unknown[]) {
+    if ((a[2] as number) > 1 && card.stop === ((this.canvas as HTMLCanvasElement).isConnected ? 'reading' : 'reading beside')) stop(this)
+    ;(readPixels as (...a: unknown[]) => void).apply(this, a)
+    wasRead = (a[2] as number) > 1 && (this.canvas as HTMLCanvasElement).isConnected
+  } as typeof readPixels
+  WebGL2RenderingContext.prototype.getError = function () {
+    const e = getError.call(this)
+    if (e || card.stop !== 'no room' || !wasRead) return e
+    card.stop = ''
+    return this.OUT_OF_MEMORY
   }
 }, kind === 'webgl')
 const said: string[] = []
@@ -93,37 +133,67 @@ try {
   await file.saveAs(saved)
   console.log(`a draft of 2400 by 1600 after ${((Date.now() - t) / 1000).toFixed(1)} s`)
   assert.ok(statSync(saved).size > 1e6, 'the saved picture is empty')
-  if (kind === 'webgl') {
-    // Without a wait after each piece, minutes of work pile up. That can stop the whole screen of a computer
-    const { pieces, longest } = await page.evaluate(() => {
-      const { pieces, longest } = window as unknown as { pieces: number; longest: number }
-      return { pieces, longest }
-    })
-    console.log(`the longest piece of work took ${longest.toFixed(0)} ms`)
-    assert.ok(pieces > 100 && longest < 1500, `${pieces} pieces, the longest took ${longest} ms`)
+  const pieces = (which: 'pieces' | 'beside' = 'pieces'): Promise<number[]> => page.evaluate((which) => (window as unknown as Card)[which].splice(0), which)
+  /** Without a wait after each piece, minutes of work pile up. That can stop the whole screen of a computer. */
+  const inPieces = async (what: string, least: number, which: 'pieces' | 'beside' = 'pieces'): Promise<void> => {
+    if (kind !== 'webgl') return
+    // Chrome still gets its programs ready during the first ones
+    const all = (await pieces(which)).slice(5)
+    const longest = Math.max(...all)
+    console.log(`${what}: ${all.length} pieces, the longest took ${longest.toFixed(0)} ms`)
+    assert.ok(all.length >= least && longest < 1500, `${what}: ${all.length} pieces, the longest took ${longest} ms`)
   }
+  await inPieces('the draft', 500)
 
-  // When the graphics card stops there is a message and no empty picture, and the next one can be saved
-  await page.getByRole('button', { name: 'Render', exact: true }).click()
-  await page.getByLabel('Width').first().fill('480')
-  await page.getByLabel('Width').first().press('Enter')
+  // When the graphics card stops there is a message and no empty picture, and the next one can be saved right away
   let given = 0
   page.on('download', () => void given++)
-  await page.getByRole('button', { name: 'Save the picture' }).click()
-  await page.evaluate(() => Object.assign(window, { stopCard: true }))
-  await Promise.race([page.waitForEvent('download', { timeout: 120000 }), page.getByText(/graphics card gave up/).waitFor({ timeout: 120000 })])
-  assert.equal(given, 0, 'it saved a picture although the graphics card had stopped')
-  await samples(5)
-  await page.getByRole('button', { name: 'Render', exact: true }).click()
-  const [after] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.getByRole('button', { name: 'Save the picture' }).click()])
-  const second = join(folder, `smoke${kind ?? ''}-after.png`)
-  await after.saveAs(second)
-  assert.ok(statSync(second).size > 5e4, 'the picture after that is empty')
-  console.log('a stopped graphics card is reported, and the next picture is saved')
+  const press = async (stop: Stop): Promise<void> => {
+    await page.getByRole('button', { name: 'Render', exact: true }).click()
+    await page.getByLabel('Width').first().fill('480')
+    await page.getByLabel('Width').first().press('Enter')
+    const arm = (): Promise<void> => page.evaluate((stop) => void Object.assign(window, { stop }), stop)
+    if (stop !== 'drawing') await arm()
+    await page.getByRole('button', { name: 'Save the picture' }).click()
+    if (stop === 'drawing') await arm()
+  }
+  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ...(kind === 'webgl' ? ([['no room', /doesn't fit on the graphics card/]] as [Stop, RegExp][]) : [])]
+  for (const [stop, message] of stops) {
+    await pieces()
+    await press(stop)
+    await page.locator('.note', { hasText: 'could not be made' }).waitFor({ timeout: 120000 })
+    assert.match((await page.locator('.note').textContent())!, message)
+    assert.equal(given, 0, `${stop}: it saved a picture although the graphics card had stopped`)
+    // At once, and while nobody looks at the tab: then timers are slow, so it waits in another way
+    if (stop === 'reading') await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }))
+    await pieces()
+    const [after] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), press('')])
+    const second = join(folder, `smoke${kind ?? ''}-after-${stop.replace(' ', '-')}.png`)
+    await after.saveAs(second)
+    assert.ok(statSync(second).size > 5e4, `${stop}: the picture after that is empty`)
+    await inPieces(`the picture after that (${stop})`, 20)
+    await page.evaluate(() => Reflect.deleteProperty(document, 'hidden'))
+    given = 0
+    console.log(`${stop}: a stopped graphics card is reported, and the next picture is saved`)
+  }
+  if (kind === 'webgl') {
+    // The small renderer beside the large one has a graphics card of its own to lose
+    const light = page.getByRole('button', { name: 'Light it for me' })
+    await page.evaluate(() => void Object.assign(window, { stop: 'reading beside' }))
+    await light.click()
+    await page.locator('.note', { hasText: 'The graphics card gave up' }).waitFor({ timeout: 120000 })
+    await pieces('beside')
+    await light.click()
+    await page.getByRole('button', { name: /^See \d more lights/ }).waitFor({ timeout: 300000 })
+    await inPieces('lighting again', 20, 'beside')
+    console.log('beside: a stopped graphics card is reported, and the next try finds a light')
+  }
 
   await page.goto(`http://127.0.0.1:${port}/about.html`)
   await page.locator('iframe').scrollIntoViewIfNeeded()
   const turned = page.frameLocator('iframe').getByRole('slider', { name: 'Table radio' })
+  // It can be turned once its first picture is there
+  await page.frameLocator('iframe').locator('[aria-valuetext]').waitFor({ timeout: 60000 })
   await turned.press('ArrowRight')
   assert.equal(await turned.getAttribute('aria-valuetext'), '15°')
   await page.waitForTimeout(500)
