@@ -12,10 +12,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test 'tests/**/*.test.ts'",
+    "test": "node --test \"tests/**/*.test.ts\"",
     "test:window": "node tests/window.ts",
     "test:build": "npm run build && node tests/build.ts",
-    "check": "tsc --noEmit && node --test 'tests/**/*.test.ts'"
+    "check": "tsc --noEmit && node --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "6.0.0",
