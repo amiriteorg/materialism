@@ -89,7 +89,7 @@ test('solid wood is only turned on a slanted part, as it finds the longest side 
   assert.equal(turnsFor({ ...oak, pattern: { ...oak.pattern!, axis: 'y' } }), null, 'a direction that somebody chose stays')
 })
 
-test('an older project shares a material that is there already, and only a grain that is new follows', () => {
+test('an older project shares a material that is there already, and the switch only changes when somebody uses it', () => {
   const part = (id: string): Record<string, unknown> => ({ id, name: id, shape: 's', matrix: identity() })
   /** A project from before, with one material on the part A. */
   const older = (id: string): ReturnType<typeof newProject> => {
@@ -102,12 +102,15 @@ test('an older project shares a material that is there already, and only a grain
   for (const id of ['rubber-black', 'corduroy-ribbed', 'anodised-graphite', 'steel-polished']) assert.equal(count(id), 1, `${id} is there twice`)
   assert.equal(count('cumaru'), 2, 'one that follows is another material')
 
-  const p = older('rubber-black')
-  const id = Object.keys(p.materials)[0]!
-  assert.equal(changeMaterial(p, id, { finish: 'brushed' }).materials[id]!.follows, true)
-  assert.equal(changeMaterial(p, id, { pattern: newPattern('wood') }).materials[id]!.follows, true)
-  const wooden = older('cumaru')
-  const wood = Object.keys(wooden.materials)[0]!
-  assert.equal(changeMaterial(wooden, wood, { rough: 0.7 }).materials[wood]!.follows, false, 'it stays as it was')
-  assert.equal(changeMaterial(wooden, wood, { finish: 'brushed' }).materials[wood]!.follows, false)
+  // A grain that is new follows. What somebody has switched off stays off, whatever they try in between
+  const change = (from: string, ...steps: Parameters<typeof changeMaterial>[2][]): boolean => {
+    const p = older(from)
+    const id = Object.keys(p.materials)[0]!
+    return steps.reduce((q, step) => changeMaterial(q, id, step), p).materials[id]!.follows
+  }
+  assert.equal(change('rubber-black', { finish: 'brushed' }), true)
+  assert.equal(change('rubber-black', { pattern: newPattern('wood') }), true)
+  assert.equal(change('cumaru', { finish: 'none' }, { finish: 'wood' }), false)
+  assert.equal(change('oak-solid', { pattern: newPattern('wood', { axis: 'y' }) }, { pattern: newPattern('wood') }), false)
+  assert.equal(change('oak-solid', { pattern: newPattern('wood', { axis: 'y' }) }, { finish: 'brushed' }), false)
 })

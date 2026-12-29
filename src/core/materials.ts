@@ -4,6 +4,7 @@ import { cleanPattern, newPattern } from './pattern.ts'
 import { SCANNED } from './scanned.ts'
 import { isScan, SCANS } from './scans.ts'
 import type { ScanId } from './scans.ts'
+import { hasGrain, hasSolidGrain } from './turn.ts'
 import type { Material, Pattern, Skin } from './types.ts'
 
 export const PLAIN: Omit<Material, 'id' | 'name' | 'family'> = {
@@ -352,7 +353,10 @@ export function cleanMaterial(raw: unknown): Material {
   if (!FINISHES.includes(out.finish as (typeof FINISHES)[number])) out.finish = 'none'
   if (out.mapping !== 'uv') out.mapping = 'box'
   if (!out.id) out.id = newId('m')
-  return out as unknown as Material
+  const made = out as unknown as Material
+  // Files from before say nothing about it. Their wood and brushed metal keep their look. The others have no grain that could change
+  if (typeof r.follows !== 'boolean') made.follows = !hasGrain(made) && !hasSolidGrain(made)
+  return made
 }
 
 export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'scratched', 'hammered', 'ripple', 'knurl', 'ribs', 'tread', 'perforated', 'honeycomb', 'leather', 'quilted', 'weave', 'linen', 'twill', 'corduroy', 'knit', 'felt', 'carbon', 'pores', 'wood', 'image', 'skin', 'scan'] as const
