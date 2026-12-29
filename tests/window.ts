@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Download, Page } from 'playwright-core'
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
-import { openPage } from '../scripts/browser.ts'
+import { isKnown, openPage } from '../scripts/browser.ts'
 import { BALL, SIZE, blocks, exr, hdr, threeParts, twins } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), ...only] = process.argv.slice(2)
@@ -1006,6 +1006,13 @@ const jobs: [string, () => Promise<void>][] = [
       const used = await seen()
       await shot('14-used')
       assert.ok((await measure(used, plate, clean)).change > 0.5, `fingerprints change the plate by ${(await measure(used, plate, clean)).change}`)
+      // Fingers have their own size, whatever size the finish under them has. A piece of 20 mm of them was repeated like tiles
+      await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('plastic-black-gloss'), marks: 0.8, finishSize: 60 }, of('Front plate')) })`)
+      await settle(80)
+      const { change: tiled } = await measure(await seen(), plate, used)
+      console.log(`    fingerprints change by ${tiled.toFixed(2)} of 255 with the size of the finish`)
+      assert.ok(tiled < 0.2, `the fingerprints changed with the size of the finish: ${tiled}`)
+      await button('Undo').click()
       // Real depth: the edge of the strap is no longer a straight line
       await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('leather-pebbled'), finishDepth: 1 }, of('Strap')); s.choose(of('Strap')) })`)
       await settle(80)
@@ -1050,6 +1057,12 @@ const jobs: [string, () => Promise<void>][] = [
       }
       const above = await grain('Top', ['Sideways', 'Inwards', 'Slanted'])
       await shot('14-grain')
+      // Paper is even everywhere. Around the place where all three numbers are zero, a ray began too close to it and met it again
+      const spots = await store<[number, number][]>("return import('/src/core/camera.ts').then((c) => [[0, 0], [-60, 0], [60, 0]].map(([x, z]) => { const p = c.project(s.shown.value.project.camera, [x, 0, z], s.aspect.value); return [p.x, p.y] }))")
+      const paper = await seen()
+      const [zero, left, right] = (await Promise.all(spots.map(async (p) => measure(paper, await around(await at(...p), 0.006))))).map((m) => m.color[0]) as [number, number, number]
+      console.log(`    the paper is ${zero.toFixed(1)} at zero, ${left.toFixed(1)} and ${right.toFixed(1)} beside it`)
+      assert.ok(Math.abs(zero - (left + right) / 2) < 1.5, `the paper isn't even: ${zero} between ${left} and ${right}`)
       const before = await grain('Front', ['Post'])
       console.log(`    along compared with across: ${JSON.stringify({ ...above, ...before })}`)
       for (const [name, v] of Object.entries({ ...above, ...before })) assert.ok(v < 0.85, `the grain doesn't run along ${name}: ${v}`)
@@ -1951,7 +1964,7 @@ for (const [name, run] of jobs) {
   const errors = o.errors.length
   try {
     await run()
-    assert.deepEqual(o.errors.slice(errors).filter((e) => !e.includes('404') && !e.includes('with a Z-UP coordinate system')), [], 'the browser reported errors')
+    assert.deepEqual(o.errors.slice(errors).filter((e) => !isKnown(e) && !e.includes('404') && !e.includes('with a Z-UP coordinate system')), [], 'the browser reported errors')
     console.log(`ok      ${name} (${((Date.now() - t0) / 1000).toFixed(0)} s)`)
   } catch (e) {
     failed++

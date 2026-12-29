@@ -58,11 +58,12 @@ return 0.6*filmCloud(p)+0.6*filmCloud(vec2f(0.8*p.x-0.6*p.y,0.6*p.x+0.8*p.y)*1.7
 const PATCHES: Patch[] = [
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/common\.wgsl\.js$/,
-    why: 'How far above a surface the next ray starts. It was worked out for each direction alone: next to nothing for paper that lies at height zero, two metres away. The ray hit the paper again, and a line was drawn where it begins to bend. Now the largest distance counts for all three.',
+    why: 'How far above a surface the next ray starts. It was worked out for each direction alone: next to nothing for paper that lies at height zero, two metres away. The ray hit the paper again, and a line was drawn where it begins to bend. Now the largest distance counts for all three. And how far away the ray came from: that is what makes the place it met inexact. Around the zero point the step was too small for a camera two metres away, and paper got a dark square there.',
     replace: [
+      ['fn ui(position:vec3f,geometricNormal:vec3f,direction:vec3f)->vec3f{', 'fn ui(position:vec3f,geometricNormal:vec3f,direction:vec3f,start:vec3f)->vec3f{'],
       [
         'let sw=vec3i(256.0*normal);\nlet bits=bitcast<vec3i>(position);\nlet shifted=bitcast<vec3f>(bits+select(sw,-sw,position<vec3f(0.0)));\nreturn select(shifted,position+normal/65536.0,abs(position)<vec3f(1.0/32.0));',
-        'let far=max(max(abs(position.x),abs(position.y)),abs(position.z));\nreturn position+normal*max(far,1.0)/65536.0;',
+        'let far=max(max(abs(position.x),abs(position.y)),abs(position.z));\nlet away=max(max(abs(start.x),abs(start.y)),abs(start.z));\nreturn position+normal*max(max(far,1.0)/65536.0,away/1048576.0);',
       ],
     ],
   },
@@ -84,12 +85,23 @@ const PATCHES: Patch[] = [
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/sampleMaterial\.wgsl\.js$/,
     why: 'The same. And light that goes on from a surface starts as far from it as light that goes to a lamp. Half a micrometre is nothing for a balcony of three metres: it hit the same surface again, and an even wall got stripes.',
     replace: [
-      ['(*path).ray.o=(*si).position+EPS*cT;\n', '(*path).ray.o=ui((*si).position,(*si).faceNormal,cT);\n'],
-      ['(*path).ray.o=(*si).position+EPS*select(-${originalFace}, ${originalFace},dot(${originalFace},cT)>=0.0);', '(*path).ray.o=ui((*si).position,${originalFace},cT);'],
+      ['(*path).ray.o=(*si).position+EPS*cT;\n', '(*path).ray.o=ui((*si).position,(*si).faceNormal,cT,(*path).ray.o);\n'],
+      ['eZ=ui((*si).position,(*si).faceNormal,lightDir);', 'eZ=ui((*si).position,(*si).faceNormal,lightDir,(*path).ray.o);'],
+      ['(*path).ray.o=(*si).position+EPS*select(-${originalFace}, ${originalFace},dot(${originalFace},cT)>=0.0);', '(*path).ray.o=ui((*si).position,${originalFace},cT,(*path).ray.o);'],
       ['(*path).isNextRefraction=isNextRefraction;', '(*path).isNextRefraction=isNextRefraction;\n(*path).hasBounced=(*path).hasBounced|!isNextRefraction;'],
       ['(*path).isNextRefraction=false;', '(*path).isNextRefraction=false;\n(*path).hasBounced=true;'],
       ['if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)){', 'if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)&!(*path).hasBounced){'],
     ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/wgsl\/chunks\/intersect\.wgsl\.js$/,
+    why: 'Where a picture begins again was decided once for all pictures of a material, by the size of its finish. Fingerprints have a size of their own, so only a corner of them was seen, again and again like tiles. Every picture begins again by itself anyway.',
+    replace: [['if(uvProjection== ${uvProjectionConstants.triplanar}){\nuv=fract(uv);\n}\n', '']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/glsl\/chunks\/uvProjection\.glsl\.js$/,
+    why: 'The same for WebGL.',
+    replace: [['return fract(uv*uvScale);', 'return uv*uvScale;']],
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/openPbrBsdf\.wgsl\.js$/,
@@ -118,7 +130,7 @@ const PATCHES: Patch[] = [
       ['if(d!=INF&&!(occluded&&hL)){', 'if(d!=INF&&!(occluded&&hL)){\nif(HAS_SCENE_RECT_LIGHT&&i32(light.litType)==RECT_LIGHT){bE(light,(*path).ray.o+(*path).ray.d*d,light.position-0.5*(light.u+light.v),&lightSample);}'],
       ['if(sampleIgnored){\nreturn;\n}', 'if(sampleIgnored&&(*path).fromEye){\nreturn;\n}'],
       ['let hL=cm(3u)<(*ma).alpha;', 'let hL=true;'],
-      ['(*path).ray.o=(*si).position+(*path).ray.d*EPS;', '(*path).ray.o=ui((*si).position,(*si).faceNormal,(*path).ray.d);'],
+      ['(*path).ray.o=(*si).position+(*path).ray.d*EPS;', '(*path).ray.o=ui((*si).position,(*si).faceNormal,(*path).ray.d,(*path).ray.o);'],
       ['*depth=*depth+1;\n}', 'if(!sampleIgnored){*depth=*depth+1;}\n}'],
       ['if((*path).isNextRefraction){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ=', 'if((*path).isNextRefraction&&!(*path).hasBounced){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ='],
       ['fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv', `${LENS}fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv`],
