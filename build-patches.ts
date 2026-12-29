@@ -92,6 +92,26 @@ const PATCHES: Patch[] = [
     ],
   },
   {
+    file: /mutracer\/lib\/renderer\/wgsl\/chunks\/openPbrBsdf\.wgsl\.js$/,
+    why: 'Whoever sees the back of a surface is inside the part, it thought, where light can only leave at a steep angle. The back of a sheet without a thickness was a white mirror, and so was a whole part whose faces point inwards. Nobody can be inside a material that lets no light in: its back looks like its front.',
+    replace: [
+      [
+        'fn bX(\ntangent:vec3f,\nmaterial:OpenPbrResolvedMaterial,\nbF:vec3f,\nnormal:vec3f\n)->OpenPbrPreparedBsdf{\n',
+        'fn bX(\ntangent:vec3f,\ngiven:OpenPbrResolvedMaterial,\nbF:vec3f,\nnormal:vec3f\n)->OpenPbrPreparedBsdf{\nvar material=given;\nif(material.inside&&material.transmissionWeight<=0.0&&material.subsurfaceWeight<=0.0){material.inside=false;material.relativeIor=1.0/material.specularIor;}\n',
+      ],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/glsl\/chunks\/openPbrBsdf\.glsl\.js$/,
+    why: 'The same for WebGL: the back of a material that lets no light in looks like its front.',
+    replace: [
+      [
+        'OpenPbrPreparedBsdf bX(\nvec3 tangent,\nOpenPbrResolvedMaterial material,\nvec3 bF,\nvec3 normal\n){\n',
+        'OpenPbrPreparedBsdf bX(\nvec3 tangent,\nOpenPbrResolvedMaterial material,\nvec3 bF,\nvec3 normal\n){\nif(material.inside&&material.transmissionWeight<=0.0&&material.subsurfaceWeight<=0.0){material.inside=false;material.relativeIor=1.0/material.specularIor;}\n',
+      ],
+    ],
+  },
+  {
     file: /mutracer\/lib\/renderer\/wgsl\/rayTrace\.compute\.js$/,
     why: 'A surface behind glass is lit by the lamps, not by the backdrop. Only what the camera sees through glass is the backdrop. And light that comes through the empty part of a label has to reach a lamp to count, it can also meet another part. Four are the lens: where a ray leaves the camera, through which point of the aperture, and how much light gets there. And the picture of how a lamp in the room glows counted only for light that was sent towards the lamp, not for light that meets it by chance: in a mirror every lamp was an even rectangle.',
     replace: [

@@ -20,6 +20,49 @@ export function boxOf(positions: Float32Array): Box {
   return b
 }
 
+/**
+ * Turns the faces of a closed part outwards when they point inwards, as they do in files that were mirrored on their way.
+ * Light would enter glass where it leaves it, and a label would lie on the inside. A single sheet has no inside: there the
+ * faces follow the normals. Changes what it is given.
+ */
+export function outward<T extends Omit<Shape, 'id'>>(shape: T): T {
+  const { positions: p, normals: n, indices, box } = shape
+  const [mx, my, mz] = box.min.map((v, i) => (v + box.max[i]!) / 2) as Vec3
+  // Of all triangles: twice their area, the same as arrows, which cancel out in a closed part, what they enclose, and whether
+  // the normals point the same way
+  let [area, ax, ay, az, volume, same] = [0, 0, 0, 0, 0, 0]
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = indices[t]! * 3
+    const b = indices[t + 1]! * 3
+    const c = indices[t + 2]! * 3
+    const ux = p[b]! - p[a]!
+    const uy = p[b + 1]! - p[a + 1]!
+    const uz = p[b + 2]! - p[a + 2]!
+    const vx = p[c]! - p[a]!
+    const vy = p[c + 1]! - p[a + 1]!
+    const vz = p[c + 2]! - p[a + 2]!
+    const x = uy * vz - uz * vy
+    const y = uz * vx - ux * vz
+    const z = ux * vy - uy * vx
+    area += Math.sqrt(x * x + y * y + z * z)
+    ax += x
+    ay += y
+    az += z
+    volume += (p[a]! - mx) * x + (p[a + 1]! - my) * y + (p[a + 2]! - mz) * z
+    same += x * (n[a]! + n[b]! + n[c]!) + y * (n[a + 1]! + n[b + 1]! + n[c + 1]!) + z * (n[a + 2]! + n[b + 2]! + n[c + 2]!)
+  }
+  const closed = Math.hypot(ax, ay, az) < 1e-3 * area
+  const turn = (closed ? volume : same) < 0
+  if (turn)
+    for (let t = 0; t < indices.length; t += 3) {
+      const b = indices[t + 1]!
+      indices[t + 1] = indices[t + 2]!
+      indices[t + 2] = b
+    }
+  if (turn ? same > 0 : same < 0) for (let i = 0; i < n.length; i++) n[i] = -n[i]!
+  return shape
+}
+
 /** Smooth normals, for files that have none. Corners at the same place count as one where they turn less than 40°. */
 export function makeNormals(positions: Float32Array, indices: Uint32Array): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } {
   const triangles = indices.length / 3

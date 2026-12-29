@@ -130,6 +130,28 @@ export function twins(): Uint8Array {
   }))
 }
 
+/** An OBJ file without normals: a block, a ball of 24 mm around `BALL`, and a bent sheet that has no thickness. All face outwards and to the front, or all the other way. */
+export const BALL = [90, 24, 20] as const
+export function threeParts(inwards: boolean): string {
+  const on = (i: number, j: number): number[] => {
+    const [a, b] = [(i / 32) * 2 * Math.PI, (j / 16) * Math.PI]
+    return [BALL[0] + 24 * Math.sin(b) * Math.sin(a), BALL[1] - 24 * Math.cos(b), BALL[2] + 24 * Math.sin(b) * Math.cos(a)]
+  }
+  const corner = (i: number): number[] => [i & 1 ? 40 : 0, i & 2 ? 40 : 0, i & 4 ? 40 : 0]
+  const parts = {
+    Block: [[4, 5, 7, 6], [1, 0, 2, 3], [5, 1, 3, 7], [0, 4, 6, 2], [6, 7, 3, 2], [0, 1, 5, 4]].map((square) => square.map(corner)),
+    Ball: Array.from({ length: 32 * 16 }, (_, n) => [n % 32, Math.floor(n / 32)] as const).map(([i, j]) => [on(i, j), on(i + 1, j), on(i + 1, j + 1), on(i, j + 1)]),
+    Sheet: [[[130, 0, 40], [180, 0, 40], [180, 0, 0], [130, 0, 0]], [[130, 0, 0], [180, 0, 0], [180, 40, 0], [130, 40, 0]]],
+  }
+  let n = 1
+  const face = (square: number[][]): string => {
+    const f = [n, n + 1, n + 2, n + 3]
+    n += 4
+    return `${square.map((v) => `v ${v.join(' ')}`).join('\n')}\nf ${(inwards ? f.reverse() : f).join(' ')}\n`
+  }
+  return Object.entries(parts).map(([name, squares]) => `o ${name}\n${squares.map(face).join('')}`).join('')
+}
+
 export async function blocks(): Promise<Record<string, Uint8Array>> {
   const bytes = (v: DataView): Uint8Array => new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
   const scene = new Scene()

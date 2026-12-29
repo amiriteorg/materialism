@@ -50,6 +50,7 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - A material has one pattern and one surface. There are no layers and no node graph.
 - It renders on one computer. There is no farm and no queue.
 - The page for a website shows finished pictures. Visitors can't come closer or see the product in their own room (AR), and there is no VR.
+- Glass and silicone need a thickness. On a part that is a single sheet they look wrong, on one side white.
 - Cloth with real depth opens a little along sharp edges of a part. Rounded edges stay closed.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
 - Without WebGPU it uses WebGL 2. A draft of 2400 by 1600 points took 12 times as long there, 195 seconds instead of 17, and it had some

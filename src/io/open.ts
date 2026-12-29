@@ -6,7 +6,7 @@ import type { Mat4, Material, ModelFile, Node } from '../core/types.ts'
 import type { CadAnswer, CadNode, CadRequest } from './cad.ts'
 import type { Image } from './file.ts'
 import type { Shape } from './shape.ts'
-import { boxOf, joinShapes, makeNormals } from './shape.ts'
+import { boxOf, joinShapes, makeNormals, outward } from './shape.ts'
 
 export interface Opened {
   file: ModelFile
@@ -53,7 +53,7 @@ async function openCad(file: File, ending: string, options: OpenOptions): Promis
       worker.postMessage({ bytes, kind, name: file.name.replace(/\.[^.]+$/, ''), angle: options.angle ?? 15, base: document.baseURI } satisfies CadRequest, [bytes.buffer])
     })
     if (!answer.ok) throw new Error(answer.error)
-    const shapes = answer.parts.map((p) => ({ ...p.shape, id: newId('s') }))
+    const shapes = answer.parts.map((p) => outward({ ...p.shape, id: newId('s') }))
     const label = (n: CadNode): Node => ({ id: newId('n'), name: n.name, ...(n.part === undefined ? {} : { part: String(n.part) }), children: n.children.map(label) })
     return {
       file: { id: newId('f'), name: file.name, up: 'z', scale: 1 },
@@ -95,7 +95,7 @@ async function openMesh(file: File, ending: string, options: OpenOptions): Promi
           const s = shapeFrom(mesh.geometry, group.start, group.count)
           if (!s) continue
           shape = newId('s')
-          shapes.push({ ...s, id: shape })
+          shapes.push(outward({ ...s, id: shape }))
           known.set(key, shape)
         }
         const partName = groups.length > 1 && material?.name ? `${name || 'Part'}, ${material.name}` : name || material?.name || 'Part'
