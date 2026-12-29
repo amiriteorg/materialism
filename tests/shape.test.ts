@@ -59,9 +59,11 @@ test('a hollow goes with the part around it, and other bodies have their own way
     const [s] = after(hollow)
     assert.deepEqual([outside(first(s!), middle), outside(second(s!), middle)], [[12, 12], [0, 0]])
   }
-  // A large one that is inside out, beside a small one that isn't
-  const [s] = after(joinShapes([cube(10, INSIDE), cube(3, OUT, [950, 40, -300])]))
-  assert.deepEqual([outside(first(s!), middle), outside(second(s!), [950, 40, -300])], [[12, 12], [12, 12]])
+  // A large one that is inside out, beside a small one that isn't, also when their corners touch
+  for (const at of [[950, 40, -300], [913, 53, -287]] as Vec3[]) {
+    const [s] = after(joinShapes([cube(10, INSIDE), cube(3, OUT, at)]))
+    assert.deepEqual([outside(first(s!), middle), outside(second(s!), at)], [[12, 12], [12, 12]])
+  }
 })
 
 test('a part that is cut up by material is looked at as a whole', () => {
@@ -95,4 +97,21 @@ test('a ball without normals is round, whatever its file counts in', () => {
     }
     assert.ok(worst > Math.cos((2 * Math.PI) / 180), `${size}: up to ${((Math.acos(worst) * 180) / Math.PI).toFixed(1)}° off`)
   }
+})
+
+test('a number that is none does no harm to the rest of a file', () => {
+  const [n, step] = [150, 0.001]
+  const corners = Array.from({ length: n * n }, (_, i): Vec3 => [(i % n) * step, Math.floor(i / n) * step, 0])
+  const squares = Array.from({ length: (n - 1) * (n - 1) }, (_, i) => i + Math.floor(i / (n - 1)))
+  const indices = squares.flatMap((q) => [q, q + 1, q + n + 1, q, q + n + 1, q + n])
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    const t0 = performance.now()
+    const { normals } = makeNormals(Float32Array.from([...corners.flat(), bad, 0, 0]), Uint32Array.from([...indices, 0, 1, n * n]))
+    assert.ok(performance.now() - t0 < 2000, 'every corner was compared with every other')
+    for (let i = 0; i < indices.length; i++) assert.ok(normals[i * 3 + 2]! > 0.999, `a normal of ${normals.slice(i * 3, i * 3 + 3)}`)
+  }
+  const s = cube(10, INSIDE)
+  s.normals[0] = NaN
+  assert.deepEqual(outside(after(s)[0]!), [12, 11], 'all but the broken one')
+  outward([])
 })

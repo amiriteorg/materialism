@@ -25,9 +25,17 @@ export function boxOf(positions: Float32Array): Box {
  * millionth of the size apart or less, whatever unit the file counts in.
  */
 function weld(p: Float32Array): { place: Uint32Array; places: number } {
-  const { min, max } = boxOf(p)
-  const size = Math.max(...max.map((v, i) => v - min[i]!))
-  const far = Math.max(...max.map(Math.abs), ...min.map(Math.abs))
+  const min = [Infinity, Infinity, Infinity]
+  const max = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < p.length; i++) {
+    const v = p[i]!
+    // A file may have numbers that are none. One of them mustn't bring all the others to one place
+    if (!Number.isFinite(v)) continue
+    if (v < min[i % 3]!) min[i % 3] = v
+    if (v > max[i % 3]!) max[i % 3] = v
+  }
+  const size = Math.max(0, ...max.map((v, i) => v - min[i]!))
+  const far = Math.max(0, ...max, ...min.map((v) => -v))
   // Far from the middle of its scene, a number of a file is only exact to a ten-millionth of itself
   const step = Math.max(size * 1e-6, far * 2e-7) || 1
   const corners = p.length / 3
@@ -39,6 +47,10 @@ function weld(p: Float32Array): { place: Uint32Array; places: number } {
     const x = Math.round(p[i * 3]! / step)
     const y = Math.round(p[i * 3 + 1]! / step)
     const z = Math.round(p[i * 3 + 2]! / step)
+    if (!Number.isFinite(x + y + z)) {
+      place[i] = places++
+      continue
+    }
     for (let at = mix(x, y, z); ; at++) {
       const slot = at & (slots.length - 1)
       let n = slots[slot]! - 1
@@ -63,7 +75,7 @@ function mix(x: number, y: number, z: number): number {
   return (g ^ (g >>> 13)) >>> 1
 }
 
-/** A body in a mesh: triangles that hang together. */
+/** A body in a mesh: triangles that hang together along their edges. */
 interface Body {
   /** Every edge is used as often in one direction as in the other, so there is no way out of it. */
   closed: boolean
@@ -82,10 +94,10 @@ interface Body {
  */
 export function outward(pieces: Omit<Shape, 'id'>[]): void {
   const corners = pieces.reduce((n, s) => n + s.positions.length, 0)
-  const positions = new Float32Array(pieces.length > 1 ? corners : 0)
+  const positions = new Float32Array(pieces.length === 1 ? 0 : corners)
   const starts: number[] = []
-  pieces.reduce((n, s) => (starts.push(n / 3), pieces.length > 1 && positions.set(s.positions, n), n + s.positions.length), 0)
-  const p = pieces.length > 1 ? positions : pieces[0]!.positions
+  pieces.reduce((n, s) => (starts.push(n / 3), pieces.length === 1 || positions.set(s.positions, n), n + s.positions.length), 0)
+  const p = pieces.length === 1 ? pieces[0]!.positions : positions
   const box = pieces.map((s) => s.box).reduce(union, emptyBox())
   const [mx, my, mz] = box.min.map((v, i) => (v + box.max[i]!) / 2) as Vec3
   /** Calls `f` for each triangle with its corners, twice its area as an arrow, and six times what it encloses. */
@@ -118,50 +130,54 @@ export function outward(pieces: Omit<Shape, 'id'>[]): void {
   all((_a, _b, _c, _x, _y, _z, volume) => void (total += volume))
   if (!(total < 0)) return
 
-  const { place, places } = weld(p)
-  const root = Uint32Array.from({ length: places }, (_, i) => i)
+  const { place } = weld(p)
+  const triangles = pieces.reduce((n, s) => n + s.indices.length / 3, 0)
+  const root = new Uint32Array(triangles)
+  for (let i = 0; i < triangles; i++) root[i] = i
   const rootOf = (i: number): number => {
     while (root[i] !== i) i = root[i] = root[root[i]!]!
     return i
   }
-  // How often an edge is used from its lower to its higher end, minus the other way round
-  const triangles = pieces.reduce((n, s) => n + s.indices.length / 3, 0)
+  // How often an edge is used from its lower to its higher end, minus the other way round, and by which triangle first
   const size = 2 ** Math.ceil(Math.log2(triangles * 6 + 2))
   const low = new Uint32Array(size)
   const high = new Uint32Array(size)
   const uses = new Int32Array(size)
-  const edge = (from: number, to: number): void => {
+  const by = new Uint32Array(size)
+  const edge = (from: number, to: number, n: number): void => {
     if (from === to) return
-    const [a, b] = from < to ? [from, to] : [to, from]
+    const a = Math.min(from, to)
+    const b = Math.max(from, to)
     let at = mix(a, b, 1) & (size - 1)
     while (high[at] !== 0 && (low[at] !== a || high[at] !== b)) at = (at + 1) & (size - 1)
-    low[at] = a
-    high[at] = b
-    uses[at] = uses[at]! + (from < to ? 1 : -1)
+    if (high[at] === 0) {
+      low[at] = a
+      high[at] = b
+      by[at] = n
+    } else root[rootOf(n)] = rootOf(by[at]!)
+    uses[at]! += from < to ? 1 : -1
   }
+  let n = 0
   all((a, b, c) => {
-    const [i, j, k] = [place[a]!, place[b]!, place[c]!]
-    edge(i, j)
-    edge(j, k)
-    edge(k, i)
-    root[rootOf(j)] = rootOf(i)
-    root[rootOf(k)] = rootOf(i)
+    edge(place[a]!, place[b]!, n)
+    edge(place[b]!, place[c]!, n)
+    edge(place[c]!, place[a]!, n++)
   })
   const bodies = new Map<number, Body>()
-  const bodyOf = (corner: number): Body => bodies.get(rootOf(place[corner]!))!
+  n = 0
   all((a, b, c, x, y, z, volume, s) => {
-    const at = rootOf(place[a]!)
+    const at = rootOf(n++)
     let body = bodies.get(at)
     if (!body) bodies.set(at, (body = { closed: true, volume: 0, same: 0, box: emptyBox(), turn: false }))
     body.volume += volume
-    const n = pieces[s]!.normals
+    const { normals } = pieces[s]!
     for (const i of [a, b, c]) {
       const k = (i - starts[s]!) * 3
-      body.same += x * n[k]! + y * n[k + 1]! + z * n[k + 2]!
+      body.same += x * normals[k]! + y * normals[k + 1]! + z * normals[k + 2]! || 0
       grow(body.box, [p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!])
     }
   })
-  for (let i = 0; i < size; i++) if (uses[i] !== 0) bodies.get(rootOf(low[i]!))!.closed = false
+  for (let i = 0; i < size; i++) if (uses[i] !== 0) bodies.get(rootOf(by[i]!))!.closed = false
 
   // The largest first. What lies in another body is a hollow of it, and goes with it
   const long = ({ min, max }: Box): number => Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2])
@@ -169,12 +185,15 @@ export function outward(pieces: Omit<Shape, 'id'>[]): void {
   const sorted = [...bodies.values()].sort((a, b) => long(b.box) - long(a.box))
   sorted.forEach((body, i) => {
     if (!body.closed) return
-    const around = sorted.length < 3000 ? sorted.slice(0, i).findLast((b) => b.closed && holds(b.box, body.box)) : undefined
-    body.turn = around ? around.turn : body.volume < 0
+    // With very many bodies, looking for the one around each would take minutes
+    let o = sorted.length < 20000 ? i - 1 : -1
+    while (o >= 0 && !(sorted[o]!.closed && holds(sorted[o]!.box, body.box))) o--
+    body.turn = o < 0 ? body.volume < 0 : sorted[o]!.turn
   })
   const seen = new Uint8Array(p.length / 3)
+  n = 0
   all((a, b, c, _x, _y, _z, _volume, s, t) => {
-    const body = bodyOf(a)
+    const body = bodies.get(rootOf(n++))!
     if (!body.turn) return
     const { indices, normals } = pieces[s]!
     indices[t + 1] = c - starts[s]!
@@ -233,10 +252,11 @@ export function makeNormals(positions: Float32Array, indices: Uint32Array): { po
     for (let n = starts[at]!, end = starts[at + 1]!; n < end; n++) {
       const o = around[n]!
       const l = long[o / 3]!
-      if (l === 0 || flat[t]! * flat[o]! + flat[t + 1]! * flat[o + 1]! + flat[t + 2]! * flat[o + 2]! < least * l) continue
-      x += flat[o]!
-      y += flat[o + 1]!
-      z += flat[o + 2]!
+      if (l > 0 && flat[t]! * flat[o]! + flat[t + 1]! * flat[o + 1]! + flat[t + 2]! * flat[o + 2]! >= least * l) {
+        x += flat[o]!
+        y += flat[o + 1]!
+        z += flat[o + 2]!
+      }
     }
     const l = Math.sqrt(x * x + y * y + z * z) || 1
     for (let k = 0; k < 3; k++) outP[i * 3 + k] = p[corner * 3 + k]!
