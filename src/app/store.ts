@@ -405,11 +405,16 @@ export async function openFiles(files: File[]): Promise<void> {
   const models = files.filter((f) => MODELS.includes(endingOf(f.name)))
   const beside = new Map(files.map((f) => [f.name.toLowerCase(), f]))
   if (models.length > 0) {
+    let wrong: typeof note.value = null
     for (const file of models) {
       const known = sample.value ? undefined : project.value.files.find((f) => f.name === file.name)
+      const before = note.value
       if (known) await updateModel(known.id, file, beside)
       else await addModel(file, beside)
+      if (note.value !== before && note.value?.bad && !wrong?.action) wrong = note.value
     }
+    // The next file opened well, and said so in the same place
+    if (wrong && wrong !== note.value) say(wrong.text, true, wrong.action)
     return
   }
   const light = files.find((f) => LIGHTS.includes(endingOf(f.name)))
@@ -524,6 +529,8 @@ function reset(p: Project, a: Assets): void {
   void readImages(a.images.values())
 }
 
+const isEmpty = (): boolean => Object.keys(project.value.parts).length === 0
+
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
 async function mayLeave(): Promise<boolean> {
@@ -532,7 +539,7 @@ async function mayLeave(): Promise<boolean> {
     say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
     return false
   }
-  if (edits === filed || Object.keys(project.value.parts).length === 0) return true
+  if (edits === filed || (isEmpty() && edit.lightOf(project.value) === given)) return true
   const answer = await new Promise<'save' | 'drop' | 'stay'>((done) => (leaving.value = done))
   leaving.value = null
   if (answer === 'save') await download()
@@ -566,6 +573,7 @@ export async function openSample(): Promise<void> {
     const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
     if (!answer.ok) throw new Error('The sample could not be loaded.')
     const { project: p, assets: a } = await openProject(new Uint8Array(await answer.arrayBuffer()))
+    given = edit.lightOf(p)
     reset(p, a)
     filed = edits
     sample.value = true
@@ -634,7 +642,7 @@ async function keepNow(leaving = false): Promise<void> {
   const large = new Map<string, unknown>()
   for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
   for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
-  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value }, large).then(
+  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh: edits === filed && isEmpty() && edit.lightOf(p) === given }, large).then(
     () => void (written = Math.max(written, mark)),
     // A full disk or a private window
     cannotKeep,
@@ -681,7 +689,7 @@ async function begin(): Promise<void> {
       }
       const p = cleanProject(last.project, (x) => !!a.shapes.get(x), (x) => !!a.images.get(x))
       // Somebody may have set up the light before there was a product
-      if (Object.keys(p.parts).length > 0 || last.filed === false) {
+      if (Object.keys(p.parts).length > 0 || last.fresh === false) {
         reset(p, a)
         filed = last.filed ? edits : -1
         written = changed

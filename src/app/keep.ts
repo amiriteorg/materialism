@@ -16,6 +16,8 @@ export interface Kept {
   /** Whether it is saved in a file as it is. */
   filed: boolean
   sample: boolean
+  /** A new project in which nothing was done yet. Older ones don't say it. */
+  fresh?: boolean
   at: number
 }
 

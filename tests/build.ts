@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { isKnown, LAUNCH } from '../scripts/browser.ts'
+import { threeParts } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), kind] = process.argv.slice(2)
 mkdirSync(folder, { recursive: true })
@@ -238,10 +239,10 @@ try {
       await visitor.unrouteAll()
       await visitor.route(new RegExp(`/${file}(-[^/]*\\.js)?$`), (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
     }
-    const open = async (name: string, text: string): Promise<void> => {
+    const open = async (name: string, text: string, ...more: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void> => {
       await visitor.locator('.file').click()
       const [chooser] = await Promise.all([visitor.waitForEvent('filechooser'), visitor.getByRole('menuitem', { name: 'Open a file' }).click()])
-      await chooser.setFiles([{ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) }])
+      await chooser.setFiles([{ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) }, ...more])
     }
     // Also for somebody who has asked for less movement: nothing else brings the line up
     await visitor.emulateMedia({ reducedMotion: 'reduce' })
@@ -272,7 +273,30 @@ try {
       await visitor.getByRole('button', { name: 'Save the picture' }).click()
       await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 60000 })
     }
+    // The next file opens well, and that doesn't cover the message
+    await without('STLLoader')
+    await visitor.getByRole('button', { name: 'Load again' }).click()
+    await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+    await open('part.stl', 'solid a\nendsolid a\n', { name: 'three.obj', mimeType: 'text/plain', buffer: Buffer.from(threeParts(false)) })
+    await visitor.waitForFunction(() => document.querySelectorAll('.tree .part').length === 3 && !document.querySelector('.busy'), undefined, { timeout: 30000 })
+    await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 2000 })
     await visitor.context().close()
+    // A browser that keeps nothing: the click must not load the page again, and says why
+    const closed = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+    await closed.addInitScript(() => Object.defineProperty(window, 'indexedDB', { get: () => { throw new Error('No storage here') } }))
+    await closed.route(/STLLoader/, (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
+    await closed.goto(`http://127.0.0.1:${port}/`)
+    await closed.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 60000 })
+    await closed.getByRole('button', { name: 'Graphite', exact: true }).click()
+    {
+      await closed.locator('.file').click()
+      const [chooser] = await Promise.all([closed.waitForEvent('filechooser'), closed.getByRole('menuitem', { name: 'Open a file' }).click()])
+      await chooser.setFiles([{ name: 'part.stl', mimeType: 'application/octet-stream', buffer: Buffer.from('solid a\nendsolid a\n') }])
+      await closed.getByRole('button', { name: "Don't save" }).click()
+    }
+    await closed.getByRole('button', { name: 'Load again' }).click()
+    await closed.locator('.note[data-bad]', { hasText: 'Save it to a file before you close the page' }).waitFor({ timeout: 5000 })
+    await closed.context().close()
     console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
   }
 

@@ -10,14 +10,19 @@ let library: Promise<Occt> | null = null
 
 async function load(base: string): Promise<Occt> {
   const at = (name: string): string => new URL(`cad/${name}`, base).href
-  try {
-    const module = (await import(/* @vite-ignore */ at('occt.js'))) as { default: (o: object) => Promise<Occt> }
-    return await module.default({ locateFile: at })
-  } catch (error) {
-    // OpenCascade words this in its own way, and differently in each browser. So look whether its files can be had
-    const there = await Promise.all(['occt.js', 'occt-import-js.wasm'].map((name) => fetch(at(name), { method: 'HEAD' }).then((r) => r.ok, () => false)))
-    throw there.every(Boolean) ? error : new Error(MISSING)
+  const fetched = async (name: string): Promise<ArrayBuffer> => {
+    const answer = await fetch(at(name))
+    if (!answer.ok) throw new Error(`${answer.status}`)
+    return answer.arrayBuffer()
   }
+  // OpenCascade could fetch this by itself, but its words for a file that doesn't come are different in each browser
+  const [module, wasmBinary] = await Promise.all([
+    import(/* @vite-ignore */ at('occt.js')) as Promise<{ default: (o: object) => Promise<Occt> }>,
+    fetched('occt-import-js.wasm').catch(() => {
+      throw new Error(MISSING)
+    }),
+  ])
+  return module.default({ wasmBinary, locateFile: at })
 }
 
 self.onmessage = async (event: MessageEvent<CadRequest>) => {

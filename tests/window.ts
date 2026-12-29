@@ -1951,18 +1951,36 @@ const jobs: [string, () => Promise<void>][] = [
         assert.equal(await store<string>('return s.currentLook.value.name'), other)
       }
       // A light that was set up before there is a product stays too. An untouched new project makes room for the sample
-      const isEmpty = (yes: boolean): Promise<unknown> => page.waitForFunction((yes) => (document.querySelectorAll('.tree .part').length === 0) === yes && !!document.querySelector('.file'), yes, { timeout: 60000 })
+      /** The name of the project after the page was loaded again, and the depth of its shadow. */
+      const after = async (load: () => Promise<unknown>): Promise<[string, number]> => {
+        const before = await page.evaluate(() => performance.timeOrigin)
+        await load()
+        await page.waitForFunction((before) => performance.timeOrigin > before, before, { timeout: 60000 })
+        // waitForFunction would take the promise itself for a yes
+        for (const until = Date.now() + 60000; !(await store<boolean>('return s.ready.value')); await page.waitForTimeout(50)) assert.ok(Date.now() < until, 'the program does not start')
+        return store("return [s.project.value.name, s.currentLight.value.shadow]")
+      }
+      const ownLight = (more = ''): Promise<unknown> => store(`return import('/src/core/project.ts').then((e) => { let p = s.project.value; ${more} s.change({ ...e.changeLight(p, { shadow: 0.37 }), name: 'Only a light' }) })`)
       await saveProject()
       await menu('New project')
-      await store("s.change({ ...s.project.value, name: 'Only a light' })")
-      await store('await s.loadAgain()').catch(() => undefined)
-      await page.waitForFunction("import('/src/app/store.ts').then((s) => s.ready.value)", undefined, { timeout: 60000 })
-      assert.equal(await store<string>('return s.project.value.name'), 'Only a light')
+      await ownLight()
+      // The old page is gone before it can answer
+      assert.deepEqual(await after(() => store('return s.loadAgain()').catch(() => undefined)), ['Only a light', 0.37])
+      await saveProject()
+      await page.waitForTimeout(1500)
+      assert.deepEqual(await after(() => page.reload()), ['Only a light', 0.37], 'also when it is in a file')
       await menu('New project')
       await page.waitForTimeout(1500)
-      await page.reload()
-      await isEmpty(false)
-      assert.equal(await store<string>('return s.project.value.name'), 'Table radio')
+      assert.equal((await after(() => page.reload()))[0], 'Table radio')
+      // The sample without its parts, and with a light of one's own: nothing takes its place without a question
+      await ownLight('p = e.removeParts(p, Object.keys(p.parts));')
+      for (const again of [false, true]) {
+        if (again) assert.deepEqual(await after(() => store('return s.loadAgain()').catch(() => undefined)), ['Only a light', 0.37])
+        await openFiles([text('radio.step', step)])
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click({ timeout: 10000 })
+        assert.deepEqual(await store("return [s.project.value.name, s.currentLight.value.shadow, Object.keys(s.project.value.parts).length]"), ['Only a light', 0.37, 0])
+      }
+      await sampleAgain()
     },
   ],
   [
