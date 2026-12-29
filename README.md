@@ -51,13 +51,13 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - The page for a website shows finished pictures. Visitors can't come closer or see the product in their own room (AR), and there is no VR.
 - Cloth with real depth opens a little along sharp edges of a part. Rounded edges stay closed.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
-- Without WebGPU it uses WebGL 2. The same draft took 8 times as long there, 208 seconds instead of 25 while the computer was busy with
-  other work, and it had some grain. A pattern is one plain colour there, the backdrop doesn't get darker towards its edges, and the ten
+- Without WebGPU it uses WebGL 2. A draft of 2400 by 1600 points took 12 times as long there, 195 seconds instead of 17, and it had some
+  grain. A pattern is one plain colour there, the backdrop doesn't get darker towards its edges, and the ten
   cameras don't bend lines or show grain.
 
 ## How fast it is
 
-Measured on 27 and 28 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
+Measured from 27 to 29 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
 
 | | |
 | --- | --- |
@@ -73,8 +73,8 @@ Measured on 27 and 28 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 1
 | | |
 | --- | --- |
 | Chrome 159 on macOS 27 | Every job above, with a test that looks at the pictures |
-| Safari's engine on macOS 27 | The sample opens and renders, with WebGPU |
-| Firefox 162 on macOS 27, a test build | The sample opens and renders, with WebGL 2 |
+| Safari's engine on macOS 27 | The sample opens and renders, with WebGPU. Without it, it also saves a small picture |
+| Firefox 162 on macOS 27, a test build | The sample opens and renders with WebGL 2, and saves a small picture |
 | Windows, Linux, tablets and phones | Not tried yet |
 
 ## Others who are building this
