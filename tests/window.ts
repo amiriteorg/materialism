@@ -1055,14 +1055,14 @@ const jobs: [string, () => Promise<void>][] = [
       const plate = await around(await find('Front plate'), 0.04)
       const clean = await seen()
       await slide('Traces of use', '0.8')
-      // Finished, because the noise of an unfinished picture is as large as what is looked for below
-      await settle(400)
+      // Finished, because the noise of an unfinished picture is as large as what is looked for below. It says 400 of 400 before that is taken out
+      await settle(100000)
       const used = await seen()
       await shot('14-used')
       assert.ok((await measure(used, plate, clean)).change > 0.5, `fingerprints change the plate by ${(await measure(used, plate, clean)).change}`)
       // Fingers have their own size, whatever size the finish under them has. A piece of 20 mm of them was repeated like tiles
       await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('plastic-black-gloss'), marks: 0.8, finishSize: 60 }, of('Front plate')) })`)
-      await settle(400)
+      await settle(100000)
       const { change: tiled } = await measure(await seen(), plate, used)
       console.log(`    fingerprints change by ${tiled.toFixed(2)} of 255 with the size of the finish`)
       assert.ok(tiled < 0.2, `the fingerprints changed with the size of the finish: ${tiled}`)
