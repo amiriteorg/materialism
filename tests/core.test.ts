@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import { around, tilts } from '../src/core/around.ts'
 import { eyeFor, fieldOfView, focusAt, focusDistance, frame, lookAt, orbit, pan, project, rayAt, sharpRange, standBack, withLens, zoom } from '../src/core/camera.ts'
 import { hex, linear, parseColor } from '../src/core/color.ts'
-import { decalFrame, makeDecal } from '../src/core/decal.ts'
+import { canTouch, decalFrame, makeDecal } from '../src/core/decal.ts'
+import type { Place, Surfaces } from '../src/core/decal.ts'
 import { apartDirections, cameraAt, filmCamera, frameCount, partsAt, progress } from '../src/core/film.ts'
 import { FINISHES, PRESETS, cleanMaterial, preset } from '../src/core/materials.ts'
 import { isDrawn, makeTile } from '../src/core/finish.ts'
@@ -424,6 +425,39 @@ test('a label turns with its angle, and keeps off the back of a part', () => {
   back.indices.reverse()
   back.normals.forEach((_, i) => (back.normals[i] = i % 3 === 2 ? -1 : 0))
   assert.equal(makeDecal(back, identity(), [0, 0, 0], decalFrame([0, 0, 1], 0), 30, 12, 0.02).indices.length, 0)
+})
+
+test('labels that cover the same spot of a bottle are known to touch, also when they face away from each other', () => {
+  // A bottle of 60 mm across. Every point of it is where an angle and a height say
+  const around = (angle: number): Vec3 => [Math.sin((angle * Math.PI) / 180), 0, Math.cos((angle * Math.PI) / 180)]
+  const bottle = square(1, 72)
+  for (let v = 0; v < bottle.positions.length; v += 3) {
+    const n = around(bottle.positions[v]! * 180)
+    bottle.positions.set([n[0] * 30, bottle.positions[v + 1]! * 100, n[2] * 30], v)
+    bottle.normals.set(n, v)
+  }
+  const put = (angle: number, y: number, [width, height]: readonly [number, number]): Place => ({ at: add(scale(around(angle), 30), [0, y, 0]), normal: around(angle), width, height })
+  const cut = (shape: Surfaces, p: Place): Surfaces => makeDecal(shape, identity(), p.at, decalFrame(p.normal, 0), p.width, p.height, 0)
+  let [met, apart] = [0, 0]
+  for (const size of [[60, 20], [40, 60], [20, 10], [90, 90]] as const) {
+    const first = put(0, -70, size)
+    const label = cut(bottle, first)
+    for (const other of [[60, 20], [15, 40], [90, 30]] as const)
+      for (let angle = 0; angle <= 180; angle += 10)
+        for (const y of [0, 25, 60, 150]) {
+          const second = put(angle, y - 70, other)
+          // What is left of the first label within the second one is what both of them cover
+          const both = cut(label, second).indices.length > 0
+          if (both) met++
+          else if (!canTouch(first, second)) apart++
+          if (both) assert.ok(canTouch(first, second) && canTouch(second, first), `${size} and ${other} at ${angle}°, ${y} mm higher`)
+        }
+  }
+  assert.ok(met > 100 && apart > 100, `${met} pairs met, and ${apart} were known not to`)
+  // The two that were found to fight for the same place, and one on the front with one on the back
+  assert.ok(cut(cut(bottle, put(0, 0, [60, 20])), put(100, 0, [60, 20])).indices.length > 0)
+  assert.ok(canTouch(put(0, 0, [60, 20]), put(100, 0, [60, 20])))
+  assert.ok(!canTouch(put(0, 0, [60, 20]), put(180, 0, [60, 20])))
 })
 
 test('a label is as large in a file that counts in metres, turns and stretches its parts', () => {
