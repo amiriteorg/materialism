@@ -2026,6 +2026,9 @@ const jobs: [string, () => Promise<void>][] = [
         console.log(`    slow: ${first.length} pieces up to ${Math.max(...first)} points. Not slow: ${later.length} up to ${Math.max(...later)}`)
         await p.getByRole('button', { name: 'Render', exact: true }).click()
         await p.getByText('Draft', { exact: true }).click()
+        // Small enough for a graphics chip that is really slow
+        await p.getByLabel('Width').first().fill('720')
+        await p.getByLabel('Width').first().press('Enter')
         const [file] = await Promise.all([p.waitForEvent('download', { timeout: 240000 }), p.getByRole('button', { name: 'Save the picture' }).click()])
         await file.saveAs(join(folder, '9-no-timer.png'))
         const picture = await made()
