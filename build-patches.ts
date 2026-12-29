@@ -240,8 +240,9 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/renderer\/TileRender\.js$/,
-    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds.',
+    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now the first piece is small, and the next ones get as large as fits.',
     replace: [
+      ['const initialProbePixels = 262144;', 'const initialProbePixels = 16384;'],
       ['let pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;', 'let longest = 0, pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;'],
       ['function reset() {', 'function reset() {\n        longest = 0;\n        if (gl?.canvas.pieces) {\n            pixelsPerTile = Math.min(pixelsPerTile, 65536);\n            if (width) calcTileDimensions();\n        }'],
       ['totalElapsedMs += elapsedFrameMs;', 'totalElapsedMs += elapsedFrameMs;\n            longest = Math.max(longest, elapsedFrameMs);'],
