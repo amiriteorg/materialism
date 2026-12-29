@@ -39,7 +39,7 @@ const AIM = 21
 
 /**
  * Takes a picture on a card that needs `start` ms for each piece and `each` µs for each point. The times come two pieces
- * late, as they do in a browser. A saved picture has only the time of one piece of each sample. MuTracer knows when there
+ * late, as they do in a browser. A saved picture has at most the time of one piece of each sample. MuTracer knows when there
  * is silicone in the scene. Gives the time and the points of every piece.
  */
 function take(p: Pieces, width: number, height: number, samples: number, start: number, each: number, odd = (_i: number, _s: number): number => 1, saved = false, sameView = false): { ms: number; points: number }[] {
