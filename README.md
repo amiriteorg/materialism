@@ -53,6 +53,8 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - Glass and silicone need a thickness. On a part that is a single sheet they look wrong, on one side white.
 - Cloth with real depth opens a little along sharp edges of a part. Rounded edges stay closed.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
+- Large pictures need a graphics card with much memory. On 29 December 2026, in Chrome 159 on a Mac, the program asked for up to
+  1.4 GB for 2400 by 1600 points, 5.5 GB for A3 (4961 by 3508) and 13.4 GB for 8192 by 5461, or 14.9 GB with a glow. Afterwards it was 0.4 to 0.5 GB again.
 - Without WebGPU it uses WebGL 2. A draft of 2400 by 1600 points took 12 times as long there, 195 seconds instead of 17, and it had some
   grain. A pattern is one plain colour there, the backdrop doesn't get darker towards its edges, and the ten
   cameras don't bend lines or show grain.
@@ -77,7 +79,10 @@ Measured from 27 to 29 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 
 | Chrome 159 on macOS 27 | Every job above, with a test that looks at the pictures |
 | Safari's engine on macOS 27 | The sample opens and renders, with WebGPU. Without it, it also saves a small picture |
 | Firefox 162 on macOS 27, a test build | The sample opens and renders with WebGL 2, and saves a small picture |
-| Windows, Linux, tablets and phones | Not tried yet |
+| Edge 159 on Windows 11, a laptop with a GeForce RTX 5070 Ti | Every job above, with the same test. Two took too long when all ran one after the other, and passed alone. The first calculated picture takes 17 to 29 s |
+| The same laptop on its other graphics chip, a Radeon 890M | It stopped while it drew silicone. Windows gives the browser this chip, not the faster one |
+| Windows without WebGPU | No picture after 25 minutes |
+| Linux, tablets and phones | Not tried yet |
 
 ## Others who are building this
 

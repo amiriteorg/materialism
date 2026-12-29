@@ -578,9 +578,11 @@ export async function openSample(): Promise<void> {
 
 export async function download(): Promise<void> {
   await working('Saving', async () => {
-    const bytes = await saveProject(project.value, assets)
-    give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${project.value.name}${ENDING}`)
-    filed = edits
+    // What a person changes while the file is being written isn't in it
+    const [p, mark] = [project.value, edits]
+    const bytes = await saveProject(p, assets)
+    give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${p.name}${ENDING}`)
+    filed = mark
     changed++
     soon()
   })
@@ -633,6 +635,13 @@ async function keepNow(leaving = false): Promise<void> {
   )
   await writing
   writing = null
+}
+
+/** Loads the page again, but not before the browser has what a person made. If it can't keep that, they have to save it to a file first. */
+export async function loadAgain(): Promise<void> {
+  warned = false
+  await keepNow()
+  if (!unkept()) location.reload()
 }
 
 /** False until it is known what to begin with. */

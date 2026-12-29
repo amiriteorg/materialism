@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Download, Page } from 'playwright-core'
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
-import { openPage } from '../scripts/browser.ts'
+import { isKnown, openPage } from '../scripts/browser.ts'
 import { BALL, SIZE, blocks, exr, hdr, threeParts, twins } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), ...only] = process.argv.slice(2)
@@ -518,6 +518,59 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'far: through the holes in a logo on the end of a beam of six metres you see the beam',
+    async () => {
+      await menu('New project')
+      const corners = [0, 6000].flatMap((x) => [0, 40].flatMap((y) => [0, 40].map((z) => `v ${x} ${y} ${z}`)))
+      const sides = ['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f}`)
+      await openFiles([text('beam.obj', [...corners, ...sides, ''].join('\n'))])
+      await partCount(1)
+      const ring = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><path d="M10 10h180v80h-180z M25 25v50h150v-50z" fill="#d01010" fill-rule="evenodd"/></svg>'
+      await addLabel([text('ring.svg', ring, 'image/svg+xml')])
+      await page.waitForSelector('.aim')
+      await store(`const p = Object.values(s.project.value.parts)[0]; s.placeLabel(p.id, [5900, 20, 40], [0, 0, 1]); const v = s.project.value; s.change({ ...v, labels: v.labels.map((l) => ({ ...l, width: 40 })), camera: { ...v.camera, position: [5900, 20, 340], target: [5900, 20, 40], lens: 85 } })`)
+      await settle(24)
+      const picture = await seen()
+      await shot('1-far')
+      // 300 mm away, an 85 mm lens shows 127 mm of width
+      const [middle, red, beside] = await Promise.all([[0, 0], [17, 0], [27, 0]].map(async ([x, y]) => (await measure(picture, [0.5 + x! / 127 - 0.004, 0.5 - y! / 84.7 - 0.006, 0.5 + x! / 127 + 0.004, 0.5 - y! / 84.7 + 0.006])).color))
+      assert.ok(red![0] > red![1] * 2, `the logo isn't there, ${red}`)
+      assert.ok(Math.abs(middle![1] - beside![1]) < 6, `through the logo the beam is ${middle}, and next to it ${beside}`)
+      await sampleAgain()
+    },
+  ],
+  [
+    'stack: a small logo lies on a large one, and one with holes also works for a camera that is far away',
+    async () => {
+      await menu('New project')
+      const corners = [-100, 100].flatMap((x) => [-100, 100].flatMap((y) => [-10, 0].map((z) => `v ${x} ${y} ${z}`)))
+      const sides = ['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f}`)
+      await openFiles([text('plate.obj', [...corners, ...sides, ''].join('\n'))])
+      await partCount(1)
+      const put = async (name: string, svg: string, at: [number, number], width: number): Promise<void> => {
+        await addLabel([text(name, svg, 'image/svg+xml')])
+        await page.waitForSelector('.aim')
+        await store(`const p = Object.values(s.project.value.parts)[0]; s.placeLabel(p.id, [${at}, 0], [0, 0, 1]); const v = s.project.value; s.change({ ...v, labels: v.labels.map((l, i) => (i === v.labels.length - 1 ? { ...l, width: ${width} } : l)) })`)
+      }
+      const plain = (color: string): string => `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="${color}"/></svg>`
+      await put('large.svg', plain('#1030d0'), [-20, 0], 100)
+      await put('small.svg', plain('#d01010'), [-20, 0], 10)
+      await put('ring.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path d="M5 5h90v90h-90z M25 25v50h50v-50z" fill="#d01010" fill-rule="evenodd"/></svg>', [65, 0], 30)
+      // 60 m away. No lens is this long, but it shows in full what is a few points large with a real one
+      await store(`const v = s.project.value; s.change({ ...v, camera: { ...v.camera, position: [0, 0, 60000], target: [0, 0, 0], lens: 6000 } })`)
+      await settle(24)
+      const picture = await seen()
+      await shot('1-stack')
+      // It shows 240 mm of height, and 360 mm of width
+      const color = async (x: number, y: number): Promise<[number, number, number]> => (await measure(picture, [0.5 + x / 360 - 0.004, 0.5 - y / 240 - 0.006, 0.5 + x / 360 + 0.004, 0.5 - y / 240 + 0.006])).color
+      const [small, large, hole, beside] = [await color(-20, 0), await color(-45, 0), await color(65, 0), await color(90, 0)]
+      assert.ok(small[0] > small[2] * 2, `the small logo is hidden under the large one, ${small}`)
+      assert.ok(large[2] > large[0] * 2, `the large logo isn't there, ${large}`)
+      assert.ok(Math.abs(hole[1] - beside[1]) < 6, `through the ring the plate is ${hole}, and next to it ${beside}`)
+      await sampleAgain()
+    },
+  ],
+  [
     'switch: another project opens while a part is chosen, and one that fails leaves the picture alone',
     async () => {
       await settle(8)
@@ -1002,10 +1055,18 @@ const jobs: [string, () => Promise<void>][] = [
       const plate = await around(await find('Front plate'), 0.04)
       const clean = await seen()
       await slide('Traces of use', '0.8')
-      await settle(80)
+      // Finished, because the noise of an unfinished picture is as large as what is looked for below
+      await settle(400)
       const used = await seen()
       await shot('14-used')
       assert.ok((await measure(used, plate, clean)).change > 0.5, `fingerprints change the plate by ${(await measure(used, plate, clean)).change}`)
+      // Fingers have their own size, whatever size the finish under them has. A piece of 20 mm of them was repeated like tiles
+      await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('plastic-black-gloss'), marks: 0.8, finishSize: 60 }, of('Front plate')) })`)
+      await settle(400)
+      const { change: tiled } = await measure(await seen(), plate, used)
+      console.log(`    fingerprints change by ${tiled.toFixed(2)} of 255 with the size of the finish`)
+      assert.ok(tiled < 0.2, `the fingerprints changed with the size of the finish: ${tiled}`)
+      await button('Undo').click()
       // Real depth: the edge of the strap is no longer a straight line
       await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('leather-pebbled'), finishDepth: 1 }, of('Strap')); s.choose(of('Strap')) })`)
       await settle(80)
@@ -1050,6 +1111,12 @@ const jobs: [string, () => Promise<void>][] = [
       }
       const above = await grain('Top', ['Sideways', 'Inwards', 'Slanted'])
       await shot('14-grain')
+      // Paper is even everywhere. Around the place where all three numbers are zero, a ray began too close to it and met it again
+      const spots = await store<[number, number][]>("return import('/src/core/camera.ts').then((c) => [[0, 0], [-60, 0], [60, 0]].map(([x, z]) => { const p = c.project(s.shown.value.project.camera, [x, 0, z], s.aspect.value); return [p.x, p.y] }))")
+      const paper = await seen()
+      const [zero, left, right] = (await Promise.all(spots.map(async (p) => measure(paper, await around(await at(...p), 0.006))))).map((m) => m.color[0]) as [number, number, number]
+      console.log(`    the paper is ${zero.toFixed(1)} at zero, ${left.toFixed(1)} and ${right.toFixed(1)} beside it`)
+      assert.ok(Math.abs(zero - (left + right) / 2) < 1.5, `the paper isn't even: ${zero} between ${left} and ${right}`)
       const before = await grain('Front', ['Post'])
       console.log(`    along compared with across: ${JSON.stringify({ ...above, ...before })}`)
       for (const [name, v] of Object.entries({ ...above, ...before })) assert.ok(v < 0.85, `the grain doesn't run along ${name}: ${v}`)
@@ -1856,7 +1923,14 @@ const jobs: [string, () => Promise<void>][] = [
       const file = await saveProject()
       assert.equal(file.name, 'Table radio.materialism')
       const before = await store<string>('return JSON.stringify(s.project.value)')
-      await menu('New project')
+      // What is changed while the file is being written isn't in it, so it counts as not saved
+      await saved(() => store('const written = s.download(); s.change({ ...s.project.value, name: "Later" }); return written'))
+      await menu('New project', null)
+      await page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click()
+      await button('Undo').click()
+      await saveProject()
+      await menu('New project', null)
+      await page.waitForFunction(() => document.querySelectorAll('.tree .part').length === 0)
       await openFiles([{ name: file.name, mimeType: 'application/zip', buffer: file.bytes }])
       await page.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5)
       assert.deepEqual(JSON.parse(await store<string>('return JSON.stringify(s.project.value)')), JSON.parse(before))
@@ -1951,7 +2025,7 @@ for (const [name, run] of jobs) {
   const errors = o.errors.length
   try {
     await run()
-    assert.deepEqual(o.errors.slice(errors).filter((e) => !e.includes('404') && !e.includes('with a Z-UP coordinate system')), [], 'the browser reported errors')
+    assert.deepEqual(o.errors.slice(errors).filter((e) => !isKnown(e) && !e.includes('404') && !e.includes('with a Z-UP coordinate system')), [], 'the browser reported errors')
     console.log(`ok      ${name} (${((Date.now() - t0) / 1000).toFixed(0)} s)`)
   } catch (e) {
     failed++

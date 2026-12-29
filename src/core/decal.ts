@@ -1,6 +1,6 @@
 // Lays a flat label on a curved part: takes the triangles under it, cuts them along the label's edges and gives them the
 // label's picture.
-import { add, cross, dot, invert, normalize, rotation, scale, sub, transform, transformBox, transformDirection, transformNormal } from './math.ts'
+import { add, cross, distance, dot, invert, normalize, rotation, scale, sub, transform, transformBox, transformDirection, transformNormal } from './math.ts'
 import type { Mat4, Vec3 } from './types.ts'
 
 export interface DecalFrame {
@@ -17,6 +17,29 @@ export function decalFrame(normal: Vec3, angle: number, upright: Vec3 = [0, 1, 0
   const m = rotation(n, angle)
   const right = transformDirection(m, level)
   return { right, up: cross(n, right), normal: n }
+}
+
+/** How far a surface has to face a label for it to stick there: the cosine of the angle between the two. */
+const FACING = 0.05
+
+/** How far the surface may bend away under a label. */
+const reachOf = (width: number, height: number): number => Math.max(width, height) * 0.6
+
+export interface Place {
+  at: Vec3
+  normal: Vec3
+  width: number
+  height: number
+}
+
+/**
+ * Whether two labels could cover the same spot of a part. It may say yes for two that don't, but never no for two that
+ * do, not even by rounding. On a round bottle that can be so for labels that face away from each other: both have to face
+ * the spot, not one another.
+ */
+export function canTouch(a: Place, b: Place): boolean {
+  const size = (p: Place): number => Math.hypot(p.width / 2, p.height / 2, reachOf(p.width, p.height))
+  return dot(normalize(a.normal), normalize(b.normal)) >= 2 * FACING ** 2 - 1 - 1e-6 && distance(a.at, b.at) <= size(a) + size(b) + 1e-6
 }
 
 interface Corner {
@@ -44,7 +67,7 @@ export interface Surfaces {
  * shape itself is in. `lift` raises the label off the part by a hair, so that the two don't fight for the same place.
  * `reach` is how far the surface may bend away under it.
  */
-export function makeDecal(shape: Surfaces, matrix: Mat4, at: Vec3, frame: DecalFrame, width: number, height: number, lift: number, reach = Math.max(width, height) * 0.6): Decal {
+export function makeDecal(shape: Surfaces, matrix: Mat4, at: Vec3, frame: DecalFrame, width: number, height: number, lift: number, reach = reachOf(width, height)): Decal {
   const { positions: P, normals: N, indices: I } = shape
   const out: Corner[][] = []
   const radius = Math.hypot(width, height, reach) + 1e-6
@@ -70,7 +93,7 @@ export function makeDecal(shape: Surfaces, matrix: Mat4, at: Vec3, frame: DecalF
     const facing = dot(flat, frame.normal)
     // In a mirrored part the corners go around the other way
     const mirrored = dot(flat, a.n) < 0
-    if ((mirrored ? -facing : facing) < 0.05) continue
+    if ((mirrored ? -facing : facing) < FACING) continue
     let polygon = mirrored ? corners.reverse() : corners
     for (const [axis, limit] of [[0, 0.5], [1, 0.5], [2, reach]] as const)
       for (const sign of [1, -1]) polygon = clip(polygon, (q) => limit - sign * q.l[axis]!)

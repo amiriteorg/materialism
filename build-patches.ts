@@ -58,11 +58,12 @@ return 0.6*filmCloud(p)+0.6*filmCloud(vec2f(0.8*p.x-0.6*p.y,0.6*p.x+0.8*p.y)*1.7
 const PATCHES: Patch[] = [
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/common\.wgsl\.js$/,
-    why: 'How far above a surface the next ray starts. It was worked out for each direction alone: next to nothing for paper that lies at height zero, two metres away. The ray hit the paper again, and a line was drawn where it begins to bend. Now the largest distance counts for all three.',
+    why: 'How far above a surface the next ray starts. It was worked out for each direction alone: next to nothing for paper that lies at height zero, two metres away. The ray hit the paper again, and a line was drawn where it begins to bend. Now the largest distance counts for all three. And how far away the ray came from: that is what makes the place it met inexact. Around the zero point the step was too small for a camera two metres away, and paper got a dark square there.',
     replace: [
+      ['fn ui(position:vec3f,geometricNormal:vec3f,direction:vec3f)->vec3f{', 'fn ui(position:vec3f,geometricNormal:vec3f,direction:vec3f,start:vec3f)->vec3f{'],
       [
         'let sw=vec3i(256.0*normal);\nlet bits=bitcast<vec3i>(position);\nlet shifted=bitcast<vec3f>(bits+select(sw,-sw,position<vec3f(0.0)));\nreturn select(shifted,position+normal/65536.0,abs(position)<vec3f(1.0/32.0));',
-        'let far=max(max(abs(position.x),abs(position.y)),abs(position.z));\nreturn position+normal*max(far,1.0)/65536.0;',
+        'let far=max(max(abs(position.x),abs(position.y)),abs(position.z));\nlet away=max(max(abs(start.x),abs(start.y)),abs(start.z));\nreturn position+normal*max(max(far,1.0)/65536.0,away/2097152.0);',
       ],
     ],
   },
@@ -84,12 +85,28 @@ const PATCHES: Patch[] = [
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/sampleMaterial\.wgsl\.js$/,
     why: 'The same. And light that goes on from a surface starts as far from it as light that goes to a lamp. Half a micrometre is nothing for a balcony of three metres: it hit the same surface again, and an even wall got stripes.',
     replace: [
-      ['(*path).ray.o=(*si).position+EPS*cT;\n', '(*path).ray.o=ui((*si).position,(*si).faceNormal,cT);\n'],
-      ['(*path).ray.o=(*si).position+EPS*select(-${originalFace}, ${originalFace},dot(${originalFace},cT)>=0.0);', '(*path).ray.o=ui((*si).position,${originalFace},cT);'],
+      ['(*path).ray.o=(*si).position+EPS*cT;\n', 'let cameFrom=(*path).ray.o;\n(*path).ray.o=ui((*si).position,(*si).faceNormal,cT,cameFrom);\n'],
+      ['eZ=ui((*si).position,(*si).faceNormal,lightDir);', 'eZ=ui((*si).position,(*si).faceNormal,lightDir,(*path).ray.o);'],
+      ['(*path).ray.o=(*si).position+EPS*select(-${originalFace}, ${originalFace},dot(${originalFace},cT)>=0.0);', '(*path).ray.o=ui((*si).position,${originalFace},cT,cameFrom);'],
       ['(*path).isNextRefraction=isNextRefraction;', '(*path).isNextRefraction=isNextRefraction;\n(*path).hasBounced=(*path).hasBounced|!isNextRefraction;'],
       ['(*path).isNextRefraction=false;', '(*path).isNextRefraction=false;\n(*path).hasBounced=true;'],
       ['if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)){', 'if(isSurface&(cosThetaL<0.0)&(lightSample.sourceType==0u)&!(*path).hasBounced){'],
     ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/wgsl\/chunks\/intersect\.wgsl\.js$/,
+    why: 'Where a picture begins again was decided once for all pictures of a material, by the size of its finish. Fingerprints have a size of their own, so only a corner of them was seen, again and again like tiles. Every picture begins again by itself anyway.',
+    replace: [['if(uvProjection== ${uvProjectionConstants.triplanar}){\nuv=fract(uv);\n}\n', '']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/wgsl\/chunks\/intersectionAlpha\.wgsl\.js$/,
+    why: 'The same for the shadow of what has holes.',
+    replace: [['if(uvProjection== ${uvProjectionConstants.triplanar}){\nuv=fract(uv);\n}\n', '']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/glsl\/chunks\/uvProjection\.glsl\.js$/,
+    why: 'The same for WebGL.',
+    replace: [['return fract(uv*uvScale);', 'return uv*uvScale;']],
   },
   {
     file: /mutracer\/lib\/renderer\/wgsl\/chunks\/openPbrBsdf\.wgsl\.js$/,
@@ -118,7 +135,7 @@ const PATCHES: Patch[] = [
       ['if(d!=INF&&!(occluded&&hL)){', 'if(d!=INF&&!(occluded&&hL)){\nif(HAS_SCENE_RECT_LIGHT&&i32(light.litType)==RECT_LIGHT){bE(light,(*path).ray.o+(*path).ray.d*d,light.position-0.5*(light.u+light.v),&lightSample);}'],
       ['if(sampleIgnored){\nreturn;\n}', 'if(sampleIgnored&&(*path).fromEye){\nreturn;\n}'],
       ['let hL=cm(3u)<(*ma).alpha;', 'let hL=true;'],
-      ['(*path).ray.o=(*si).position+(*path).ray.d*EPS;', '(*path).ray.o=ui((*si).position,(*si).faceNormal,(*path).ray.d);'],
+      ['(*path).ray.o=(*si).position+(*path).ray.d*EPS;', '(*path).ray.o=ui((*si).position,(*si).faceNormal,(*path).ray.d,(*path).ray.o);'],
       ['*depth=*depth+1;\n}', 'if(!sampleIgnored){*depth=*depth+1;}\n}'],
       ['if((*path).isNextRefraction){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ=', 'if((*path).isNextRefraction&&!(*path).hasBounced){\n\nlet bg=cU(\n(*path).ray,\n(*si).spectralChannel\n);\nlet cQ='],
       ['fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv', `${LENS}fn cW(coord:vec2f)->Ray{\n\nlet origin=cameraUniform.projectionInv`],
@@ -249,10 +266,73 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature.',
     replace: [
       ["{ label: 'denoisedAlpha', type: 'f32', data: 0 }", "{ label: 'denoisedAlpha', type: 'f32', data: 0 },\n{ label: 'lensParams', type: 'vec4f', data: [0, 1, 1, 0] }"],
+      // Without the glow of the picture before, until there is a new one
+      ['bloomTex: bloomEnabled && bloomPass ? bloomPass.getOutput() : colorTexture', 'bloomTex: (bloomEnabled && bloomPass?.getOutput()) || colorTexture'],
       ['fsDefine: linearToSrgbDefine,', `fsDefine: linearToSrgbDefine + \`${GRAIN}\`,`],
       ["composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);", "composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);\ncompositeDenoiseDisplayPass.setUniform('lensParams', [Math.max(0, temperature), Math.max(1, contrast), Math.max(1, saturation), 0]);"],
       ['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrops?.get(flatColor.slice(0, 3).join()) ?? flatColor).slice(0, 3), 1]'],
     ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/renderPipeline\.js$/,
+    why: 'The room that a large picture needs on the graphics card was kept until the page was loaded again: 4.9 GB after one of 8,192 points. Now it is given back when the picture is done.',
+    replace: [['target.dispose();\n        } },', 'target.dispose();\n            scratch?.shrink();\n        } },']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/ScratchPool\.js$/,
+    why: 'The same.',
+    replace: [['    getMemoryBytes() {', '    shrink() { for (const item of this.resources.values()) { item.shrink?.(); if (item.owner) item.owner = undefined; } }\n    getMemoryBytes() {']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUScratchBuffer\.js$/,
+    why: 'The same. Up to four million points are kept, for the next picture. The rest goes when the graphics card has done what it was given, as everywhere in MuTracer.',
+    replace: [['    getMemoryBytes() {', '    shrink() { if (this.buffer?.size > 4e6 * 16) { const { buffer } = this; this.buffer = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy()); } }\n    getMemoryBytes() {']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUScratchTexture\.js$/,
+    why: 'The same.',
+    replace: [['    getMemoryBytes() {', '    shrink() { if (this.texture && this.texture.width * this.texture.height > 4e6) { const { texture } = this; this.texture = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => texture.destroy()); } }\n    getMemoryBytes() {']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUFullQuadPass\.js$/,
+    why: 'The same. The next picture sets its size, and gets textures that fit it.',
+    replace: [
+      [
+        '    getMemoryBytes() {',
+        `    shrink() {
+        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        const textures = [...new Set(Object.values(this._outputTextures))].filter((texture) => !this._retainedOutputs.has(texture));
+        void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => textures.forEach((texture) => texture.destroy()));
+        this._outputTextures = {};
+        this._capacityWidth = this._capacityHeight = this._width = this._height = 0;
+        this._needsUpdateOutputTextures = this._needsUpdatePipeline = true;
+    }
+    getMemoryBytes() {`,
+      ],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUComputePass\.js$/,
+    why: 'The same.',
+    replace: [
+      [
+        '    getMemoryBytes() {',
+        `    shrink() {
+        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        const buffers = Object.values(this._outputBuffers);
+        void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffers.forEach((buffer) => buffer.destroy()));
+        this._outputBuffers = {};
+        this._capacityWidth = this._capacityHeight = this._width = this._height = 0;
+        this._needsUpdatePipeline = true;
+    }
+    getMemoryBytes() {`,
+      ],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUBloomPass\.js$/,
+    why: 'The same for the glow, which had 1.5 GB of its own.',
+    replace: [['    getMemoryBytes() {', '    shrink() { for (const pass of [this._brightPass, ...this._downsamplePasses, ...this._blurHPasses, ...this._blurVPasses, ...this._blendPasses]) pass.shrink(); }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/cameraUniform\.js$/,

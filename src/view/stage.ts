@@ -2,7 +2,8 @@
 import { GeometryAttribute as Attribute, Engine, EnvironmentLight, Geometry, Mesh, OpenPBRMaterial, RectLight, Render, RenderLoop, Texture } from '@meimu/mutracer'
 import type { CausticSettings, RenderLoopStatus } from '@meimu/mutracer'
 import { fieldOfView, focusDistance, seeing, sensorHeight, standBack } from '../core/camera.ts'
-import { decalFrame, makeDecal } from '../core/decal.ts'
+import { canTouch, decalFrame, makeDecal } from '../core/decal.ts'
+import type { Place } from '../core/decal.ts'
 import { linear } from '../core/color.ts'
 import { NEAR, forRenderer, paintedLight, panelFor, sameShine } from '../core/light.ts'
 import type { Room } from '../core/light.ts'
@@ -320,19 +321,26 @@ export class Stage {
   private showLabels(p: Project): void {
     const look = lookOf(p)
     const meshes = this.pending
-    const on = new Map<string, number>()
+    const lying: (Place & { part: string; lift: number })[] = []
+    // Light goes on a little above or under what it met. How much depends on how far that is from the zero point, and on
+    // how far away the camera is: see ui() in build-patches.ts. A label has to lie higher than that. In steps, so that it
+    // isn't made again for every millimetre
+    const far = (v: Vec3): number => Math.max(...v.map(Math.abs))
+    const least = isEmpty(this.bounds) ? 0 : Math.max(0.01, 1.5 * 2 ** Math.ceil(Math.log2(Math.max(far(this.bounds.min) / 65536, far(this.bounds.max) / 65536, far(p.camera.position) / 2097152))))
     for (const label of p.labels) {
       const part = p.parts[label.part]
       const image = this.library.image(label.image)
       const shape = part && this.library.shape(part.shape)
       if (!part || !image || !shape) continue
-      // Later labels lie on top of earlier ones
-      const layer = (on.get(part.id) ?? 0) + 1
-      on.set(part.id, layer)
-      const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, layer, part.matrix])
+      // Where labels can touch, later ones lie on top of earlier ones, also a small one on a large one
+      const place = { at: transform(part.matrix, label.at), normal: transformNormal(invert(part.matrix), label.normal), width: label.width, height: label.width / label.ratio }
+      const under = lying.filter((l) => l.part === part.id && canTouch(l, place))
+      const lift = Math.max(0, ...under.map((l) => l.lift)) + Math.max(least, label.width * 0.0004)
+      lying.push({ ...place, part: part.id, lift })
+      const key = JSON.stringify([part.shape, label.at, label.normal, label.angle, label.width, label.ratio, lift, part.matrix])
       let shown = this.labels.get(label.id)
       if (shown?.key !== key) {
-        const geometry = this.labelGeometry(label, shape, part.matrix, layer)
+        const geometry = this.labelGeometry(label, shape, part.matrix, lift)
         if (!geometry) continue
         const material = shown?.material ?? new OpenPBRMaterial()
         if (shown) shown.mesh.geometry = geometry
@@ -405,9 +413,8 @@ export class Stage {
     return Math.min(low, this.bounds.min[1])
   }
 
-  private labelGeometry(label: Label, shape: Shape, matrix: Mat4, layer: number): Geometry | null {
+  private labelGeometry(label: Label, shape: Shape, matrix: Mat4, lift: number): Geometry | null {
     const frame = decalFrame(transformNormal(invert(matrix), label.normal), label.angle)
-    const lift = Math.max(0.01, label.width * 0.0004) * layer
     const d = makeDecal(shape, matrix, transform(matrix, label.at), frame, label.width, label.width / label.ratio, lift)
     if (d.indices.length === 0) return null
     return new Geometry({ position: new Attribute(d.positions, 3), normal: new Attribute(d.normals, 3), uv: new Attribute(d.uvs, 2), indices: new Attribute(d.indices, 1) })
@@ -744,6 +751,8 @@ export class Stage {
           samples,
           // A large picture on a slow computer takes as long as it takes
           timeoutMs: Infinity,
+          // It handed eight samples at a time to the graphics card: seconds of work that nobody can stop, and too much for a weak one
+          targetBatchTimeMs: 250,
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })
