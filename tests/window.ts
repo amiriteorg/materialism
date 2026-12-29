@@ -1992,6 +1992,41 @@ const jobs: [string, () => Promise<void>][] = [
       await saveProject()
       assert.equal((await after(() => store('return s.loadAgain()').catch(() => undefined)))[0], 'Launch')
       assert.equal(await store<number>('return s.project.value.film.fps'), 60)
+      // What somebody didn't want to save doesn't come back over the sample
+      for (const save of [true, false]) {
+        await menu('New project', null)
+        await store("s.change({ ...s.project.value, name: 'Thrown away' })")
+        await page.waitForTimeout(1500)
+        if (save) await saveProject()
+        await menu('Open the sample', null)
+        if (!save) await page.getByRole('dialog').getByRole('button', { name: "Don't save" }).click()
+        await page.waitForFunction(() => !!document.querySelector('.sample'), undefined, { timeout: 60000 })
+        assert.equal((await after(() => store('return s.loadAgain()').catch(() => undefined)))[0], 'Table radio')
+        assert.equal(await store<boolean>('return s.sample.value'), true)
+      }
+      // Each thing that can be made without a product is asked for, and looking around is not
+      await menu('New project', null)
+      for (const made of ["flow: { views: ['front'], lights: ['now'], looks: 'now', sizes: ['web'], clear: true, format: 'png', turning: false, film: false }", "looks: [{ ...p.looks[0], name: 'Night' }]", 'looks: [...p.looks, { ...p.looks[0], id: "other" }]', 'camera: { ...p.camera, lens: 50 }', 'grade: { ...p.grade, contrast: 0.7 }', 'picture: { ...p.picture, width: 1080 }']) {
+        await store('const p = s.project.value; s.look({ ...p, camera: { ...p.camera, position: [100, 200, 300], target: [1, 2, 3] } })')
+        await menu('New project', null)
+        assert.equal(await page.locator('dialog[open]').count(), 0, 'only the camera was moved')
+        await store(`const p = s.project.value; s.change({ ...p, ${made} })`)
+        await menu('New project', null)
+        await page.getByRole('dialog').getByRole('button', { name: "Don't save" }).click({ timeout: 5000 })
+      }
+      // A project with a light whose reader doesn't come, and after it a picture that is broken: the button stays
+      await page.route(/EXRLoader/, (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
+      await store(`return import('/src/io/file.ts').then(async (f) => {
+        const a = f.noAssets()
+        a.images.set('sun', { id: 'sun', name: 'sun.exr', type: '', bytes: new Uint8Array([118, 47, 49, 1]) })
+        a.images.set('bad', { id: 'bad', name: 'bad.png', type: 'image/png', bytes: new Uint8Array([1, 2, 3]) })
+        const p = s.project.value
+        const [l] = p.lights
+        await s.openFiles([new File([await f.saveProject({ ...p, lights: [{ ...l, image: 'sun' }, { ...l, id: 'second', image: 'bad' }] }, a)], 'two.materialism')]) })`)
+      await page.waitForTimeout(1500)
+      assert.match(await page.locator('.note[data-bad]').innerText(), /A part of the program did not load/)
+      await page.unroute(/EXRLoader/)
+      await after(() => page.getByRole('button', { name: 'Load again' }).click())
       await sampleAgain()
     },
   ],

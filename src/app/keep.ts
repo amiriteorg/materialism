@@ -16,7 +16,7 @@ export interface Kept {
   /** Whether it is saved in a file as it is. */
   filed: boolean
   sample: boolean
-  /** Nobody has made anything in it yet. What an older version kept doesn't say it. */
+  /** Nobody has made anything in it yet, or it is the sample as it came. What an older version kept doesn't say it. */
   fresh?: boolean
   at: number
 }

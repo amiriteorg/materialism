@@ -185,7 +185,11 @@ export function say(text: string, bad = false, action?: { name: string; run: () 
 }
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-export const sayWhy = (e: unknown, before = ''): void => (isMissing(e) ? say(MISSING, true, { name: 'Load again', run: () => void loadAgain() }) : say(before + reason(e), true))
+export function sayWhy(e: unknown, before = ''): void {
+  if (!isMissing(e)) return say(before + reason(e), true)
+  // This takes the place of what stood there, and that can have been the warning
+  say(warned ? `${MISSING} ${NOT_KEPT}` : MISSING, true, { name: 'Load again', run: () => void loadAgain() })
+}
 
 async function working<T>(what: string, job: () => Promise<T>): Promise<T | undefined> {
   busy.value = what
@@ -330,6 +334,8 @@ async function readImages(list: Iterable<Image>): Promise<unknown> {
     }
   }
   arrived.value++
+  // A picture after it can be broken, and that was said in the same place
+  if (missing) sayWhy(missing)
   return missing
 }
 
@@ -533,9 +539,10 @@ function reset(p: Project, a: Assets): void {
 
 /** The sample or the new project as it came, before anybody did something. */
 let came: Project | null = project.value
-/** Nobody has made anything yet: there is no product, and all else is as it came. Where the camera is doesn't matter. */
-const isUntouched = (p = project.value): boolean =>
-  Object.keys(p.parts).length === 0 && !!came && (['name', 'lights', 'shots', 'picture', 'film', 'grade'] as const).every((k) => edit.sameValue(p[k], came![k]))
+/** What a person can make without a product: all but the parts, what belongs to them, what is chosen and where the camera is. */
+const withoutProduct = (p: Project): object => ({ ...p, files: 0, parts: 0, tree: 0, materials: 0, labels: 0, looks: p.looks.map((l) => l.name), look: 0, light: 0, shot: 0, camera: { ...p.camera, position: 0, target: 0, focus: 0 } })
+/** Nobody has made anything yet. */
+const isUntouched = (p = project.value): boolean => Object.keys(p.parts).length === 0 && !!came && edit.sameValue(withoutProduct(p), withoutProduct(came))
 
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
@@ -631,12 +638,13 @@ function soon(): void {
 /** What a person made since the browser last kept it. */
 const unkept = (): boolean => changed !== written && edits !== filed
 
+const NOT_KEPT = "This browser can't keep your project. Save it to a file before you close the page."
 let warned = false
 /** Once is enough. Saving to a file still works. */
 function cannotKeep(): void {
   // What stands there can be the reason why somebody wants to load the page again
   const now = note.value?.bad && note.value.action ? note.value : null
-  if (!warned) say(`${now ? `${now.text} ` : ''}This browser can't keep your project. Save it to a file before you close the page.`, true, now?.action)
+  if (!warned) say(now ? `${now.text} ${NOT_KEPT}` : NOT_KEPT, true, now?.action)
   warned = true
 }
 
@@ -644,15 +652,17 @@ function cannotKeep(): void {
 async function keepNow(leaving = false): Promise<void> {
   clearTimeout(timer)
   if (writing && !leaving) await writing
-  // The sample as it comes doesn't have to be kept
-  if (changed === written || (sample.value && edits === atFirst)) return
+  // The sample as it comes doesn't have to be kept, but it takes the place of what this tab has kept before
+  const asItCame = sample.value && edits === atFirst
+  if (changed === written || (asItCame && written === 0)) return
   if (!tab) return cannotKeep()
   const mark = changed
   const p = project.value
+  const fresh = asItCame || isUntouched(p)
   const large = new Map<string, unknown>()
-  for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
-  for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
-  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh: isUntouched(p) }, large).then(
+  if (!fresh) for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
+  if (!fresh) for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
+  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh }, large).then(
     () => void (written = Math.max(written, mark)),
     // A full disk or a private window
     cannotKeep,
@@ -698,8 +708,8 @@ async function begin(): Promise<void> {
         else a.images.set(key, last.get<Image>(name)!)
       }
       const p = cleanProject(last.project, (x) => !!a.shapes.get(x), (x) => !!a.images.get(x))
-      // Somebody may have set up the light before there was a product
-      if (Object.keys(p.parts).length > 0 || last.fresh === false) {
+      // Somebody may have set up the light before there was a product. An older version didn't say so, and then only a product counts
+      if (!(last.fresh ?? Object.keys(p.parts).length === 0)) {
         came = null
         atFirst = -1
         reset(p, a)

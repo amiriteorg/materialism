@@ -282,22 +282,27 @@ try {
     await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 2000 })
     await visitor.context().close()
     // A browser that keeps nothing: the click must not load the page again, and says why
-    const closed = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
-    await closed.addInitScript(() => Object.defineProperty(window, 'indexedDB', { get: () => { throw new Error('No storage here') } }))
-    await closed.route(/STLLoader/, (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
-    await closed.goto(`http://127.0.0.1:${port}/`)
-    await closed.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 60000 })
-    {
+    const [good, stl, step] = [['three.obj', threeParts(false)], ['part.stl', 'solid a\nendsolid a\n'], ['part.step', 'ISO-10303-21;']].map(([name, text]) => ({ name: name!, mimeType: 'application/octet-stream', buffer: Buffer.from(text!) }))
+    // The warning about the storage comes 0.6 s after the good file: once after the failure, and once before it
+    for (const [reader, late, files] of [[/STLLoader/, 0, [stl!, good!]], [/cad\.worker/, 2000, [good!, step!]]] as const) {
+      const closed = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+      await closed.addInitScript(() => Object.defineProperty(window, 'indexedDB', { get: () => { throw new Error('No storage here') } }))
+      await closed.route(reader, async (r) => {
+        await new Promise((done) => setTimeout(done, late))
+        await r.fulfill({ status: 404, contentType: 'text/html', body: '' })
+      })
+      await closed.goto(`http://127.0.0.1:${port}/`)
+      await closed.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 60000 })
       await closed.locator('.file').click()
       const [chooser] = await Promise.all([closed.waitForEvent('filechooser'), closed.getByRole('menuitem', { name: 'Open a file' }).click()])
-      await chooser.setFiles([{ name: 'part.stl', mimeType: 'application/octet-stream', buffer: Buffer.from('solid a\nendsolid a\n') }, { name: 'three.obj', mimeType: 'text/plain', buffer: Buffer.from(threeParts(false)) }])
+      await chooser.setFiles([...files])
+      // Both reasons stand there, and neither covers the other
+      await closed.locator('.note[data-bad]', { hasText: /A part of the program did not load.*Save it to a file before you close the page/ }).waitFor({ timeout: 30000 })
+      await closed.getByRole('button', { name: 'Load again' }).click()
+      await closed.locator('.note[data-bad]', { hasText: /^This browser can't keep your project/ }).waitFor({ timeout: 5000 })
+      assert.equal(await closed.locator('.tree .part').count(), 3)
+      await closed.context().close()
     }
-    // Both reasons stand there, and neither covers the other
-    await closed.locator('.note[data-bad]', { hasText: /A part of the program did not load.*Save it to a file before you close the page/ }).waitFor({ timeout: 30000 })
-    await closed.getByRole('button', { name: 'Load again' }).click()
-    await closed.locator('.note[data-bad]', { hasText: /^This browser can't keep your project/ }).waitFor({ timeout: 5000 })
-    assert.equal(await closed.locator('.tree .part').count(), 3)
-    await closed.context().close()
     console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
   }
 
