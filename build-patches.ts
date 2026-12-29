@@ -240,9 +240,16 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/renderer\/TileRender\.js$/,
-    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now the first piece is small, and the next ones get as large as fits.',
+    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now the first piece is only as large as fits the slowest material of late, and small when nothing is known. Always small would cost a fast card a sixth more time: the size changes after a whole sample, and the first one of a large picture would be hundreds of pieces.',
     replace: [
-      ['const initialProbePixels = 262144;', 'const initialProbePixels = 16384;'],
+      // In ms per point, for all renderers of the page: they share one graphics card. Within a picture the latest time counts,
+      // because small pieces look slower than they are. From one picture to the next the slowest one fades by half
+      ['const initialProbePixels = 262144;', 'let slowest = 0, latest = 0;\nconst remember = () => { slowest = Math.max(slowest / 2, latest); };\nconst initialProbePixels = () => latest > 0 ? clamp(40 / Math.max(slowest, latest), 16384, 98304) : 16384;'],
+      ['initialProbePixels * aspectRatio', 'initialProbePixels() * aspectRatio'],
+      ['initialProbePixels / aspectRatio', 'initialProbePixels() / aspectRatio'],
+      ['function clearPredictionEvidence() {', 'function clearPredictionEvidence() {\n        remember();'],
+      // The time of a tiny piece is mostly that of starting it, and says nothing about its points
+      ['lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;', 'const points = width * height / (timedColumns * timedRows);\n            if (points >= 4096) latest = time / points;\n            lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;'],
       ['let pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;', 'let longest = 0, pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;'],
       ['function reset() {', 'function reset() {\n        longest = 0;\n        if (gl?.canvas.pieces) {\n            pixelsPerTile = Math.min(pixelsPerTile, 65536);\n            if (width) calcTileDimensions();\n        }'],
       ['totalElapsedMs += elapsedFrameMs;', 'totalElapsedMs += elapsedFrameMs;\n            longest = Math.max(longest, elapsedFrameMs);'],
