@@ -518,6 +518,28 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'far: through the holes in a logo on the end of a beam of six metres you see the beam',
+    async () => {
+      await menu('New project')
+      const corners = [0, 6000].flatMap((x) => [0, 40].flatMap((y) => [0, 40].map((z) => `v ${x} ${y} ${z}`)))
+      const sides = ['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f}`)
+      await openFiles([text('beam.obj', [...corners, ...sides, ''].join('\n'))])
+      await partCount(1)
+      const ring = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><path d="M10 10h180v80h-180z M25 25v50h150v-50z" fill="#d01010" fill-rule="evenodd"/></svg>'
+      await addLabel([text('ring.svg', ring, 'image/svg+xml')])
+      await page.waitForSelector('.aim')
+      await store(`const p = Object.values(s.project.value.parts)[0]; s.placeLabel(p.id, [5900, 20, 40], [0, 0, 1]); const v = s.project.value; s.change({ ...v, labels: v.labels.map((l) => ({ ...l, width: 40 })), camera: { ...v.camera, position: [5900, 20, 340], target: [5900, 20, 40], lens: 85 } })`)
+      await settle(24)
+      const picture = await seen()
+      await shot('1-far')
+      // 300 mm away, an 85 mm lens shows 127 mm of width
+      const [middle, red, beside] = await Promise.all([[0, 0], [17, 0], [27, 0]].map(async ([x, y]) => (await measure(picture, [0.5 + x! / 127 - 0.004, 0.5 - y! / 84.7 - 0.006, 0.5 + x! / 127 + 0.004, 0.5 - y! / 84.7 + 0.006])).color))
+      assert.ok(red![0] > red![1] * 2, `the logo isn't there, ${red}`)
+      assert.ok(Math.abs(middle![1] - beside![1]) < 6, `through the logo the beam is ${middle}, and next to it ${beside}`)
+      await sampleAgain()
+    },
+  ],
+  [
     'switch: another project opens while a part is chosen, and one that fails leaves the picture alone',
     async () => {
       await settle(8)
