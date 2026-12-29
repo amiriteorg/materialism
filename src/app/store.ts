@@ -578,9 +578,11 @@ export async function openSample(): Promise<void> {
 
 export async function download(): Promise<void> {
   await working('Saving', async () => {
-    const bytes = await saveProject(project.value, assets)
-    give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${project.value.name}${ENDING}`)
-    filed = edits
+    // What a person changes while the file is being written isn't in it
+    const [p, mark] = [project.value, edits]
+    const bytes = await saveProject(p, assets)
+    give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${p.name}${ENDING}`)
+    filed = mark
     changed++
     soon()
   })

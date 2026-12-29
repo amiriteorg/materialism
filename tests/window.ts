@@ -540,6 +540,37 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'stack: a small logo lies on a large one, and one with holes also works for a camera that is far away',
+    async () => {
+      await menu('New project')
+      const corners = [-100, 100].flatMap((x) => [-100, 100].flatMap((y) => [-10, 0].map((z) => `v ${x} ${y} ${z}`)))
+      const sides = ['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f}`)
+      await openFiles([text('plate.obj', [...corners, ...sides, ''].join('\n'))])
+      await partCount(1)
+      const put = async (name: string, svg: string, at: [number, number], width: number): Promise<void> => {
+        await addLabel([text(name, svg, 'image/svg+xml')])
+        await page.waitForSelector('.aim')
+        await store(`const p = Object.values(s.project.value.parts)[0]; s.placeLabel(p.id, [${at}, 0], [0, 0, 1]); const v = s.project.value; s.change({ ...v, labels: v.labels.map((l, i) => (i === v.labels.length - 1 ? { ...l, width: ${width} } : l)) })`)
+      }
+      const plain = (color: string): string => `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="${color}"/></svg>`
+      await put('large.svg', plain('#1030d0'), [-20, 0], 100)
+      await put('small.svg', plain('#d01010'), [-20, 0], 10)
+      await put('ring.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path d="M5 5h90v90h-90z M25 25v50h50v-50z" fill="#d01010" fill-rule="evenodd"/></svg>', [65, 0], 30)
+      // 60 m away. No lens is this long, but it shows in full what is a few points large with a real one
+      await store(`const v = s.project.value; s.change({ ...v, camera: { ...v.camera, position: [0, 0, 60000], target: [0, 0, 0], lens: 6000 } })`)
+      await settle(24)
+      const picture = await seen()
+      await shot('1-stack')
+      // It shows 240 mm of height, and 360 mm of width
+      const color = async (x: number, y: number): Promise<[number, number, number]> => (await measure(picture, [0.5 + x / 360 - 0.004, 0.5 - y / 240 - 0.006, 0.5 + x / 360 + 0.004, 0.5 - y / 240 + 0.006])).color
+      const [small, large, hole, beside] = [await color(-20, 0), await color(-45, 0), await color(65, 0), await color(90, 0)]
+      assert.ok(small[0] > small[2] * 2, `the small logo is hidden under the large one, ${small}`)
+      assert.ok(large[2] > large[0] * 2, `the large logo isn't there, ${large}`)
+      assert.ok(Math.abs(hole[1] - beside[1]) < 6, `through the ring the plate is ${hole}, and next to it ${beside}`)
+      await sampleAgain()
+    },
+  ],
+  [
     'switch: another project opens while a part is chosen, and one that fails leaves the picture alone',
     async () => {
       await settle(8)
@@ -1892,7 +1923,14 @@ const jobs: [string, () => Promise<void>][] = [
       const file = await saveProject()
       assert.equal(file.name, 'Table radio.materialism')
       const before = await store<string>('return JSON.stringify(s.project.value)')
-      await menu('New project')
+      // What is changed while the file is being written isn't in it, so it counts as not saved
+      await saved(() => store('const written = s.download(); s.change({ ...s.project.value, name: "Later" }); return written'))
+      await menu('New project', null)
+      await page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click()
+      await button('Undo').click()
+      await saveProject()
+      await menu('New project', null)
+      await page.waitForFunction(() => document.querySelectorAll('.tree .part').length === 0)
       await openFiles([{ name: file.name, mimeType: 'application/zip', buffer: file.bytes }])
       await page.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5)
       assert.deepEqual(JSON.parse(await store<string>('return JSON.stringify(s.project.value)')), JSON.parse(before))
