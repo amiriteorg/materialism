@@ -240,8 +240,42 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/renderer\/TileRender\.js$/,
-    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds.',
+    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now nobody knows how long a view takes until three of its pieces were timed, and so long no piece has more than 196,608 points, or 98,304 when the scene has silicone in it, or what takes 16 ms at the speed of late. After that, the next sample gets none that is larger than what takes 0.35 seconds, or 16,384 points where even those take longer. This also holds when only the camera or a material changed: MuTracer kept the size then, and after an empty backdrop that was seconds for silicone. MuTracer guesses from two or three times how large the pieces can be, and one odd time could make them thirty times larger. Always small would cost a fast card a sixth more time: the size changes after a whole sample, and the first one of a large picture would be hundreds of pieces.',
     replace: [
+      // In ms per point. The last time counts at once, but it is only remembered when the next one says the same: a saved
+      // picture has one for each sample or for several, and an odd one would make small pieces for the rest of it. What is remembered fades
+      // by half in 7 samples. How fast one view was says little about the next one: on a Radeon 890M an empty backdrop, glass
+      // and silicone take 0.004, 3 and 7 µs for each point. The picture of a material is made beside the large one, and says
+      // nothing about that either. So each renderer has times of its own, and those of all only count for how it begins
+      ['const initialProbePixels = 262144;', `const initialProbePixels = 196608;
+function speed() {
+    let slowest = 0, before = 0;
+    return { each: () => Math.max(slowest, before), add(now, first) {
+        slowest = Math.max(first ? slowest * 0.9 : slowest, Math.min(now, before));
+        before = now;
+    } };
+}
+const card = speed();
+const untimed = soft => card.each() > 0 ? clamp(16 / card.each(), 16384, soft ? 98304 : initialProbePixels) : 16384;
+function atMost(points, grid, width, height, maxNumTiles) {
+    let { columns, rows } = grid;
+    while (Math.ceil(width / columns) * Math.ceil(height / rows) > points)
+        width / columns > height / rows ? columns++ : rows++;
+    const numTiles = columns * rows;
+    return numTiles === grid.numTiles || numTiles > maxNumTiles ? grid : { ...grid, columns, rows, numTiles,
+        tileWidth: Math.ceil(width / columns), tileHeight: Math.ceil(height / rows), samplesPerFrame: 1 };
+}`],
+      ['if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {', 'result = atMost(late ? untimed(isSoft) : Math.max(16384, 350 / own.each()), result, width, height, maxNumTiles);\n            if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {'],
+      // Another view begins after a tenth of a second without a change: while something is dragged, one is much like the one
+      // before. Its first times can still be those of the view before
+      ['reset() {\n            currentTile = -1;\n        },\n        setSize(w, h) {\n            if (', 'reset() {\n            currentTile = -1;\n            if (performance.now() - resetAt > 100) late = 3;\n            resetAt = performance.now();\n        },\n        setSize(w, h) {\n            if ('],
+      ['let unattainableGrid;\n    function', 'let unattainableGrid, resetAt = 0, late = 3, isSoft = false;\n    const own = speed();\n    function'],
+      ['function nextTile() {\n        currentTile++;\n        const avgTileTime', 'function nextTile(_, soft = false) {\n        currentTile++;\n        if (soft && !isSoft) late = 3;\n        isSoft = soft;\n        const avgTileTime'],
+      ['if (currentTile === 0 && timingRevision !== appliedTimingRevision) {', 'const old = timingRevision === appliedTimingRevision;\n        if (currentTile === 0 && (late || !old)) {'],
+      ['let result = rollback?.grid ?? getPredictResult(', 'let result = rollback?.grid ?? (old && columns > 0 ? { tileWidth, tileHeight, columns, rows, numTiles, samplesPerFrame } : undefined) ?? getPredictResult('],
+      ['function clearPredictionEvidence() {', 'function clearPredictionEvidence() {\n        late = 3;'],
+      // Some 5 ms are for starting a piece, and the time of a tiny one says nothing about its points
+      ['lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;', 'const points = width * height / (timedColumns * timedRows);\n            if (points >= 4096) {\n                const now = Math.max(time - 5, time / 10) / points;\n                own.add(now, !lastFrameTraceTimeValidCount);\n                card.add(now, !lastFrameTraceTimeValidCount);\n                if (late) late--;\n            }\n            lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;'],
       ['let pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;', 'let longest = 0, pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;'],
       ['function reset() {', 'function reset() {\n        longest = 0;\n        if (gl?.canvas.pieces) {\n            pixelsPerTile = Math.min(pixelsPerTile, 65536);\n            if (width) calcTileDimensions();\n        }'],
       ['totalElapsedMs += elapsedFrameMs;', 'totalElapsedMs += elapsedFrameMs;\n            longest = Math.max(longest, elapsedFrameMs);'],
@@ -271,6 +305,35 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
       ['fsDefine: linearToSrgbDefine,', `fsDefine: linearToSrgbDefine + \`${GRAIN}\`,`],
       ["composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);", "composePass.setUniform('toneMappingParams', [toneMappingMode, vignette]);\ncompositeDenoiseDisplayPass.setUniform('lensParams', [Math.max(0, temperature), Math.max(1, contrast), Math.max(1, saturation), 0]);"],
       ['? [flatColor[0], flatColor[1], flatColor[2], 1]', '? [...(globalThis.exactBackdrops?.get(flatColor.slice(0, 3).join()) ?? flatColor).slice(0, 3), 1]'],
+      // Not every browser says how long the graphics card worked: Firefox doesn't. Pieces of 600,000 points were made then. Now
+      // it is the time until all pieces that were handed over together are done, for each of them. One question at a time,
+      // because some browsers only look now and then what is done, and answer all questions at once
+      ['timeQuery ? makeTileRenderWithPredict(WORKGROUP_SIZE) : undefined', 'makeTileRenderWithPredict(WORKGROUP_SIZE)'],
+      // It has to know whether there is silicone in the scene, before one piece of it was timed
+      ['(tileRenderWithPredict || tileRender).nextTile(elapsedTileTime)', '(tileRenderWithPredict || tileRender).nextTile(elapsedTileTime, rayTracePass._constants.HAS_SUBSURFACE)'],
+      ['    function sample(clear, tiles) {', `    let untimed = [], timing = false, doneAt = 0;
+    function timePieces() {
+        const sent = untimed, last = sent.at(-1);
+        untimed = [];
+        timing = sent.length > 0;
+        if (timing) device.queue.onSubmittedWorkDone().then(() => {
+            const now = performance.now(), ms = (now - Math.max(sent[0].at, doneAt)) / sent.length;
+            doneAt = now;
+            if (!disposed && !isFirstFrame && last.view === tileTimingGeneration && sent[0].view === last.view && sent[0].tiles.join() === last.tiles.join())
+                tileRenderWithPredict.setLastTraceTime(ms, ...last.tiles);
+            timePieces();
+        }, () => { timing = false; });
+    }
+    function sample(clear, tiles) {`],
+      ['device.queue.submit([encoder.finish()]);\n        if (graphTimestamp) {', `device.queue.submit([encoder.finish()]);
+        if (!timeQuery) {
+            untimed.push({ at: performance.now(), view: tileTimingGeneration, tiles });
+            if (!timing) {
+                timing = true;
+                queueMicrotask(timePieces);
+            }
+        }
+        if (graphTimestamp) {`],
     ],
   },
   {

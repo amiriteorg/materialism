@@ -1057,14 +1057,14 @@ const jobs: [string, () => Promise<void>][] = [
       const plate = await around(await find('Front plate'), 0.04)
       const clean = await seen()
       await slide('Traces of use', '0.8')
-      // Finished, because the noise of an unfinished picture is as large as what is looked for below
-      await settle(400)
+      // Finished, because the noise of an unfinished picture is as large as what is looked for below. It says 400 of 400 before that is taken out
+      await settle(100000)
       const used = await seen()
       await shot('14-used')
       assert.ok((await measure(used, plate, clean)).change > 0.5, `fingerprints change the plate by ${(await measure(used, plate, clean)).change}`)
       // Fingers have their own size, whatever size the finish under them has. A piece of 20 mm of them was repeated like tiles
       await store(`return import('/src/core/materials.ts').then((m) => { const of = (n) => Object.values(s.project.value.parts).filter((x) => x.name === n).map((x) => x.id); s.give_({ ...m.preset('plastic-black-gloss'), marks: 0.8, finishSize: 60 }, of('Front plate')) })`)
-      await settle(400)
+      await settle(100000)
       const { change: tiled } = await measure(await seen(), plate, used)
       console.log(`    fingerprints change by ${tiled.toFixed(2)} of 255 with the size of the finish`)
       assert.ok(tiled < 0.2, `the fingerprints changed with the size of the finish: ${tiled}`)
@@ -2116,6 +2116,60 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok(all.includes('Second tab') && all.includes('First tab, later'), all.join())
       await fourth.close()
       await page.bringToFront()
+    },
+  ],
+  [
+    'no timer: pieces fit the graphics card also in a browser that does not say how long it worked',
+    async () => {
+      const context = await o.browser.newContext({ viewport: { width: 900, height: 600 }, acceptDownloads: true })
+      try {
+        const p = await context.newPage()
+        const said: string[] = []
+        p.on('pageerror', (e) => said.push(e.message))
+        // As in Firefox. And a card that takes `slow` ms for each point, as far as the program can see
+        await p.addInitScript(() => {
+          const w = window as unknown as { slow: number; made: number[]; timer: boolean }
+          Object.assign(w, { slow: 0.004, made: [], timer: false })
+          const { has } = GPUSupportedFeatures.prototype
+          GPUSupportedFeatures.prototype.has = function (x) { return x !== 'timestamp-query' && has.call(this, x) }
+          const { setPipeline, dispatchWorkgroups } = GPUComputePassEncoder.prototype
+          const { submit, onSubmittedWorkDone } = GPUQueue.prototype
+          const { createQuerySet } = GPUDevice.prototype
+          GPUDevice.prototype.createQuerySet = function (d) { w.timer ||= d.type === 'timestamp'; return createQuerySet.call(this, d) }
+          const rays = new WeakSet<GPUComputePassEncoder>()
+          let points = 0
+          let ready = 0
+          GPUComputePassEncoder.prototype.setPipeline = function (x) { x.label.startsWith('Ray Trace') ? rays.add(this) : rays.delete(this); return setPipeline.call(this, x) }
+          GPUComputePassEncoder.prototype.dispatchWorkgroups = function (x, y = 1, z = 1) { if (rays.has(this)) w.made.push((points = x * y * 64)); return dispatchWorkgroups.call(this, x, y, z) }
+          GPUQueue.prototype.submit = function (x) { ready = Math.max(ready, performance.now()) + points * w.slow; points = 0; return submit.call(this, x) }
+          GPUQueue.prototype.onSubmittedWorkDone = async function () { const until = ready; await onSubmittedWorkDone.call(this); while (performance.now() < until) await new Promise((r) => setTimeout(r, Math.min(20, until - performance.now()))) }
+        })
+        const made = (): Promise<number[]> => p.evaluate(() => (window as unknown as { made: number[] }).made.splice(0))
+        const clean = (n: number): Promise<unknown> => p.waitForFunction((n) => { const m = /^(\d+) of|Finished/.exec(document.querySelector('.progress')?.textContent ?? ''); return !!m && (!m[1] || Number(m[1]) >= n) }, n, { timeout: 90000 })
+        await p.goto(page.url())
+        await clean(3)
+        const first = await made()
+        assert.equal(await p.evaluate(() => (window as unknown as { timer: boolean }).timer), false, 'the browser has to be one without the timer')
+        // 16,384 points, and whole squares of eight at the edges
+        assert.ok(first[0]! < 20000, `the first piece had ${first[0]} points`)
+        assert.ok(Math.max(...first) * 0.004 < 400, `a piece of ${Math.max(...first)} points on a slow card`)
+        await p.evaluate(() => void Object.assign(window, { slow: 0 }))
+        await clean(60)
+        const later = await made()
+        console.log(`    slow: ${first.length} pieces up to ${Math.max(...first)} points. Not slow: ${later.length} up to ${Math.max(...later)}`)
+        await p.getByRole('button', { name: 'Render', exact: true }).click()
+        await p.getByText('Draft', { exact: true }).click()
+        // Small enough for a graphics chip that is really slow
+        await p.getByLabel('Width').first().fill('720')
+        await p.getByLabel('Width').first().press('Enter')
+        const [file] = await Promise.all([p.waitForEvent('download', { timeout: 240000 }), p.getByRole('button', { name: 'Save the picture' }).click()])
+        await file.saveAs(join(folder, '9-no-timer.png'))
+        const picture = await made()
+        console.log(`    the draft: ${picture.length} pieces up to ${Math.max(...picture)} points`)
+        assert.deepEqual(said, [])
+      } finally {
+        await context.close()
+      }
     },
   ],
   [
