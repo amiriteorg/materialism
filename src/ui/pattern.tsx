@@ -1,8 +1,9 @@
 // The pattern that goes through a material: which one, its colours and its few settings.
 import { useEffect, useRef } from 'preact/hooks'
 import { PATTERNS, PATTERN_KINDS, newPattern } from '../core/pattern.ts'
+import { hasGrain, hasSolidGrain } from '../core/turn.ts'
 import type { Material, Pattern, PatternKind } from '../core/types.ts'
-import { ColorField, Section, Select, Slider } from './controls.tsx'
+import { ColorField, Section, Select, Slider, Tick } from './controls.tsx'
 import { Dice } from './icons.tsx'
 
 const DIRECTIONS: [Pattern['axis'], string][] = [
@@ -28,6 +29,7 @@ export function PatternSettings({ m, set }: { m: Material; set: (change: Partial
           {info.amount && <Slider label={info.amount[0]} value={x.amount} min={0} max={1} onInput={(amount) => put({ amount })} />}
           {info.detail && <Slider label={info.detail[0]} value={x.detail} min={0} max={1} onInput={(detail) => put({ detail })} />}
           {info.runs && <Select label="Direction" value={x.axis} options={DIRECTIONS} onChange={(axis) => put({ axis })} />}
+          {hasSolidGrain(m) && !hasGrain(m) && <Tick label="Follow slanted parts" value={m.follows} hint="The grain runs along a part that lies at an angle too, such as the leg of a chair" onChange={(follows) => set({ follows })} />}
           {x.kind !== 'gradient' && x.kind !== 'stripes' && x.kind !== 'checks' && (
             <button type="button" class="text dice" title="The same material, cut from another place" onClick={() => set({ pattern: { ...x, seed: (x.seed + 1) % 10000 } })}>
               <Dice /> Another piece of it

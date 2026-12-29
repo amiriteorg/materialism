@@ -699,7 +699,8 @@ async function showLibrary(all: Material[], images: Image[]): Promise<void> {
     mine.set(i.id, i)
     await readPicture(i).then((b) => mineRead.set(i.id, b), () => undefined)
   }
-  library.value = all
+  // What was kept before a setting existed gets it now, and keeps its look
+  library.value = all.map(edit.cleanMaterial)
 }
 
 async function readLibrary(): Promise<void> {

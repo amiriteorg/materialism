@@ -12,6 +12,7 @@ import { isDrawn } from '../core/finish.ts'
 import * as edit from '../core/project.ts'
 import { PERFECT, sameOptics } from '../core/optics.ts'
 import { SCANS, hasHeights } from '../core/scans.ts'
+import { hasGrain } from '../core/turn.ts'
 import type { Finish, Grade, Lamp, Light, Material, Move, Optics } from '../core/types.ts'
 import * as s from '../app/store.ts'
 import { OWN, exposeIt, lightIt, measuring, own, place, trying } from '../app/autolight.ts'
@@ -144,6 +145,7 @@ function MaterialSettings({ m }: { m: Material }) {
             {ALONG.has(m.finish) && (
               <Choice label="Direction" value={Math.abs(m.finishAngle % 180) === 90 ? '90' : '0'} options={[['0', 'Along'], ['90', 'Across']]} onChange={(a) => set({ finishAngle: Number(a) })} />
             )}
+            {hasGrain(m) && <Tick label="Follow each part" value={m.follows} hint="The grain runs along the longest side of each part. Without this it lies the same way on all of them" onChange={(follows) => set({ follows })} />}
             {m.finish === 'image' && (
               <Select label="Laid on" value={m.mapping === 'uv' ? 'uv' : 'box'} options={[['box', 'From six sides, at its size'], ['uv', "With the model's own map"]]} onChange={(mapping) => set({ mapping })} />
             )}

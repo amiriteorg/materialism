@@ -12,10 +12,12 @@ import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
 import { isUnder, sheetMatrix, sideOf, sweepSheet } from '../core/sweep.ts'
 import { lightBehind } from '../core/tone.ts'
+import { turnOf, turned, turnsFor } from '../core/turn.ts'
 import { isOwnPiece, isPlaced, spotIn } from '../core/pattern.ts'
 import type { Spot } from '../core/pattern.ts'
 import { lightOf, lookOf } from '../core/project.ts'
 import type { Grade, Label, Light, Mat4, Material, Part, Project, Vec3 } from '../core/types.ts'
+import { boxOf } from '../io/shape.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
 import { bendNothing, glassOf } from '../core/optics.ts'
@@ -228,38 +230,43 @@ export class Stage {
   }
 
   /** Metal with fine lines needs to know which way they run at each point, so its shape carries that along. */
-  private geometry(part: Part, m: Material): { geometry: Geometry; key: string } | null {
-    const s = this.library.shape(part.shape)
-    if (!s || s.indices.length === 0) return null
+  private geometry(part: Part, m: Material): { geometry: Geometry; key: string; back: Mat4 | undefined } | null {
+    const found = this.library.shape(part.shape)
+    if (!found || found.indices.length === 0) return null
+    const laid = layDown(found, part.matrix, turnsFor(m))
+    const s = laid?.shape ?? found
     const lines = linesOf(m)
     const spot = lines === 'around' ? this.spot(m, part) : undefined
-    const key = [part.shape, lines, ...(spot ? [...spot.along, ...spot.middle].map((x) => x.toFixed(4)) : [])].join()
+    const key = [part.shape, lines, laid?.key ?? '', ...(spot ? [...spot.along, ...spot.middle].map((x) => x.toFixed(4)) : [])].join()
     let geometry = this.geometries.get(key)
     if (!geometry) {
       geometry = toGeometry(s, lines ? linesAlong(s, spot && { along: normalize(spot.along.map((x, i) => x / (spot.size[i] || 1)) as Vec3), middle: spot.middle.map((x, i) => x / (spot.size[i] || 1)) as Vec3 }) : null)
       this.geometries.set(key, geometry)
     }
-    return { geometry, key }
+    return { geometry, key, back: laid?.back }
   }
 
   /** One for every material. A pattern that has a place in the part, such as rings around its middle, needs more of them. */
   private surface(m: Material, part: Part, used: Set<string>): Surface {
     const size = unitOf(part)
-    const place = !m.pattern || !isPlaced(m.pattern) ? [size] : isOwnPiece(m.pattern) ? [part.id] : [part.shape, ...part.matrix.slice(0, 11).map((x) => x.toFixed(3))]
+    const spot = this.spot(m, part)
+    const place = !m.pattern ? [size] : !isPlaced(m.pattern) ? [size, ...(spot?.size ?? [])] : isOwnPiece(m.pattern) ? [part.id] : [part.shape, ...part.matrix.slice(0, 11).map((x) => x.toFixed(3))]
     const key = [m.id, ...place].join()
     let s = this.surfaces.get(key)
     if (!s) {
       s = new Surface()
       this.surfaces.set(key, s)
     }
-    if (!used.has(key)) s.set(m, this.library, this.spot(m, part), size)
+    if (!used.has(key)) s.set(m, this.library, spot, size)
     used.add(key)
     return s
   }
 
   private spot(m: Material, part: Part | undefined): Spot | undefined {
     const shape = part && this.library.shape(part.shape)
-    return m.pattern && shape ? spotIn(m.pattern, shape.box, part.matrix, part.id) : undefined
+    if (!m.pattern || !shape) return undefined
+    const laid = layDown(shape, part.matrix, turnsFor(m))
+    return laid ? spotIn(m.pattern, laid.shape.box, multiply(part.matrix, laid.back), part.id) : spotIn(m.pattern, shape.box, part.matrix, part.id)
   }
 
   private showParts(p: Project, passing: Passing): void {
@@ -276,7 +283,7 @@ export class Stage {
       const material = p.materials[look.assign[part.id] ?? '']
       const made = material && this.geometry(part, tried.has(part.id) ? passing.trying!.material : material)
       if (!made) continue
-      const { geometry, key: shape } = made
+      const { geometry, key: shape, back } = made
       turned.add(shape)
       const surface = tried.has(part.id) ? this.trying : this.surface(material, part, used)
       let shown = this.parts.get(part.id)
@@ -291,7 +298,7 @@ export class Stage {
       if (shown.mesh.materials[0] !== surface.material) shown.mesh.materials = [surface.material]
       const moved = passing.moved?.get(part.id)
       const matrix = moved ? multiply(moved, part.matrix) : part.matrix
-      setMatrix(shown.mesh, matrix)
+      setMatrix(shown.mesh, back ? multiply(matrix, back) : matrix)
       shown.mesh.visible = !hidden.has(part.id)
       meshes.push(shown.mesh)
       if (shown.mesh.visible) this.bounds = union(this.bounds, transformBox(matrix, this.library.shape(part.shape)!.box))
@@ -845,6 +852,30 @@ export function snap(px: Uint8ClampedArray, width: number, [r, g, b]: [number, n
       row++
     }
   }
+}
+
+/** A shape with its longest side along x, and the way back to where it was. */
+interface Laid {
+  shape: Shape
+  back: Mat4
+  key: string
+}
+const lying = new WeakMap<Shape, Map<string, Laid | null>>()
+function layDown(s: Shape, matrix: Mat4, which: 'all' | 'slanted' | null): Laid | null {
+  if (!which) return null
+  const size = sizeOf(matrix)
+  const parts = size.map((x) => Number((x / Math.max(...size)).toPrecision(4))) as Vec3
+  const key = `${which} ${parts.join(' ')}`
+  const known = lying.get(s) ?? new Map<string, Laid | null>()
+  lying.set(s, known)
+  let found = known.get(key)
+  if (found === undefined) {
+    const turn = turnOf(s, parts, which)
+    const positions = turn && turned(turn, s.positions)
+    found = positions && { shape: { ...s, positions, normals: turned(turn, s.normals), box: boxOf(positions) }, back: invert(turn), key }
+    known.set(key, found)
+  }
+  return found
 }
 
 function toGeometry(s: Shape, tangents?: Float32Array | null): Geometry {

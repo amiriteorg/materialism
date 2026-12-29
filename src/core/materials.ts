@@ -4,6 +4,7 @@ import { cleanPattern, newPattern } from './pattern.ts'
 import { SCANNED } from './scanned.ts'
 import { isScan, SCANS } from './scans.ts'
 import type { ScanId } from './scans.ts'
+import { hasGrain, hasSolidGrain } from './turn.ts'
 import type { Material, Pattern, Skin } from './types.ts'
 
 export const PLAIN: Omit<Material, 'id' | 'name' | 'family'> = {
@@ -27,6 +28,7 @@ export const PLAIN: Omit<Material, 'id' | 'name' | 'family'> = {
   finishSize: 20,
   finishDepth: 0.5,
   finishAngle: 0,
+  follows: false,
   raised: false,
   marks: 0,
   mapping: 'box',
@@ -298,12 +300,12 @@ export function preset(id: string): Preset {
 
 /** A material of the project's own, made from a preset. */
 export function fromPreset(p: Preset): Material {
-  return { ...PLAIN, ...p, id: newId('m') }
+  return { ...PLAIN, follows: true, ...p, id: newId('m') }
 }
 
 /** A plain material in the colour that the CAD program gave a part. */
 export function fromColor(color: string): Material {
-  return { ...PLAIN, id: newId('m'), name: 'From the file', family: 'Plastic', color, edge: 0.15 }
+  return { ...PLAIN, follows: true, id: newId('m'), name: 'From the file', family: 'Plastic', color, edge: 0.15 }
 }
 
 const LIMITS: Partial<Record<keyof Material, [number, number]>> = {
@@ -351,7 +353,10 @@ export function cleanMaterial(raw: unknown): Material {
   if (!FINISHES.includes(out.finish as (typeof FINISHES)[number])) out.finish = 'none'
   if (out.mapping !== 'uv') out.mapping = 'box'
   if (!out.id) out.id = newId('m')
-  return out as unknown as Material
+  const made = out as unknown as Material
+  // Files from before say nothing about it. Their wood and brushed metal keep their look. The others have no grain that could change
+  if (typeof r.follows !== 'boolean') made.follows = !hasGrain(made) && !hasSolidGrain(made)
+  return made
 }
 
 export const FINISHES = ['none', 'brushed', 'blasted', 'grain', 'scratched', 'hammered', 'ripple', 'knurl', 'ribs', 'tread', 'perforated', 'honeycomb', 'leather', 'quilted', 'weave', 'linen', 'twill', 'corduroy', 'knit', 'felt', 'carbon', 'pores', 'wood', 'image', 'skin', 'scan'] as const
