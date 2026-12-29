@@ -240,16 +240,16 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/renderer\/TileRender\.js$/,
-    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now the first piece is only as large as fits the slowest material of late, and small when nothing is known, and no piece at all is larger than what takes 0.35 seconds at that speed, or 16,384 points where even those take longer. The size also stayed when the camera turned from an empty backdrop to the product; now it has to fit the hardest of the last eight views. MuTracer guesses from two or three times how large the pieces can be, and one odd time could make them thirty times larger. Always small would cost a fast card a sixth more time: the size changes after a whole sample, and the first one of a large picture would be hundreds of pieces.',
+    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds. And with WebGPU the first piece of a new picture had 262,144 points, before anybody knew how long one takes. On the small graphics chip of a laptop that was seconds of work with silicone, and the chip was switched off for it. Now nobody knows how long a view takes until three of its pieces were timed, and so long no piece has more than 196,608 points, or 98,304 when the scene has silicone in it, or what takes 16 ms at the speed of late. After that, none is larger than what takes 0.35 seconds, or 16,384 points where even those take longer. This also holds when only the camera or a material changed: MuTracer kept the size then, and after an empty backdrop that was seconds for silicone. MuTracer guesses from two or three times how large the pieces can be, and one odd time could make them thirty times larger. Always small would cost a fast card a sixth more time: the size changes after a whole sample, and the first one of a large picture would be hundreds of pieces.',
     replace: [
       // In ms per point, for all renderers of the page: they share one graphics card. The last time counts at once, but it is
       // only remembered when the next one says the same: a saved picture has one for each sample, and an odd one would make
-      // small pieces for the rest of it. What is remembered fades by half in 7 samples, so that glass isn't forgotten when
-      // the camera looks away from it for a moment. The first piece is what takes 16 ms at that speed: on a slow card,
-      // silicone takes twenty times longer than the easiest material
-      ['const initialProbePixels = 262144;', `let slowest = 0, before = 0, sure = 0, views = [];
+      // small pieces for the rest of it. What is remembered fades by half in 7 samples. How fast one view was says little
+      // about the next one: on a Radeon 890M an empty backdrop, glass and silicone take 0.004, 3 and 7 µs for each point
+      ['const initialProbePixels = 262144;', `const initialProbePixels = 196608;
+let slowest = 0, before = 0;
 const each = () => Math.max(slowest, before);
-const initialProbePixels = () => each() > 0 ? clamp(16 / each(), 16384, 98304) : 16384;
+const untimed = soft => each() > 0 ? clamp(16 / each(), 16384, soft ? 98304 : initialProbePixels) : 16384;
 function atMost(points, grid, width, height, maxNumTiles) {
     let { columns, rows } = grid;
     while (Math.ceil(width / columns) * Math.ceil(height / rows) > points)
@@ -258,18 +258,19 @@ function atMost(points, grid, width, height, maxNumTiles) {
     return numTiles === grid.numTiles || numTiles > maxNumTiles ? grid : { ...grid, columns, rows, numTiles,
         tileWidth: Math.ceil(width / columns), tileHeight: Math.ceil(height / rows), samplesPerFrame: 1 };
 }`],
-      ['initialProbePixels * aspectRatio', 'initialProbePixels() * aspectRatio'],
-      ['initialProbePixels / aspectRatio', 'initialProbePixels() / aspectRatio'],
-      ['if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {', 'result = atMost(lastTraceTime < 0 || !each() ? initialProbePixels() : !jumped ? Math.max(16384, 350 / each()) : views.length < 2 ? initialProbePixels() : Math.max(16384, expectFrameTime / Math.max(each(), ...views)), result, width, height, maxNumTiles);\n            jumped = false;\n            if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {'],
-      // MuTracer kept the size when only the camera or a material changed. After a view of an empty backdrop, that was seconds
-      // for silicone. So after a pause no piece is larger than what fits the hardest of the last eight views, and it is as
-      // small as the first one when there were no two yet. While something is dragged, one view is much like the one before
-      ['reset() {\n            currentTile = -1;\n        },\n        setSize(w, h) {\n            if (', 'reset() {\n            currentTile = -1;\n            const now = performance.now();\n            if (now - resetAt > 250) {\n                jumped = true;\n                if (sure) views = [...views.slice(-7), sure];\n            }\n            resetAt = now;\n        },\n        setSize(w, h) {\n            if ('],
-      ['let unattainableGrid;\n    function', 'let unattainableGrid, resetAt = 0, jumped = false;\n    function'],
-      ['if (currentTile === 0 && timingRevision !== appliedTimingRevision) {', 'const old = timingRevision === appliedTimingRevision;\n        if (currentTile === 0 && (jumped || !old)) {'],
+      ['if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {', 'result = atMost(lastTraceTime < 0 || late ? untimed(isSoft) : Math.max(16384, 350 / each()), result, width, height, maxNumTiles);\n            if (!unattainableGrid && !rollback && measured && result.numTiles > numTiles) {'],
+      // Another view begins after a tenth of a second without a change: while something is dragged, one is much like the one
+      // before. Its first times can still be those of the view before
+      ['reset() {\n            currentTile = -1;\n        },\n        setSize(w, h) {\n            if (', 'reset() {\n            currentTile = -1;\n            if (performance.now() - resetAt > 100) another();\n            resetAt = performance.now();\n        },\n        setSize(w, h) {\n            if ('],
+      ['let unattainableGrid;\n    function', 'let unattainableGrid, resetAt = -Infinity, late = 0, isSoft = false;\n    const another = () => { late = 3; };\n    function'],
+      ['function nextTile() {\n        currentTile++;\n        const avgTileTime', 'function nextTile(_, soft = false) {\n        currentTile++;\n        if (soft && !isSoft) another();\n        isSoft = soft;\n        const avgTileTime'],
+      ['if (currentTile === 0 && timingRevision !== appliedTimingRevision) {', 'const old = timingRevision === appliedTimingRevision;\n        if (currentTile === 0 && (late || !old)) {'],
       ['let result = rollback?.grid ?? getPredictResult(', 'let result = rollback?.grid ?? (old && columns > 0 ? { tileWidth, tileHeight, columns, rows, numTiles, samplesPerFrame } : undefined) ?? getPredictResult('],
+      // MuTracer lets no time through that is older than this
+      ['timingRevision++;\n            lastTraceTime = -1;', 'timingRevision++;\n            late = 0;\n            lastTraceTime = -1;'],
+      ['clearPredictionEvidence();\n                lastTraceTime = -1;', 'clearPredictionEvidence();\n                late = 0;\n                lastTraceTime = -1;'],
       // Some 5 ms are for starting a piece, and the time of a tiny one says nothing about its points
-      ['lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;', 'const points = width * height / (timedColumns * timedRows);\n            if (points >= 4096) {\n                const now = Math.max(time - 5, time / 10) / points;\n                sure = Math.min(now, before);\n                slowest = Math.max(lastFrameTraceTimeValidCount ? slowest : slowest * 0.9, sure);\n                before = now;\n            }\n            lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;'],
+      ['lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;', 'const points = width * height / (timedColumns * timedRows);\n            if (points >= 4096) {\n                const now = Math.max(time - 5, time / 10) / points;\n                slowest = Math.max(lastFrameTraceTimeValidCount ? slowest : slowest * 0.9, Math.min(now, before));\n                before = now;\n                if (late) late--;\n            }\n            lastTraceTime = time;\n            lastFrameTraceTimeValidCount++;'],
       ['let pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;', 'let longest = 0, pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;'],
       ['function reset() {', 'function reset() {\n        longest = 0;\n        if (gl?.canvas.pieces) {\n            pixelsPerTile = Math.min(pixelsPerTile, 65536);\n            if (width) calcTileDimensions();\n        }'],
       ['totalElapsedMs += elapsedFrameMs;', 'totalElapsedMs += elapsedFrameMs;\n            longest = Math.max(longest, elapsedFrameMs);'],
@@ -303,6 +304,8 @@ function atMost(points, grid, width, height, maxNumTiles) {
       // it is the time until all pieces that were handed over together are done, for each of them. One question at a time,
       // because some browsers only look now and then what is done, and answer all questions at once
       ['timeQuery ? makeTileRenderWithPredict(WORKGROUP_SIZE) : undefined', 'makeTileRenderWithPredict(WORKGROUP_SIZE)'],
+      // It has to know whether there is silicone in the scene, before one piece of it was timed
+      ['(tileRenderWithPredict || tileRender).nextTile(elapsedTileTime)', '(tileRenderWithPredict || tileRender).nextTile(elapsedTileTime, rayTracePass._constants.HAS_SUBSURFACE)'],
       ['    function sample(clear, tiles) {', `    let untimed = [], timing = false, doneAt = 0;
     function timePieces() {
         const sent = untimed, last = sent.at(-1);

@@ -11,7 +11,7 @@ interface Pieces {
   setSize(width: number, height: number): void
   setDesiredMsPerTile(ms: number): void
   needsUpdatePredicting(): void
-  nextTile(): { columns: number; rows: number }
+  nextTile(ms: undefined, soft: boolean): { columns: number; rows: number }
   setLastTraceTime(ms: number, columns: number, rows: number): void
 }
 
@@ -31,13 +31,16 @@ async function pieces(): Promise<Pieces> {
   }
 }
 
+/** What these took on a Radeon 890M, in µs for each point. */
+const [SILICONE, GLASS, OAK, NOTHING] = [7, 3, 1.1, 0.004]
+
 /** What MuTracer aims at for one piece, in ms, when nobody says otherwise. */
 const AIM = 21
 
 /**
  * Takes a picture on a card that needs `start` ms for each piece and `each` µs for each point. The times come two pieces
- * late, as they do in a browser. A saved picture has only the time of one piece of each sample. Gives the time and the
- * points of every piece.
+ * late, as they do in a browser. A saved picture has only the time of one piece of each sample. MuTracer knows when there
+ * is silicone in the scene. Gives the time and the points of every piece.
  */
 function take(p: Pieces, width: number, height: number, samples: number, start: number, each: number, odd = (_i: number, _s: number): number => 1, saved = false, sameView = false): { ms: number; points: number }[] {
   const all: { ms: number; points: number }[] = []
@@ -49,7 +52,7 @@ function take(p: Pieces, width: number, height: number, samples: number, start: 
   if (!sameView) p.needsUpdatePredicting()
   for (let s = 0; s < samples; s++)
     for (let i = 0, count = 1; i < count; i++) {
-      const { columns, rows } = p.nextTile()
+      const { columns, rows } = p.nextTile(undefined, each >= SILICONE)
       count = columns * rows
       const points = Math.ceil(width / columns) * Math.ceil(height / rows)
       const ms = (start + (points / 1000) * each) * odd(all.length, s)
@@ -61,15 +64,13 @@ function take(p: Pieces, width: number, height: number, samples: number, start: 
 }
 const longest = (all: { ms: number }[]): number => Math.max(...all.map((x) => x.ms))
 
-// What silicone and oak took on a Radeon 890M, in µs for each point
-const [SILICONE, OAK] = [7, 1.1]
 
 test('a slow graphics card never gets a large piece, also when only easy materials were seen before', async () => {
   assert.ok(longest(take(await pieces(), 2400, 1600, 6, 4, SILICONE)) < 150)
   const p = await pieces()
   take(p, 1440, 960, 8, 4, OAK)
   const after = longest(take(p, 2400, 1600, 6, 4, SILICONE))
-  assert.ok(after < 400, `after oak a piece took ${after} ms`)
+  assert.ok(after < 550, `after oak a piece took ${after} ms`)
   // Silicone is the first thing after plastic. In the pictures of the materials, where nothing else is, it takes even longer
   for (const [width, height, each] of [[2400, 1600, SILICONE], [224, 224, 20]] as const) {
     const q = await pieces()
@@ -94,7 +95,7 @@ test('no piece gets larger than the limit, whatever the times and the shape of t
   let [slowest, before] = [0, 0]
   for (let s = 0; s < 8; s++)
     for (let i = 0, count = 1; i < count; i++) {
-      const { columns, rows } = p.nextTile()
+      const { columns, rows } = p.nextTile(undefined, false)
       count = columns * rows
       const points = (2400 * 1600) / count
       if (before) assert.ok(Math.ceil(2400 / columns) * Math.ceil(1600 / rows) <= Math.max(16384, 350 / Math.max(slowest, before)), `sample ${s}: ${points} points`)
@@ -105,10 +106,10 @@ test('no piece gets larger than the limit, whatever the times and the shape of t
       if (points >= 4096) [slowest, before] = [Math.max(i ? slowest : slowest * 0.9, Math.min(now, before)), now]
     }
   // The number of pieces was rounded, and the first one of a square picture was twice as large as meant
-  for (const [width, height] of [[464, 464], [600, 200], [1000, 333], [90, 1200], [990, 893], [2399, 1601]] as const) {
+  for (const [width, height] of [[464, 464], [627, 627], [600, 200], [1000, 333], [90, 1200], [990, 893], [2399, 1601]] as const) {
     p = await pieces()
     take(p, 300, 300, 3, 0.1, 0)
-    assert.ok(take(p, width, height, 1, 0.1, 0)[0]!.points <= 98304, `${width} by ${height}`)
+    assert.ok(take(p, width, height, 1, 0.1, 0)[0]!.points <= 196608, `${width} by ${height}`)
   }
   // The second piece was too small to say anything, and MuTracer guessed that sixteen are enough
   p = await pieces()
@@ -125,27 +126,68 @@ test('no piece gets larger than the limit, whatever the times and the shape of t
   }
 })
 
-test('another view starts with small pieces, and one that goes on moving does not', async (t) => {
+test('every view starts with small pieces, whatever was seen before it', async (t) => {
   let now = 1000
   t.mock.method(performance, 'now', () => now)
+  type View = [samples: number, start: number, each: number, wait?: number, size?: number, odd?: (i: number, s: number) => number]
   /** Views one after the other, with a pause before each. Gives the longest piece of the last one. */
-  const views = async (...all: [samples: number, start: number, each: number][]): Promise<number> => {
+  const views = async (...all: View[]): Promise<number> => {
     const p = await pieces()
     let last: { ms: number; points: number }[] = []
-    for (const [samples, start, each] of all) {
-      now += 5000
-      last = take(p, 1440, 960, samples, start, each, undefined, false, last.length > 0)
+    let before = 0
+    for (const [samples, start, each, wait = 5000, size = 1440, odd] of all) {
+      now += wait
+      last = take(p, size, size / 1.5, samples, start, each, odd, false, size === before)
+      before = size
     }
     return longest(last)
   }
-  // Next to nothing to do, and then a camera that sees silicone. An empty picture is a hundred times easier than plastic
-  const [PLASTIC, NOTHING] = [0.4, 0.004]
-  const first = await views([30, 1, NOTHING], [4, 4, SILICONE])
-  assert.ok(first < 750, `right at the beginning a piece took ${first} ms`)
-  const later = await views([30, 4, PLASTIC], ...Array.from({ length: 6 }, () => [30, 1, NOTHING] as [number, number, number]), [4, 4, SILICONE])
-  assert.ok(later < 500, `after six empty pictures a piece took ${later} ms`)
-  // A fast card goes on in large pieces when the view changes soon, also after the small picture of a material, which is
-  // mostly the time for starting it
+  const nothing = (times: number): View[] => Array.from({ length: times }, () => [30, 1, NOTHING])
+  // On a slow chip: what comes first, and then something that is up to two thousand times harder
+  for (const hard of [SILICONE, GLASS]) {
+    const all: [string, View[]][] = [
+      ['one empty view', nothing(1)],
+      ['twenty empty views', [[30, 4, 0.4], ...nothing(20)]],
+      ['a product far away', [[30, 1, 0.05], [30, 1, 0.05]]],
+      ['a view of one sample', [[1, 1, 0.3], ...nothing(3)]],
+      ['a view that ends with an odd time', [[30, 4, 0.3, 5000, 1440, (_, s) => (s === 29 ? 0.25 : 1)], ...nothing(3)]],
+      ['two samples of nothing', [[30, 4, 0.3], [2, 1, NOTHING]]],
+      // MuTracer had decided once and for all how many pieces there are
+      ['two long pieces and then nothing', [[100, 1, NOTHING, 5000, 1440, (_, s) => (s < 2 ? [32, 31.5][s]! / (1 + NOTHING * 16) : 1)]]],
+    ]
+    for (const [name, before] of all)
+      for (const [wait, size] of [[5000, 1440], [240, 720], [101, 1440]] as const) {
+        const ms = await views(...before.map((v): View => [v[0], v[1], v[2], v[3], size, v[5]]), [4, 4, hard, wait, size])
+        assert.ok(ms < 750, `${name}, and then ${hard} µs for each point after ${wait} ms: a piece took ${ms} ms`)
+      }
+  }
+  // Two changes, and no piece of the first one was timed yet
+  const q = await pieces()
+  for (let i = 0; i < 9; i++) take(q, 1440, 960, 30, 1, NOTHING, undefined, false, i > 0)
+  /** The pieces of one sample, of which only some times come, and those are of the view before. */
+  const blind = (wait = 5000, ...times: number[]): number => {
+    now += wait
+    q.reset()
+    const { columns, rows } = q.nextTile(undefined, false)
+    for (const ms of times) q.setLastTraceTime(ms, columns, rows)
+    for (let i = 1; i < columns * rows; i++) q.nextTile(undefined, false)
+    return columns * rows
+  }
+  assert.equal(blind(17), 1)
+  assert.ok(blind() >= 7)
+  assert.ok(blind(5000, 1.1, 1.1) >= 7)
+  assert.ok(blind(17) >= 7, 'the times were those of the empty view')
+  // After something hard they don't get smaller each time
+  take(q, 1440, 960, 2, 4, GLASS)
+  blind()
+  assert.equal(blind(), blind())
+  // A material became silicone at once after the last change
+  const p = await pieces()
+  for (let i = 0; i < 9; i++) take(p, 1440, 960, 30, 1, NOTHING, undefined, false, i > 0)
+  now += 17
+  assert.ok(longest(take(p, 1440, 960, 4, 4, SILICONE, undefined, false, true)) < 750)
+  // A fast card has only a few of these small pieces more, also after the small picture of a material, which is mostly the
+  // time for starting it. Each piece costs it 5 ms before it begins
   const fast = await pieces()
   const counts: number[] = []
   for (const [width, start] of [[1440, 5], [1440, 5], [1440, 5], [72, 8], [1440, 5]] as const) {
@@ -153,16 +195,19 @@ test('another view starts with small pieces, and one that goes on moving does no
     counts.push(take(fast, width, width / 1.5, 1, start, 0.046, undefined, false, counts.length === 1 || counts.length === 2).length)
     take(fast, width, width / 1.5, 3, start, 0.046, undefined, false, true)
   }
-  assert.ok(counts[1]! <= 15 && counts[2]! <= 6 && counts[4]! <= 16, `${counts.join(', ')} pieces for the first sample of each`)
-  const p = await pieces()
+  assert.ok(counts[1]! <= 9 && counts[2]! <= 9 && counts[4]! <= 9, `${counts.join(', ')} pieces for the first sample of each`)
+  // A picture that begins has no late times, so the first one is enough for the size of the second sample
+  const saved = (sameView: boolean, width: number): number => ((now += 5000), take(fast, width, width / 1.5, 2, 5, 0.046, undefined, true, sameView).length)
+  const begun = [saved(false, 1440), saved(false, 1440), saved(true, 2400)]
+  assert.ok(begun[1]! <= 13 && begun[2]! <= 32, `${begun.join(', ')} pieces for two samples`)
   // While something is dragged, there is a new view every few milliseconds
-  take(p, 1440, 960, 30, 1, 0.05)
+  take(fast, 1440, 960, 30, 5, 0.046, undefined, false, true)
   let most = 0
   for (let i = 0; i < 20; i++) {
     now += 17
-    most = Math.max(most, take(p, 1440, 960, 1, 1, 0.05, undefined, false, true).length)
+    most = Math.max(most, take(fast, 1440, 960, 1, 5, 0.046, undefined, false, true).length)
   }
-  assert.ok(most <= 6, `${most} pieces for each view`)
+  assert.ok(most <= 4, `${most} pieces for each view`)
 })
 
 test('a fast graphics card does not work in tiny pieces', async () => {
