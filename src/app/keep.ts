@@ -79,13 +79,18 @@ export const rework = <T>(key: string, change: (old: T | undefined) => T): Promi
 
 const lockName = (id: string): string => `${NAME} ${id}`
 
-/** True when no other tab has this project. This tab then has it until it is closed. */
+/** Lets go of the project that this tab has, so that another tab can have it. */
+let letGo = (): void => {}
+
+/** True when no other tab has this project. This tab then has it until it takes another one or is closed. */
 function take(id: string): Promise<boolean> {
   if (!navigator.locks) return Promise.resolve(true)
   return new Promise((done) => {
     void navigator.locks.request(lockName(id), { ifAvailable: true }, (lock) => {
       done(lock !== null)
-      return lock ? new Promise(() => {}) : undefined
+      if (!lock) return
+      letGo()
+      return new Promise<void>((free) => (letGo = free))
     })
   })
 }
@@ -132,7 +137,7 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
   return { id, last: { ...found, get: <T>(name: string) => large.get(name) as T | undefined } }
 }
 
-/** Gives this tab a project of its own beside the one that it has claimed. */
+/** Gives this tab a project of its own in place of the one that it has claimed. */
 export async function another(): Promise<string> {
   const id = newId('p')
   await take(id)
