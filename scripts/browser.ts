@@ -1,4 +1,5 @@
 // Opens a page of the development server in the Chrome that is on this computer, on its real graphics card.
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import type { Browser, Page } from 'playwright-core'
 import { createServer } from 'vite'
@@ -13,7 +14,7 @@ export interface Open {
 }
 
 export async function openPage(path: string, size = { width: 1440, height: 900 }, scale = 1): Promise<Open> {
-  const server = await createServer({ root: new URL('..', import.meta.url).pathname, server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' })
+  const server = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' })
   await server.listen()
   const { port } = server.httpServer!.address() as { port: number }
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist'] })

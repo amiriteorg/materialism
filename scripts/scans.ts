@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { SCANNED } from '../src/core/scanned.ts'
 import type { Scanned } from '../src/core/scanned.ts'
 import { SCANS } from '../src/core/scans.ts'
@@ -15,7 +16,7 @@ import { openPage } from './browser.ts'
 const [folder, ...only] = process.argv.slice(2)
 if (!folder) throw new Error('Which folder may the downloads go into?')
 mkdirSync(folder, { recursive: true })
-const root = new URL('..', import.meta.url).pathname
+const root = fileURLToPath(new URL('..', import.meta.url))
 const out = join(root, 'public/scans')
 mkdirSync(out, { recursive: true })
 const get = async (url: string): Promise<Response> => {
