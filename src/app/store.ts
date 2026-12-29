@@ -437,8 +437,11 @@ let given: Light | null = edit.lightOf(project.value)
 
 async function addModel(file: File, beside: Map<string, File>): Promise<void> {
   if (sample.value && !(await mayLeave())) return
+  const late = watch()
+  const opened = await working(`Opening ${file.name}`, () => openModel(file, { beside }))
+  // By now somebody may have changed the sample, or what the browser had kept has come back
+  if (!opened || (sample.value && late() && !(await mayLeave()))) return
   await working(`Opening ${file.name}`, async () => {
-    const opened = await openModel(file, { beside })
     const first = Object.keys(project.value.parts).length === 0 || sample.value
     // Somebody may have hung lamps before there was a product, or opened a project that has only a light
     const untouched = sample.value || edit.lightOf(project.value) === given
@@ -473,9 +476,11 @@ export async function updateWith(id: string, files: File[]): Promise<void> {
 /** Puts a newer version of a file in place of the old one, and keeps the materials. */
 export async function updateModel(id: string, file: File, beside = new Map<string, File>()): Promise<void> {
   await working(`Updating ${file.name}`, async () => {
-    const p = project.value
-    const old = Object.values(p.parts).filter((part) => part.file === id)
     const opened = await openModel(file, { beside })
+    // What somebody changed while the file was being read has to stay
+    const p = project.value
+    if (!p.files.some((f) => f.id === id)) return say(`${file.name} was not updated, because it is not in this project any more.`, true)
+    const old = Object.values(p.parts).filter((part) => part.file === id)
     const incoming = opened.parts.map((part) => {
       const s = opened.shapes.find((x) => x.id === part.shape)!
       return { name: part.name, path: part.path, box: transformBox(part.matrix, s.box), triangles: s.indices.length / 3 }
@@ -563,13 +568,14 @@ async function mayLeave(): Promise<boolean> {
 
 export async function openOwn(file: File): Promise<void> {
   if (!(await mayLeave())) return
-  await working(`Opening ${file.name}`, async () => {
-    const { project: p, assets: a } = await openProject(new Uint8Array(await file.arrayBuffer()))
-    sample.value = false
-    came = null
-    reset(p, a)
-    filed = edits
-  })
+  const late = watch()
+  const opened = await working(`Opening ${file.name}`, async () => openProject(new Uint8Array(await file.arrayBuffer())))
+  // By now somebody may have made something, or what the browser had kept has come back
+  if (!opened || (late() && !(await mayLeave()))) return
+  sample.value = false
+  came = null
+  reset(opened.project, opened.assets)
+  filed = edits
 }
 
 export async function startNew(): Promise<void> {
