@@ -1,7 +1,7 @@
 // Which part in a newer version of a file is which part of the old one. This is what keeps the materials when the CAD
 // file changes.
 import type { Box } from './math.ts'
-import type { Part } from './types.ts'
+import type { Node } from './types.ts'
 
 /** A part as it comes out of a file. */
 export interface Incoming {
@@ -25,8 +25,28 @@ export interface Match {
 
 /** An underline counts as a space: some programs write it for one, and so did this one before it kept the names of a GLB file. */
 const tidy = (name: string): string => name.trim().toLowerCase().replace(/[\s_]+/g, ' ')
-/** CAD programs number copies and versions: "Screw.001", "Screw:2", "Screw (3)". */
-export const withoutNumber = (name: string): string => tidy(name.trim().replace(/(?:[.:_-]\d+|\s*\(\d+\)|\s+v\d+)$/i, ''))
+/** After these a number is a norm or a length, and not a count: "DIN_912", "M3_x_10". An accent can be a letter of its own. */
+const NORM = /(?:(?:^|[^\p{L}\p{M}])(?:din|iso|en|ansi)|\d[\s_-]?x)$/iu
+/** The same for a number that a person wrote: "Bolt M4", "M3x10", "DIN 912". */
+const SIZE = /(?:(?:^|[^\p{L}\p{M}])(?:din|iso|en|ansi|\p{L})|\dx)$/iu
+
+/** Without the number that a CAD program gives to copies and versions: "Screw.001", "Screw:2", "Screw (3)", "Screw v4". */
+function first(name: string): string {
+  const all = name.trim()
+  const words = all.replace(/(?:[.:]\d+|\(\d+\)|\sv\d+)$/i, '')
+  if (words !== all) return words.trim()
+  const rest = all.replace(/[_-]\d+$/, '')
+  return NORM.test(rest) ? all : rest
+}
+/** Also without the number that people write: "Foot 1" and "Foot 2" are both a foot. A name as long as a story stays as it is. */
+function bare(name: string): string {
+  if (name.length > 200) return name
+  const one = first(name)
+  const words = one.replace(/[\s.:_-]?\d+$/, '')
+  return SIZE.test(words) ? one : words
+}
+export const withoutNumber = (name: string): string => tidy(first(name))
+export const stem = (name: string): string => tidy(bare(name))
 
 function likeness(a: Incoming, b: Incoming): number {
   let apart = 0
@@ -78,20 +98,44 @@ export function matchParts(old: Known[], incoming: Incoming[]): Match {
   return { ids, gone: [...left.keys()], renamed }
 }
 
-// Words in part names, and the material that fits. It gives a new model a first look; people change it.
-const HINTS: [RegExp, string][] = [
-  [/\b(glass|lens|window|scheibe|glas|linse)\b/i, 'glass-clear'],
-  [/\b(led|lamp|light|indicator|leuchte)\b/i, 'glow-red'],
-  [/\b(screw|bolt|nut|washer|rivet|schraube|mutter)\b/i, 'steel-satin'],
-  [/\b(foot|feet|gasket|o-?ring|seal|tyre|tire|rubber|dichtung|gummi)\b/i, 'rubber-black'],
-  [/\b(mount|clip|buckle|hinge)\b/i, 'steel-satin'],
-  [/\b(strap|leather|leder)\b/i, 'leather-tan'],
-  [/\b(grille|mesh|grill)\b/i, 'steel-brushed'],
-  [/\b(knob|axle|shaft|bracket|frame|chassis|welle|rahmen)\b/i, 'aluminium-blasted'],
-  [/\b(pcb|board|circuit|socket|connector|cone)\b/i, 'plastic-black'],
-]
+/** From this many on, copies share a row. Fewer are quicker to read one by one. */
+const MANY = 5
 
-export function hintFor(part: Pick<Part, 'name'>): string | null {
-  const name = part.name.replace(/[_.]/g, ' ')
-  return HINTS.find(([word]) => word.test(name))?.[1] ?? null
+/** Names that a program gives when nobody else did. Things that are called that can be anything. */
+const SAYS_NOTHING = /^(?:(?:default|unnamed|untitled|new|import(?:ed)?) ?)*(?:|solid|body|bodies|part|mesh|object|obj|node|component|shape|cube|box|cylinder|sphere|cone|torus|plane|circle|curve|surface|group|assembly|asm|compound|extru(?:de|sion)|revolve|pad|pocket|sweep|loft|fillet|chamfer|boss|cut|fusion|feature|geometry|primitive|element|item|layer|product|instance|default|unnamed|untitled|teil|körper|volumenkörper|baugruppe|del|legeme)$/
+
+/** A row that stands for several rows: copies of one thing, such as the balusters of a railing. */
+export interface Row extends Node {
+  copies?: true
+  children: Row[]
+}
+
+/**
+ * The list of parts with one row for all copies of a thing. Copies lie in the same group and have names that only differ in
+ * their number. When the name says nothing, `kind` has to be the same too: a list of different things that are all called
+ * "Solid" stays a list. Only what is shown changes, not the project.
+ */
+export function withCopies(nodes: Node[], kind: (part: string) => string | number): Row[] {
+  const kinds = new Map<Node, string>()
+  const kindOf = (n: Node): string => {
+    let k = kinds.get(n)
+    if (k === undefined) kinds.set(n, (k = `${n.part === undefined ? '' : kind(n.part)}${n.children.length ? `(${n.children.map(kindOf).join()})` : ''}`))
+    return k
+  }
+  const alike = new Map<string, Node[]>()
+  const keyOf = (n: Node): string => {
+    const name = stem(n.name)
+    return SAYS_NOTHING.test(name) ? `${name} ${kindOf(n)}` : name
+  }
+  for (const n of nodes) alike.set(keyOf(n), [...(alike.get(keyOf(n)) ?? []), n])
+  const row = (n: Node): Row => ({ ...n, children: withCopies(n.children, kind) })
+  return nodes.flatMap((n): Row[] => {
+    const all = alike.get(keyOf(n))!
+    if (all.length < MANY || stem(n.name) === '') return [row(n)]
+    if (all[0] !== n) return []
+    // "Shelf 2 (1)" to "Shelf 2 (5)" are the second shelf
+    const same = all.every((x) => withoutNumber(x.name) === withoutNumber(n.name))
+    const name = all.every((x) => x.name === n.name) ? n.name : same ? first(n.name) : bare(n.name)
+    return [{ id: `copies of ${keyOf(n)}`, name, copies: true, children: all.map(row) }]
+  })
 }

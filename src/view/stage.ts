@@ -27,6 +27,20 @@ import type { Pictures } from './surface.ts'
 declare global {
   /** Read by our patch for MuTracer, see build-patches.ts. */
   var exactBackdrops: Map<string, number[]> | undefined
+  /** The same, while a picture is made without WebGPU. */
+  interface InPieces {
+    pieces?: Pieces | undefined
+  }
+  interface HTMLCanvasElement extends InPieces {}
+  interface OffscreenCanvas extends InPieces {}
+}
+
+/** Without WebGPU a picture is drawn piece by piece, and each piece is waited for. */
+interface Pieces {
+  /** Called before each piece. How many ms the last one took, or 0 when that says nothing. */
+  next: (isFirst: boolean) => number
+  /** Waits until the piece is drawn. */
+  drawn: () => Promise<void>
 }
 
 export interface Library extends Pictures {
@@ -85,6 +99,30 @@ const TONES = { film: { curve: 'aces', level: 0.8 }, true: { curve: 'linear', le
 
 const MORE = 6
 
+const GAVE_UP = 'The graphics card gave up. Try it again. It can help to close other programs that need it.'
+const TOO_LARGE = "It doesn't fit on the graphics card. Make a smaller picture."
+
+/** Five minutes without a sign from the graphics card. */
+const TOO_LONG = 300000
+
+/** The ms between two moments, without the time in which the computer slept. */
+const awake = (from: number, to: number): number => Math.min(to - from, 2000)
+
+/** Goes on a few ms later. In a tab that nobody looks at, the timers of a page only run once a second or less, but those of a worker go on. */
+const shortly = (): Promise<unknown> =>
+  new Promise((done) => {
+    if (!document.hidden) return void setTimeout(done)
+    clock ??= new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => setTimeout(() => e.ports[0].postMessage(0), 8)'], { type: 'text/javascript' })))
+    // Everyone who waits gets an answer of their own. If one woke the other, there would soon be thousands of questions
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = (e) => {
+      port1.close()
+      done(e)
+    }
+    clock.postMessage(0, [port2])
+  })
+let clock: Worker | undefined
+
 /** How many mm one unit of a part's own space has. A GLB file counts in metres, and people make a model larger or smaller. */
 const unitOf = (part: Part): number => Number(Math.cbrt(sizeOf(part.matrix).reduce((a, b) => a * b, 1)).toPrecision(5)) || 1
 
@@ -123,6 +161,7 @@ export class Stage {
     // Four bounces, or glass is black while it moves, and more lamps to choose from, so that there is less noise to filter
     Object.assign(this.loop.preview!, { bounces: 4, clamping: 40, directLightCandidates: 8 })
     new Moves(this.engine, this.loop)
+    this.engine.on('devicelost', () => void (this.lost = true))
     const floorMaterial = new OpenPBRMaterial({ shadowCatcher: true, baseColor: [0.5, 0.5, 0.5], specularRoughness: 1 })
     this.floor = new Mesh(plane(), floorMaterial)
     const s = sweepSheet()
@@ -546,6 +585,87 @@ export class Stage {
     t.focusDistance = focusDistance(c)
   }
 
+  /** The graphics card stopped since the last picture was begun. */
+  private lost = false
+
+  private get gl(): WebGL2RenderingContext {
+    return this.engine.display.canvas.getContext('webgl2') as WebGL2RenderingContext
+  }
+
+  /** After the graphics card has stopped, it takes a moment until it is there again and is known. */
+  private async known(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
+    if (this.engine.info) return
+    let timer
+    try {
+      await Promise.race([
+        this.engine.init(),
+        new Promise((_, no) => {
+          timer = setTimeout(() => no(new Error(GAVE_UP)), 20000)
+          signal?.addEventListener('abort', () => no(signal.reason), { once: true })
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** Waits until the graphics card has drawn all that it was given. Only for WebGL: with WebGPU, MuTracer waits by itself. */
+  private async drawn(signal?: AbortSignal): Promise<void> {
+    const { gl } = this
+    const end = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    try {
+      for (let waited = 0, from = performance.now(); waited < TOO_LONG; ) {
+        await shortly()
+        signal?.throwIfAborted()
+        const state = end ? gl.clientWaitSync(end, 0, 0) : gl.WAIT_FAILED
+        if (state === gl.WAIT_FAILED || gl.isContextLost()) break
+        if (state !== gl.TIMEOUT_EXPIRED) return
+        waited += awake(from, (from = performance.now()))
+      }
+      throw new Error(GAVE_UP)
+    } finally {
+      gl.deleteSync(end)
+    }
+  }
+
+  private pieces(signal?: AbortSignal): Pieces {
+    let from = performance.now()
+    let idle = 0
+    let ms = 0
+    let wasFirst = true
+    return {
+      next: (isFirst) => {
+        // With the first one, the model also goes to the graphics card
+        const took = wasFirst ? 0 : ms
+        wasFirst = isFirst
+        idle = 0
+        return took
+      },
+      drawn: async () => {
+        await this.drawn(signal)
+        const now = performance.now()
+        idle += awake(from, now)
+        ms = now - from
+        from = now
+        if (idle > TOO_LONG) throw new Error("The graphics card doesn't get ready for it.")
+      },
+    }
+  }
+
+  /** From a graphics card that stopped, or that has no room left, comes an empty picture and no error. */
+  private async picture(render: Render): Promise<Blob> {
+    const picture = await this.engine.display.toBlob(render)
+    if (this.withoutFilter) {
+      await this.drawn()
+      const { gl } = this
+      for (let e = gl.getError(); e; e = gl.getError()) if (e === gl.OUT_OF_MEMORY || e === gl.INVALID_FRAMEBUFFER_OPERATION) throw new Error(TOO_LARGE)
+    }
+    if (this.lost) throw new Error(GAVE_UP)
+    return picture
+  }
+
   /** Makes a finished picture of its own size, beside the one on the screen. */
   async take(project: Project, job: PictureJob, passing: Passing = {}): Promise<Blob> {
     let out: Blob | null = null
@@ -555,7 +675,7 @@ export class Stage {
 
   /** Several pictures of the same size, one after the other: the frames of a film. */
   async takeMany(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (picture: Blob, index: number) => Promise<void>): Promise<void> {
-    await this.draw(job, count, at, async (render, project, i) => use(await finish(await this.engine.display.toBlob(render), job, lightOf(project), project.grade, (project.camera.optics?.grain ?? 0) > 0), i))
+    await this.draw(job, count, at, async (render, project, i) => use(await finish(await this.picture(render), job, lightOf(project), project.grade, (project.camera.optics?.grain ?? 0) > 0), i))
   }
 
   /** How bright each point of small pictures is, as light and not as a colour on the screen: 1 is white paper in full light. */
@@ -568,7 +688,7 @@ export class Stage {
         const display = this.engine.display
         display.toneMapping = 'linear'
         display.toneMappingExposure = level
-        const image = await createImageBitmap(await display.toBlob(render))
+        const image = await createImageBitmap(await this.picture(render))
         const g = new OffscreenCanvas(job.width, job.height).getContext('2d', { willReadFrequently: true })!
         g.drawImage(image, 0, 0)
         image.close()
@@ -585,19 +705,29 @@ export class Stage {
   private async draw(job: PictureJob, count: number, at: (index: number) => { project: Project; passing: Passing }, use: (render: Render, project: Project, index: number) => Promise<void>): Promise<void> {
     if (this.taking) throw new Error('Another picture is being made.')
     this.taking = true
+    this.lost = false
     this.loop.stop()
-    const samples = job.samples * (this.withoutFilter ? (job.more ?? MORE) : 1)
-    const render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0 })
-    this.pictureWidth = 2048
-    this.around = job.around ?? 1
+    const { canvas } = this.engine.display
+    let render: Render | undefined
     try {
+      await this.known(job.signal)
+      const inPieces = this.withoutFilter
+      const samples = job.samples * (inPieces ? (job.more ?? MORE) : 1)
+      // The time is for the slowest piece
+      render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0, ...(inPieces ? { timeBudgetMs: 120 } : {}) })
+      this.pictureWidth = 2048
+      this.around = job.around ?? 1
       await this.denoise(render, 'converged')
       for (let i = 0; i < count; i++) {
         job.signal?.throwIfAborted()
+        if (inPieces) {
+          canvas.pieces = this.pieces(job.signal)
+          while (this.gl.getError());
+        }
         const { project, passing } = at(i)
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
-        if (job.gathers && !this.withoutFilter) render.caustics = gathering(project)
+        if (job.gathers && !inPieces) render.caustics = gathering(project)
         // A photographed material that nothing has shown yet is only fetched now
         await this.library.ready()
         put()
@@ -605,13 +735,21 @@ export class Stage {
         await this.patterns(render, job.signal)
         await render.converge({
           samples,
+          // A large picture on a slow computer takes as long as it takes
+          timeoutMs: Infinity,
           ...(job.signal ? { signal: job.signal } : {}),
           onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
         })
+        await canvas.pieces?.drawn()
         await use(render, project, i)
       }
+    } catch (e) {
+      // With WebGPU, the reason can come a moment after the error
+      await shortly()
+      throw this.lost && !job.signal?.aborted ? new Error(GAVE_UP) : e
     } finally {
-      render.dispose()
+      canvas.pieces = undefined
+      render?.dispose()
       this.pictureWidth = 1024
       this.taking = false
       if (this.wanted) {
@@ -632,6 +770,7 @@ export class Stage {
     const ready = this.engine.waitForMaterialGraphs(signal ? { signal } : {}).then(() => void (waiting = false))
     while (waiting) {
       if (render.refine() === 'error') break
+      await this.engine.display.canvas.pieces?.drawn()
       await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
     }
     signal?.throwIfAborted()

@@ -90,6 +90,12 @@ export function survey(camera: Camera, targets: Target[], materialOf: (part: str
   return points
 }
 
+/** How bright the product is that the camera sees, 0 to 1. Null when it doesn't see any. */
+export function brightnessOf(points: Point[]): number | null {
+  const seen = points.flatMap(({ material: m }) => (m && m.clear < 0.5 && m.glow === 0 ? [brightness(linear(m.color))] : []))
+  return seen.length === 0 ? null : seen.reduce((a, b) => a + b, 0) / seen.length
+}
+
 /** How strong a lamp has to be to light white paper fully that faces it. */
 function unit(width: number, tall: number): number {
   const solid = 4 * Math.asin(Math.sin(radians(width) / 2) * Math.sin(radians(tall) / 2))

@@ -182,6 +182,39 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     ],
   },
   {
+    file: /mutracer\/lib\/Render\.js$/,
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece.',
+    replace: [
+      [
+        'else\n                        await new Promise(resolve => setTimeout(resolve, 0));\n                    if (options.targetBatchTimeMs',
+        'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',
+      ],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WebGLRenderingPipeline\.js$/,
+    why: 'The same: how long the last piece took is what we measured, not the time to the next frame. Several samples at once only where they fit in one piece. And a piece that fails stops the picture, or it would wait for it without end.',
+    replace: [
+      ['tileRender.nextTile(elapsedTileTime)', 'tileRender.nextTile(renderer.canvas.pieces ? renderer.canvas.pieces.next(resetAccumulation) : elapsedTileTime)'],
+      ['tile.samplesPerFrame = offlineSamplesPerBatch;', 'tile.samplesPerFrame = renderer.canvas.pieces ? Math.min(offlineSamplesPerBatch, tile.samplesPerFrame) : offlineSamplesPerBatch;'],
+      ['if (rayTracePass.isInvalid() || renderFailed)', "if (renderer.canvas.pieces && renderFailed)\n            throw new Error('It could not be drawn.');\n        if (rayTracePass.isInvalid() || renderFailed)"],
+      ['renderFailed = true;', 'renderFailed = true;\n            if (renderer.canvas.pieces) throw error;'],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/TileRender\.js$/,
+    why: 'The same: in every picture the pieces start small, because nobody knows yet how long this one takes, and then get the size at which the slowest one fits the time. They started with a million points and changed by a few thousand at a time, and the average counted: next to an empty backdrop, glass could take seconds.',
+    replace: [
+      ['let pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;', 'let longest = 0, pixelsPerTile = gl ? pixelsPerTileEstimate(gl) : 600000;'],
+      ['function reset() {', 'function reset() {\n        longest = 0;\n        if (gl?.canvas.pieces) {\n            pixelsPerTile = Math.min(pixelsPerTile, 65536);\n            if (width) calcTileDimensions();\n        }'],
+      ['totalElapsedMs += elapsedFrameMs;', 'totalElapsedMs += elapsedFrameMs;\n            longest = Math.max(longest, elapsedFrameMs);'],
+      [
+        'const error = desiredMsPerTile - msPerTile;',
+        'if (gl?.canvas.pieces) {\n            pixelsPerTile = clamp(pixelsPerTile * clamp(desiredMsPerTile / longest, 0.25, 2), 8192, 1 << 24);\n            longest = 0;\n            return;\n        }\n        const error = desiredMsPerTile - msPerTile;',
+      ],
+    ],
+  },
+  {
     file: /mutracer\/lib\/renderer\/materialGraph\/slotSources\.js$/,
     why: 'Materials with the same picture share it on the graphics card. Ten boards of one veneer took the place of thirty pictures, and then all of them were made smaller.',
     replace: [['images.has(texture.image) ? texture.image : texture', 'texture.image']],

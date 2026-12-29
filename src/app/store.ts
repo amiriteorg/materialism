@@ -1,12 +1,13 @@
 // The state of the program, and what the buttons do.
 import { batch, computed, effect, signal } from '@preact/signals'
 import { frame, rayAt, withLens } from '../core/camera.ts'
+import { brightnessOf, survey } from '../core/autolight.ts'
 import { cleanProject } from '../core/clean.ts'
 import { filmAt } from '../core/film.ts'
 import { History } from '../core/history.ts'
 import { newId } from '../core/id.ts'
 import { applyGrade } from '../core/grade.ts'
-import { STUDIOS } from '../core/light.ts'
+import { STUDIOS, firstLight } from '../core/light.ts'
 import type { LightPicture } from '../core/light.ts'
 import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
@@ -197,6 +198,7 @@ async function working<T>(what: string, job: () => Promise<T>): Promise<T | unde
 // What is chosen
 
 export const chosenParts = computed<string[]>(() => (picked.value?.kind === 'parts' ? picked.value.ids : []))
+export const chosenSet = computed(() => new Set(chosenParts.value))
 export const chosenMaterial = computed<Material | undefined>(() => (chosenParts.value[0] ? edit.materialOf(project.value, chosenParts.value[0]) : undefined))
 export const currentLook = computed(() => edit.lookOf(project.value))
 export const currentLight = computed(() => edit.lightOf(project.value))
@@ -411,20 +413,32 @@ export async function openFiles(files: File[]): Promise<void> {
   if (files.length > 0) say(`Materialism can't open ${files[0]!.name}. It opens ${MODELS.map((m) => m.toUpperCase()).join(', ')}, pictures for labels, and HDR or EXR for light.`, true)
 }
 
+/** The light that came with a project and that nobody chose. Every change of a light makes another one of it. */
+let given: Light | null = edit.lightOf(project.value)
+
 async function addModel(file: File, beside: Map<string, File>): Promise<void> {
   if (sample.value && !(await mayLeave())) return
   await working(`Opening ${file.name}`, async () => {
     const opened = await openModel(file, { beside })
     const first = Object.keys(project.value.parts).length === 0 || sample.value
+    // Somebody may have hung lamps before there was a product, or opened a project that has only a light
+    const untouched = sample.value || edit.lightOf(project.value) === given
     if (sample.value) reset(edit.newProject(), noAssets())
     take(opened)
     change(edit.addFile(project.value, opened.file, opened.parts, opened.tree, opened.materials))
     sample.value = false
     if (first) {
       frameAll()
-      const p = project.value
+      let p = project.value
+      if (untouched) {
+        const [w, h] = [60, 60 / aspect.value]
+        const seen = survey(p.camera, targets({ project: p, passing: {} }), (part) => edit.materialOf(p, part), w, h, 3)
+        given = firstLight(brightnessOf(seen) ?? 0)
+        p = edit.useLight(p, given)
+      }
       history.reset(p)
       show(p)
+      greeting.value = {}
     }
     say(`${file.name}: ${opened.parts.length} ${opened.parts.length === 1 ? 'part' : 'parts'}`)
   })
@@ -462,6 +476,18 @@ export async function updateModel(id: string, file: File, beside = new Map<strin
   })
 }
 
+/** What a person can do at once with a file of their own that was just opened. Null when there is nothing left to say. */
+export const greeting = signal<{ lit?: boolean } | null>(null)
+/** The parts whose material is still our guess. */
+export const guesses = computed(() => edit.guessed(project.value))
+export function likeTheFile(): void {
+  const p = project.value
+  const next = edit.asInFile(p, guesses.value)
+  if (next === p) return
+  change(next)
+  say("The parts have the file's colours", false, { name: 'Undo', run: undo })
+}
+
 /** Whether the sample is open. The first file of one's own takes its place. */
 export const sample = signal(false)
 /** A finished picture of the sample, over the real one until that is as clean. It goes at once when anything changes. */
@@ -482,6 +508,7 @@ function reset(p: Project, a: Assets): void {
     aim.value = null
     waitingLabel.value = null
     plain.value = null
+    greeting.value = null
     measured.value = []
     locked.value = false
     output.value = 'still'
@@ -519,7 +546,9 @@ export async function openOwn(file: File): Promise<void> {
 export async function startNew(): Promise<void> {
   if (!(await mayLeave())) return
   sample.value = false
-  reset(edit.newProject(), noAssets())
+  const p = edit.newProject()
+  given = edit.lightOf(p)
+  reset(p, noAssets())
   filed = edits
 }
 

@@ -1,4 +1,4 @@
-import { signal, useComputed, useSignal } from '@preact/signals'
+import { useComputed, useSignal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
 import { frameCount } from '../core/film.ts'
 import { sameCamera } from '../core/camera.ts'
@@ -14,7 +14,7 @@ import type { Light as LightOf, Material } from '../core/types.ts'
 import { viewsOf } from '../core/views.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
-import { lightIt, own, suits, trying } from '../app/autolight.ts'
+import { OWN, lightIt, own, place, suits, trying } from '../app/autolight.ts'
 import { scouted, views } from '../app/scout.ts'
 import { ACCENT, hitAt } from './viewport.tsx'
 import { filterOf, vignetteOf } from './grade.tsx'
@@ -167,8 +167,6 @@ const sideways = (e: WheelEvent & { currentTarget: HTMLElement }): void => {
 
 /** Two found lights can have the names of studios, so what counts is how they shine. */
 const sameLight = (a: LightOf, b: LightOf): boolean => sameShine(a, b) && a.backdropColor === b.backdropColor
-const OWN = 'For this product'
-const place = signal<'All' | Place | typeof OWN>('All')
 
 function Lights() {
   const light = s.currentLight.value

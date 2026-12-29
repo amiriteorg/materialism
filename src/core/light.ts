@@ -284,6 +284,17 @@ const ROOM: Partial<Light> = { near: NEAR, backdrop: 'sweep', gloss: 0, fade: 0,
 /** Lights to start from. */
 export const STUDIOS: Studio[] = [
   studioOf(
+    'clean',
+    'Clean studio',
+    'Studio',
+    () => [
+      lamp('Softbox, left', -13, 42, 52, 52, 4.4, { softness: 0.4, falloff: 0.35 }),
+      lamp('Softbox at the side, right', 107, 32, 46, 56, 2.2, { softness: 0.4, falloff: 0.35 }),
+      lamp('Strip behind', 168, 34, 14, 56, 5, { softness: 0.25 }),
+    ],
+    { ...ROOM, ambient: 0.5, sky: '#ffffff', ground: '#ffffff', backdropColor: '#efefee', exposure: 0 },
+  ),
+  studioOf(
     'soft',
     'Soft studio',
     'Studio',
@@ -397,4 +408,9 @@ export const STUDIOS: Studio[] = [
   ),
 ]
 
+/** The light that a product gets when it is opened, before anybody chose one. Light things stand out from a darker paper. */
+export function firstLight(product: number): Light {
+  const light = studio('clean').make()
+  return product > 0.4 ? { ...light, backdropColor: '#868685' } : light
+}
 export const studio = (id: string): Studio => STUDIOS.find((x) => x.id === id) ?? STUDIOS[0]!

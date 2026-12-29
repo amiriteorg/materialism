@@ -153,6 +153,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(
 .looks .row { padding-left: 14px }
 .looks li:hover, .part:hover, .part[data-under] { background: #2b2b2a }
 .looks li[data-on], .part[data-on] { background: var(--chosen); box-shadow: inset 3px 0 var(--orange) }
+.part[data-inside] { box-shadow: inset 3px 0 var(--orange) }
 .part[data-off] .row { color: #8b8987 }
 .part[data-off] .ball { opacity: .35 }
 .eye { color: #d4d2cf }
@@ -275,7 +276,9 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .curve path { mix-blend-mode: screen; fill-opacity: .42; stroke-width: 1.2; vector-effect: non-scaling-stroke }
 .hint { padding: 18px 2px; display: grid; gap: 10px; justify-items: start; color: var(--dim) }
 .hint h2 { font-size: 17px; color: var(--text) }
-.sample { display: grid; justify-items: start; justify-self: stretch; gap: 10px; padding-bottom: 20px; margin-bottom: 10px; border-bottom: 1px solid var(--line) }
+.greeting .own { display: inline-flex; align-items: center; gap: 8px }
+.greeting .own svg { color: var(--orange) }
+.sample, .greeting { display: grid; justify-items: start; justify-self: stretch; gap: 10px; padding-bottom: 20px; margin-bottom: 10px; border-bottom: 1px solid var(--line) }
 .files { width: 100%; margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text) }
 .files li { display: flex; justify-content: space-between; gap: 10px; min-height: 34px; align-items: center }
 .files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -304,8 +307,8 @@ li:hover > .late, .part:hover .late, .late:focus-visible { opacity: 1 }
 .tabs button { min-height: 32px; padding: 0 12px; white-space: nowrap; border-radius: 7px }
 .tabs button:hover { background: var(--raised) }
 .tabs [aria-pressed='true'] { background: #474645 }
-.tabs .find { margin-left: auto; width: 224px; flex: none; position: sticky; right: 0; background: var(--wall); box-shadow: 0 0 0 10px var(--wall) }
-.tabs .own { margin-left: auto; position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 10px; background: var(--raised); box-shadow: 0 0 0 10px var(--wall) }
+.tabs .find { margin-left: auto; width: 224px; flex: none; position: sticky; right: 0; background: var(--wall); box-shadow: 0 0 0 14px var(--wall) }
+.tabs .own { margin-left: auto; position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 10px; background: var(--raised); box-shadow: 0 0 0 14px var(--wall) }
 .tabs .own:hover { background: #474645 }
 .tabs .own svg { color: var(--orange) }
 .own progress { appearance: none; width: 44px; height: 4px; border: 0; border-radius: 2px; background: var(--track); overflow: hidden }

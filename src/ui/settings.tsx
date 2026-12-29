@@ -14,7 +14,7 @@ import { PERFECT, sameOptics } from '../core/optics.ts'
 import { SCANS, hasHeights } from '../core/scans.ts'
 import type { Finish, Grade, Lamp, Light, Material, Move, Optics } from '../core/types.ts'
 import * as s from '../app/store.ts'
-import { exposeIt, measuring } from '../app/autolight.ts'
+import { OWN, exposeIt, lightIt, measuring, own, place, trying } from '../app/autolight.ts'
 import { chipFor } from '../app/chips.ts'
 import { ACCEPT, Choice, ColorField, Name, Section, Select, Slider, Tick, pickFile } from './controls.tsx'
 import { LightMap } from './map.tsx'
@@ -222,6 +222,7 @@ function Materials() {
           <button type="button" class="button" onClick={() => pickFile(ACCEPT, (f) => void s.openFiles(f), true)}>Open a file</button>
         </section>
       )}
+      <Greeting />
       {Object.keys(p.parts).length > 0 && (
         <>
           <h2>Drag a material onto a part</h2>
@@ -233,6 +234,46 @@ function Materials() {
       )}
       <Files />
     </div>
+  )
+}
+
+/** For a file that was just opened: the two steps that make the most of it. */
+function Greeting() {
+  const g = s.greeting.value
+  const guesses = s.guesses.value.length
+  const n = Object.keys(s.project.value.parts).length
+  if (!g || n === 0 || (g.lit && guesses === 0)) return null
+  const far = trying.value
+  // The best one is there already
+  const lights = own.value ? own.value.length - 1 : 0
+  const seeThem = (): void => {
+    s.greeting.value = { ...g, lit: true }
+    place.value = OWN
+    s.setMode('light')
+  }
+  const likeTheFile = (e: { currentTarget: HTMLElement }): void => {
+    const panel = e.currentTarget.closest('.hint')
+    s.likeTheFile()
+    // The button is gone then. The keyboard goes on with the next one
+    requestAnimationFrame(() => panel?.querySelector('button')?.focus())
+  }
+  return (
+    <section class="greeting">
+      <h2>{n === 1 ? 'Your part is here' : `Your ${n} parts are here`}</h2>
+      {guesses > 0 && (
+        <p>
+          {guesses === n ? (n === 1 ? 'Its material is' : 'Their materials are') : guesses === 1 ? 'The material of 1 is' : `The materials of ${guesses} are`} a guess from {guesses === 1 ? 'its name' : 'their names'}.{' '}
+          <button type="button" class="text" onClick={likeTheFile}>Use the file's colours</button>
+        </p>
+      )}
+      {!g.lit && (
+        <button type="button" class="button own" aria-disabled={far !== null} disabled={s.saving.value} onClick={() => far === null && (lights ? seeThem() : void lightIt())}>
+          {far === null ? <icon.Light /> : <progress value={far} aria-hidden="true" />}
+          {far !== null ? 'Trying lamps' : lights ? `See ${lights} more lights for it` : 'Light it for me'}
+        </button>
+      )}
+      <span class="unseen" role="status">{far !== null ? 'Trying lamps around your product' : lights ? `It has the best light, and there are ${lights} more` : ''}</span>
+    </section>
   )
 }
 

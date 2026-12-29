@@ -1,7 +1,8 @@
 // The readers for 3D files. They are only downloaded when somebody opens such a file.
-import { Group, LoadingManager, Mesh, MeshStandardMaterial } from 'three'
+import { Group, Loader, LoadingManager, Mesh, MeshStandardMaterial } from 'three'
 import type { Material as Theirs, MeshPhysicalMaterial, Object3D, Texture } from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { PLAIN_GREY } from '../core/guess.ts'
 import { newId } from '../core/id.ts'
 import { cleanMaterial } from '../core/materials.ts'
 import type { Material, Skin } from '../core/types.ts'
@@ -29,7 +30,7 @@ function plainName(url: string): string {
 }
 
 const one = (geometry: import('three').BufferGeometry, name: string): Object3D => {
-  const mesh = new Mesh(geometry, new MeshStandardMaterial({ color: '#b9babb' }))
+  const mesh = new Mesh(geometry, new MeshStandardMaterial({ color: PLAIN_GREY }))
   mesh.name = name.replace(/\.[^.]+$/, '')
   return mesh
 }
@@ -41,16 +42,31 @@ export async function readScene(file: File, ending: string, beside: Map<string, 
     let loading = false
     manager.onStart = () => void (loading = true)
     manager.onLoad = () => void (loading = false)
-    const { gltf, ...read } = await readFile(file, ending, beside, urls, manager)
+    const { gltf, said, ...read } = await readFile(file, ending, beside, urls, manager)
     // Most readers begin to load their pictures and don't wait for them
     for (let i = 0; i < 600 && loading; i++) await new Promise((done) => setTimeout(done, 50))
-    return { ...read, ...(await materialsOf(read.root, gltf, beside)) }
+    // three.js makes a part white that has no material, or only colours at its points, which is what one looks like that somebody painted white
+    const all = theirsIn(read.root)
+    const named = said ? all.filter(said) : all
+    for (const m of all) if (!named.includes(m)) (m as MeshPhysicalMaterial).color.set(PLAIN_GREY)
+    return { ...read, ...(await materialsOf(named, gltf, beside)) }
   } finally {
     for (const url of urls.values()) URL.revokeObjectURL(url)
   }
 }
 
-async function readFile(file: File, ending: string, beside: Map<string, File>, urls: Map<string, string>, manager: LoadingManager): Promise<Omit<Read, 'materials' | 'images'> & { gltf?: GLTF }> {
+/** The materials that three.js gave to the parts, each one once. */
+function theirsIn(root: Object3D): Theirs[] {
+  const all = new Set<Theirs>()
+  root.traverse((o) => {
+    const m = (o as Mesh).isMesh ? (o as Mesh).material : []
+    for (const one of Array.isArray(m) ? m : [m]) if (one) all.add(one)
+  })
+  return [...all]
+}
+
+/** `said` tells whether a material comes from the file. Without it nobody knows. */
+async function readFile(file: File, ending: string, beside: Map<string, File>, urls: Map<string, string>, manager: LoadingManager): Promise<Omit<Read, 'materials' | 'images'> & { gltf?: GLTF; said?: (m: Theirs) => boolean }> {
   const buffer = await file.arrayBuffer()
   // Files that a model names are taken from the ones that were dropped with it, never from the network
   manager.setURLModifier((url) => {
@@ -80,7 +96,7 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
         const name = nodes[at?.nodes ?? -1]?.name ?? meshes[at?.meshes ?? -1]?.name
         if (name) o.name = name
       })
-      return { root: gltf.scene, unit: 1000, up: 'y', gltf }
+      return { root: gltf.scene, unit: 1000, up: 'y', gltf, said: (m) => gltf.parser.associations.get(m) !== undefined }
     }
     case 'obj': {
       const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
@@ -89,11 +105,14 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
       // Its materials are in another file, which counts when it was dropped together with this one
       const name = /^\s*mtllib\s+(.+?)\s*$/m.exec(text)?.[1]?.split(/[\\/]/).pop()!.toLowerCase()
       const library = name ? beside.get(name) : undefined
+      let described = new Set<string>()
       if (library) {
         const { MTLLoader } = await import('three/examples/jsm/loaders/MTLLoader.js')
-        loader.setMaterials(new MTLLoader(manager).parse(await library.text(), ''))
+        const materials = new MTLLoader(manager).parse(await library.text(), '')
+        described = new Set(Object.keys(materials.materialsInfo))
+        loader.setMaterials(materials)
       }
-      return { root: loader.parse(text), unit: 1, up: 'y' }
+      return { root: loader.parse(text), unit: 1, up: 'y', said: (m) => described.has(m.name) }
     }
     case 'stl': {
       const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js')
@@ -107,7 +126,7 @@ async function readFile(file: File, ending: string, beside: Map<string, File>, u
     }
     case '3mf': {
       const { ThreeMFLoader } = await import('three/examples/jsm/loaders/3MFLoader.js')
-      return { root: new ThreeMFLoader(manager).parse(buffer), unit: await unitOf3mf(buffer), up: 'z' }
+      return { root: new ThreeMFLoader(manager).parse(buffer), unit: await unitOf3mf(buffer), up: 'z', said: (m) => m.name !== Loader.DEFAULT_MATERIAL_NAME && !m.vertexColors }
     }
     case 'fbx': {
       const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
@@ -154,12 +173,7 @@ async function unitOf3mf(buffer: ArrayBuffer): Promise<number> {
 }
 
 /** What a file knows about its materials: their values, and the pictures that are laid on. */
-async function materialsOf(root: Object3D, gltf: GLTF | undefined, beside: Map<string, File>): Promise<{ materials: Record<string, Material>; images: Image[] }> {
-  const all = new Set<Theirs>()
-  root.traverse((o) => {
-    const m = (o as Mesh).isMesh ? (o as Mesh).material : []
-    for (const one of Array.isArray(m) ? m : [m]) if (one) all.add(one)
-  })
+async function materialsOf(all: Theirs[], gltf: GLTF | undefined, beside: Map<string, File>): Promise<{ materials: Record<string, Material>; images: Image[] }> {
   const materials: Record<string, Material> = {}
   const images: Image[] = []
   const known = new Map<unknown, Promise<string | undefined>>()

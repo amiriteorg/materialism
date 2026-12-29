@@ -62,7 +62,7 @@ export async function run(title: string, work: (signal: AbortSignal, progress: (
     return true
   } catch (e) {
     if (stop.signal.aborted) s.say('Stopped')
-    else s.say(`The picture could not be made: ${e instanceof Error ? e.message : String(e)}`, true)
+    else s.say(`The picture could not be made. ${e instanceof Error ? e.message : String(e)}`, true)
     return false
   } finally {
     if (job.value?.preview) URL.revokeObjectURL(job.value.preview)

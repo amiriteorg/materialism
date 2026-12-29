@@ -288,6 +288,68 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'first look: a file of one\'s own gets materials that fit, a clean light, and the next steps',
+    async () => {
+      const radio = { name: 'radio.step', mimeType: 'application/step', buffer: Buffer.from(step) }
+      await menu('New project')
+      await openFiles([radio])
+      await partCount(26)
+      const light = (): Promise<string> => store('return s.currentLight.value.name')
+      assert.deepEqual([await materialOf('Screw 1'), await materialOf('Foot 1'), await materialOf('Dial glass'), await materialOf('Strap'), await materialOf('Case')], ['Steel, satin', 'Black rubber', 'Clear glass', 'Leather', 'From the file'])
+      assert.equal(await light(), 'Clean studio')
+      const greeting = page.locator('.greeting')
+      assert.match((await greeting.textContent())!, /Your 26 parts are here.*The materials of \d+ are a guess/s)
+      // It isn't a step that can be undone: there is nothing before it
+      assert.equal(await button('Undo').isDisabled(), true)
+      await settle()
+      // The light product stands out from the paper behind it
+      const [sky, front] = (await look(await seen(), [[0.06, 0.3], [0.5, 0.62]])).colors
+      assert.ok(front![1]! - sky![1]! > 40, `product ${front}, paper ${sky}`)
+      await shot('1-first-look')
+      await greeting.getByRole('button', { name: 'Light it for me' }).click()
+      const more = greeting.getByRole('button', { name: /^See \d more lights/ })
+      await more.waitFor({ timeout: 120000 })
+      assert.equal(await light(), 'Clean')
+      assert.ok(await more.evaluate((b) => b === document.activeElement), 'the keyboard has to stay where it was')
+      await button('Undo').click()
+      assert.equal(await light(), 'Clean studio')
+      await button('Redo').click()
+      const colors = greeting.getByRole('button', { name: "Use the file's colours" })
+      await colors.click()
+      assert.deepEqual([await materialOf('Screw 1'), await materialOf('Strap')], ['From the file', 'From the file'])
+      await page.waitForFunction(() => document.activeElement?.closest('.greeting'))
+      // One step back brings the guesses and the choice back
+      await button('Undo').first().click()
+      assert.deepEqual([await materialOf('Screw 1'), await materialOf('Strap')], ['Steel, satin', 'Leather'])
+      await colors.click()
+      await more.click()
+      assert.equal(await page.locator('.tabs').getByRole('button', { name: 'For this product' }).getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.tiles li').count(), 6)
+      await mode('Materials')
+      assert.equal(await greeting.count(), 0)
+      // Lamps that were chosen before there was a product stay
+      await menu('New project')
+      await store("return void s.useStudio('rim')")
+      await openFiles([radio])
+      await partCount(26)
+      assert.equal(await light(), 'Rim light')
+      // Also when they come from a project that has nothing else in it
+      await menu('New project')
+      await store("s.useStudio('noir'); return import('/src/io/file.ts').then(async (f) => s.openFiles([new File([await f.saveProject(s.project.value, f.noAssets())], 'light.materialism')]))")
+      await page.waitForFunction(() => document.querySelectorAll('.tree .part').length === 0 && document.querySelector('.file span')?.textContent === 'Untitled')
+      await openFiles([radio])
+      await partCount(26)
+      assert.equal(await light(), 'Noir')
+      // A change of anything else doesn't count as one
+      await menu('New project')
+      await store('return void s.change({ ...s.project.value, picture: { ...s.project.value.picture, dpi: 200 } })')
+      await openFiles([radio])
+      await partCount(26)
+      assert.equal(await light(), 'Clean studio')
+      await sampleAgain()
+    },
+  ],
+  [
     'mesh: an OBJ file without normals or units, beside the first file',
     async () => {
       const box = (n: number, x: number): string => `o Box ${n}\n${[0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => `v ${x + a * 0.05} ${b * 0.05} ${c * 0.05}`))).join('\n')}\n${['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f.split(' ').map((i) => Number(i) + (n - 1) * 8).join(' ')}`).join('\n')}\n`
@@ -312,6 +374,54 @@ const jobs: [string, () => Promise<void>][] = [
       await openFiles([text('boxes.obj', mtl), text('boxes.mtl', 'newmtl Red\nKd 1 1 1\nmap_Kd 100%.png\n'), text('100%.png', png(() => [0.8, 0.05, 0.05]))])
       await partCount(1)
       assert.equal(await materialOf('Box 1'), 'Red')
+      await sampleAgain()
+    },
+  ],
+  [
+    'copies: many parts of one kind share a row that can be opened',
+    async () => {
+      const names = ['Plate', ...Array.from({ length: 8 }, (_, i) => (i ? `Bar (${i + 1})` : 'Bar')), 'Rail']
+      const obj = names.map((name, n) => `o ${name}\n${[0, 1].flatMap((a) => [0, 1].flatMap((b) => [0, 1].map((c) => `v ${n * 20 + a * 10} ${b * 60} ${c * 10}`))).join('\n')}\n${['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f.split(' ').map((i) => Number(i) + n * 8).join(' ')}`).join('\n')}\n`).join('')
+      await menu('New project')
+      await openFiles([{ name: 'fence.obj', mimeType: 'text/plain', buffer: Buffer.from(obj) }])
+      await partCount(3)
+      const rows = async (): Promise<string[]> => (await page.locator('.tree .part .row').allTextContents()).map((x) => x.trim())
+      const chosen = (): Promise<string[]> => store('const p = s.project.value; return s.chosenParts.value.map((id) => p.parts[id].name)')
+      assert.deepEqual(await rows(), ['Plate', 'Bar × 8', 'Rail'])
+      assert.equal(await page.locator('.tree header .count').textContent(), '10')
+      const all = page.locator('.tree .part').nth(1)
+      await all.getByRole('button', { name: 'Bar × 8', exact: true }).click()
+      assert.deepEqual(await chosen(), names.slice(1, 9))
+      assert.equal(await all.getAttribute('data-on'), 'true')
+      // One of them, chosen in the picture, leaves a mark on the closed row
+      await store("const p = s.project.value; s.choose([Object.values(p.parts).find((x) => x.name === 'Bar (3)').id])")
+      await page.waitForSelector('.tree .part[data-inside]')
+      assert.equal(await all.getAttribute('data-on'), null)
+      assert.equal(await all.locator('.row').getAttribute('aria-pressed'), 'mixed')
+      await shot('1-one-row')
+      await button('Open Bar × 8').click()
+      assert.deepEqual(await rows(), ['Plate', 'Bar × 8', ...names.slice(1, 9), 'Rail'])
+      assert.equal(await page.locator('.tree .part[data-on]').textContent(), 'Bar (3)')
+      assert.equal(await page.locator('.tree .part[data-inside]').count(), 0)
+      await button('Close Bar × 8').click()
+      await button('Hide Bar × 8').click()
+      assert.equal(await store<number>('return s.hiddenParts.value.size'), 8)
+      assert.equal(await all.getAttribute('data-off'), 'true')
+      await button('Undo').click()
+      assert.equal(await all.getAttribute('data-off'), null)
+      // A search for all of them keeps the one row, and a search for one shows that one
+      await page.fill('.tree input', 'bar')
+      assert.deepEqual(await rows(), ['Bar × 8'])
+      await page.fill('.tree input', '(5)')
+      assert.deepEqual(await rows(), ['Bar × 8', 'Bar (5)'])
+      // What a search opened can be closed, and that says nothing about the list without it
+      await button('Close Bar × 8').click()
+      assert.deepEqual(await rows(), ['Bar × 8'])
+      await button('Open Bar × 8').click()
+      await page.locator('.tree .row').nth(1).click()
+      assert.deepEqual(await chosen(), ['Bar (5)'])
+      await page.fill('.tree input', '')
+      assert.deepEqual(await rows(), ['Plate', 'Bar × 8', 'Rail'])
       await sampleAgain()
     },
   ],
@@ -753,7 +863,7 @@ const jobs: [string, () => Promise<void>][] = [
       /** A tile without its name, as a picture of the same shape as the large one. */
       const tile = async (name: string): Promise<Buffer> => page.locator('.tile', { hasText: name }).locator('.shows').screenshot()
       await mode('Light')
-      await ready(12)
+      await ready(13)
       await shot('11-lights')
       // The small pictures leave more room around the product. From the same place the two can be laid on each other
       await store(`return import('/src/core/camera.ts').then(({ frame }) => { const p = s.project.value; s.look({ ...p, camera: { ...frame(p.camera, s.bounds.value, 1.5, 1.2), fstop: 0 } }) })`)
@@ -1027,6 +1137,8 @@ const jobs: [string, () => Promise<void>][] = [
       await menu('New project')
       await openFiles([text('block.obj', files['block.obj']!)])
       await partCount(1)
+      // Without paper, which the glowing block would colour
+      await store("return void s.useStudio('softboxes')")
       await store(`return import('/src/core/materials.ts').then((m) => { s.give_(m.preset('glow-red'), Object.keys(s.project.value.parts)) })`)
       await mode('Camera')
       const look = (height: number): Promise<void> => store(`return import('/src/core/math.ts').then((m) => { const p = s.project.value; const b = s.bounds.value; const t = m.middle(b); s.change({ ...p, camera: { ...p.camera, lens: 35, position: m.add(t, [55, ${height}, 95]), target: t } }) })`)
@@ -1067,6 +1179,8 @@ const jobs: [string, () => Promise<void>][] = [
         await menu('New project')
         await openFiles([text(name, files[name]!)])
         await partCount(1)
+        // The first light depends on the colour in the file, and only one of these has one
+        await store("return void s.useStudio('softboxes')")
         for (const [what, id, change] of [['surface', 'steel-perforated', { finishSize: 12 }], ['pattern', 'plastic-checked', {}], ['placed pattern', 'paint-fade', {}]] as const) {
           await store(`return Promise.all([import('/src/core/materials.ts'), import('/src/core/math.ts')]).then(([m, v]) => { s.give_({ ...m.preset('${id}'), ...${JSON.stringify(change)} }, Object.keys(s.project.value.parts)); const p = s.project.value; const b = s.bounds.value; const t = v.middle(b); s.change({ ...p, camera: { ...p.camera, lens: 85, position: v.add(t, [60, 60, 220]), target: t } }) })`)
           await settle(80)

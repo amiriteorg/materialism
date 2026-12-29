@@ -28,7 +28,7 @@ the program does and what it can't do.
 
 ## Where things are
 
-- `src/core/`: plain data and functions, without a browser: the project, materials, light, camera, film, matching of parts.
+- `src/core/`: plain data and functions, without a browser: the project, materials, light, camera, film, matching of parts, the first materials (`guess.ts`).
   Lengths are mm, angles degrees, colours sRGB as `#rrggbb`, and Y points up.
 - `src/io/`: reading and writing files. CAD files are read in a worker.
 - `src/view/`: from the project to MuTracer's scene.
@@ -45,6 +45,8 @@ the program does and what it can't do.
 - `npm run check` for types and logic, a few seconds.
 - `npm run test:window -- folder [job ...]` does the jobs in the Chrome on this computer and puts pictures into the folder. Look at them.
 - `npm run test:build` tries the finished files. `node tests/build.ts folder webgl` does the same without WebGPU.
+  Both run before every release. Without WebGPU the graphics card must get its work in small pieces, with a wait after each: minutes of work in
+  one go once stopped the whole screen of a Mac and closed every program on it. So never try a version that doesn't wait.
 - `node scripts/look.ts folder steps.js 1280 720` opens the program, runs your steps and takes pictures.
 
 A change to the look needs a picture at 1440, 1024 and 390 points wide.

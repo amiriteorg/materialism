@@ -1,6 +1,7 @@
-import { useSignal } from '@preact/signals'
+import { computed, useComputed, useSignal } from '@preact/signals'
+import { useMemo } from 'preact/hooks'
+import { withCopies, type Row } from '../core/parts.ts'
 import * as edit from '../core/project.ts'
-import type { Node } from '../core/types.ts'
 import * as s from '../app/store.ts'
 import { chipFor } from '../app/chips.ts'
 import { canFilm, filmAsPictures, filmHeight } from '../app/output.ts'
@@ -73,22 +74,47 @@ function Looks() {
   )
 }
 
-function Branch({ node, depth, find }: { node: Node; depth: number; find: string }) {
-  const p = s.project.value
-  const shut = useSignal(depth > 1)
-  const ids = edit.partsIn(node)
-  const visible = !find || ids.some((id) => p.parts[id]?.name.toLowerCase().includes(find)) || node.name.toLowerCase().includes(find)
-  if (!visible) return null
-  const chosen = s.chosenParts.value
-  const on = ids.length > 0 && ids.every((id) => chosen.includes(id))
-  const hidden = ids.every((id) => s.hiddenParts.value.has(id))
-  const material = node.part ? edit.materialOf(p, node.part) : undefined
-  const open = !shut.value || !!find
+/** What a search can find in a row: its own name, and those of everything in it. */
+const namesIn = (n: Row): string[] => [n.name.toLowerCase(), ...n.children.flatMap(namesIn)]
+
+function Branch({ node, depth, find }: { node: Row; depth: number; find: string }) {
+  const shut = useSignal(depth > 1 || !!node.copies)
+  /** The search in which somebody opened or closed this group. */
+  const turned = useSignal('')
+  // Only what a row shows makes it draw itself again: a file can have thousands, and the pointer passes over many of them
+  const { ids, names, state, look } = useMemo(() => {
+    const ids = edit.partsIn(node)
+    return {
+      ids,
+      names: node.children.map(namesIn),
+      state: computed(() => {
+        const chosen = ids.reduce((n, id) => n + (s.chosenSet.value.has(id) ? 1 : 0), 0)
+        const under = s.hovered.value !== null && ids.includes(s.hovered.value)
+        return [ids.length > 0 && chosen === ids.length && 'on', chosen > 0 && 'some', under && 'under', ids.every((id) => s.hiddenParts.value.has(id)) && 'hidden'].filter(Boolean).join(' ')
+      }),
+      look: computed(() => (node.part === undefined ? undefined : edit.materialOf(s.project.value, node.part))),
+    }
+  }, [node])
+  const below = names.filter((all) => all.some((name) => name.includes(find))).length
+  if (find && below === 0 && !node.name.toLowerCase().includes(find)) return null
+  const is = state.value.split(' ')
+  const on = is.includes('on')
+  const hidden = is.includes('hidden')
+  const material = look.value
+  // A search opens the groups that something was found in, but copies only when it found some of them and not all
+  const found = below > 0 && find !== '' && !(node.copies && below === names.length)
+  const open = found ? turned.value !== find : !shut.value
+  const turn = (): void => void (found ? (turned.value = open ? find : '') : (shut.value = open))
+  // Copies and the first of them can have the same name
+  const name = node.copies ? `${node.name} × ${node.children.length}` : node.name
+  const closed = !open || node.children.length === 0
+  const inside = closed && !on && is.includes('some')
+  const under = closed && is.includes('under')
   return (
     <li>
-      <div class="part" data-on={on || undefined} data-off={hidden || undefined} data-under={(node.part && s.hovered.value === node.part) || undefined} style={{ paddingLeft: `${10 + depth * 14}px` }}>
+      <div class="part" data-on={on || undefined} data-inside={inside || undefined} data-off={hidden || undefined} data-under={under || undefined} style={{ paddingLeft: `${10 + depth * 14}px` }}>
         {node.children.length > 0 ? (
-          <button type="button" class="icon fold" aria-label={open ? `Close ${node.name}` : `Open ${node.name}`} aria-expanded={open} onClick={() => (shut.value = !shut.value)}>
+          <button type="button" class="icon fold" aria-label={`${open ? 'Close' : 'Open'} ${name}`} aria-expanded={open} onClick={turn}>
             <Fold open={open} />
           </button>
         ) : (
@@ -97,51 +123,66 @@ function Branch({ node, depth, find }: { node: Node; depth: number; find: string
         <button
           type="button"
           class="row"
-          aria-pressed={on}
+          aria-pressed={on ? true : inside ? 'mixed' : false}
           onClick={(e) => s.choose(ids, e.shiftKey || e.metaKey || e.ctrlKey)}
           onPointerEnter={() => (s.hovered.value = node.part ?? null)}
           onPointerLeave={() => (s.hovered.value = null)}
         >
           {node.name}
+          {node.copies && <> <span class="count">× {node.children.length}</span></>}
         </button>
-        <button type="button" class="icon eye" aria-label={hidden ? `Show ${node.name}` : `Hide ${node.name}`} title={hidden ? 'Show' : 'Hide in this look'} onClick={() => s.change(edit.hideParts(p, ids, !hidden))}>
+        <button type="button" class="icon eye" aria-label={`${hidden ? 'Show' : 'Hide'} ${name}`} title={hidden ? 'Show' : 'Hide in this look'} onClick={() => s.change(edit.hideParts(s.project.value, ids, !hidden))}>
           {hidden ? <EyeOff /> : <Eye />}
         </button>
       </div>
       {open && node.children.length > 0 && (
         <ul>
-          {node.children.map((c) => <Branch node={c} depth={depth + 1} find={find} key={c.id} />)}
+          {/* When only the group itself was found, everything in it belongs to it */}
+          {node.children.map((c) => <Branch node={c} depth={depth + 1} find={below === 0 ? '' : find} key={c.id} />)}
         </ul>
       )}
     </li>
   )
 }
 
+function Tree() {
+  const find = useSignal('')
+  const count = useComputed(() => Object.keys(s.project.value.parts).length).value
+  // A short list has no search. What was typed before must not hide its parts
+  const asked = count > 8 ? find.value.trim().toLowerCase() : ''
+  // One group around everything says nothing: show what is in it
+  const tree = useComputed(() => s.project.value.tree)
+  const top = useComputed(() => {
+    const all = tree.value
+    const { parts } = s.project.peek()
+    return withCopies(all.length === 1 && all[0]!.part === undefined ? all[0]!.children : all, (id) => s.shapeOf(parts[id]!.shape)?.indices.length ?? 0)
+  }).value
+  return (
+    <section class="tree">
+      <header>
+        <h2>Parts</h2>
+        <span class="count">{count}</span>
+      </header>
+      {count > 8 && (
+        <label class="find">
+          <Search />
+          <input type="search" placeholder="Find a part" aria-label="Find a part" value={find.value} onInput={(e) => (find.value = e.currentTarget.value)} />
+        </label>
+      )}
+      <ul class="scroll">
+        {top.map((n) => <Branch node={n} depth={0} find={asked} key={n.id} />)}
+      </ul>
+    </section>
+  )
+}
+
 function Parts() {
   const p = s.project.value
-  const find = useSignal('')
-  const count = Object.keys(p.parts).length
-  // One group around everything says nothing: show what is in it
-  const top = p.tree.length === 1 && p.tree[0]!.part === undefined ? p.tree[0]!.children : p.tree
   return (
     <>
       <Looks />
-      <section class="tree">
-        <header>
-          <h2>Parts</h2>
-          <span class="count">{count}</span>
-        </header>
-        {count > 8 && (
-          <label class="find">
-            <Search />
-            <input type="search" placeholder="Find a part" aria-label="Find a part" value={find.value} onInput={(e) => (find.value = e.currentTarget.value)} />
-          </label>
-        )}
-        <ul class="scroll">
-          {top.map((n) => <Branch node={n} depth={0} find={find.value.trim().toLowerCase()} key={n.id} />)}
-        </ul>
-      </section>
-      {count > 0 && (
+      <Tree />
+      {Object.keys(p.parts).length > 0 && (
         <section class="labels">
           <header>
             <h2>Labels</h2>

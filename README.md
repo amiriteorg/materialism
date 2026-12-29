@@ -16,13 +16,15 @@ It is free and open source, and it is made to be an alternative to KeyShot. It i
 | Job | How |
 | --- | --- |
 | Open a file with its parts and names | STEP, IGES, BREP, GLB, glTF, OBJ, STL, PLY, 3MF, FBX, USDZ, DAE |
+| Start with something good | The names and colours of the parts give each a first material that is likely, such as rubber for feet and satin steel for screws. English, German and Danish names work best. One click goes back to the file's own colours. The first light is a clean studio |
+| Find your way in large files | Many copies of a part share one row, so that a balcony of 216 parts is a list of 17 |
 | Update it when the CAD file changes | Parts keep their materials, labels and movements, also when some have new names |
 | Put a material on a part | Drag one of 200 onto it. Parts that share a material change together. A flat piece of the surface shows how large its grain is |
 | Use photographed materials | 29 of them come from photographs of real veneer, leather, cloth and stone, in their real size. Coarse cloth and leather have real depth, which you see along the edges |
 | Make it look used | Fingerprints, fine scratches and worn edges, as much or as little as you like |
 | Change what it is made of | 21 patterns are calculated right through the part, so they have no seams and never repeat: marble, terrazzo, solid wood, forged carbon, turned metal, rust. On top of it comes one of 22 surfaces, from brushed to quilted |
 | See the result right away | The picture is calculated ray by ray on your graphics card and gets cleaner while you leave it alone |
-| Light it | Choose one of twelve lights from small pictures of your own product, then click the place where a highlight should be, or drag the lamps on a map. Lamps hang in the room, over a sheet of paper, or far away. HDR and EXR pictures work too |
+| Light it | Choose one of thirteen lights from small pictures of your own product, then click the place where a highlight should be, or drag the lamps on a map. Lamps hang in the room, over a sheet of paper, or far away. HDR and EXR pictures work too |
 | Let the program light it | "Light it for me" tries about 19 lamps on your own product and works out six lights from them: clean, white, with a strong shape, dark, warm and on a colour. The lamps stay yours to move |
 | Use a real lens | 12 to 300 mm, with blur in front of and behind the part you click. Upright lines for houses and tall products, parallel lines for drawings and icons. Ten cameras, such as 35 mm film, macro and an old lens, bend, darken and blur as theirs do |
 | Find the view | Small pictures of the product from every side. Click one to go there |
@@ -49,13 +51,13 @@ Models with pictures of their own, such as the ones that AI makes, keep them.
 - The page for a website shows finished pictures. Visitors can't come closer or see the product in their own room (AR), and there is no VR.
 - Cloth with real depth opens a little along sharp edges of a part. Rounded edges stay closed.
 - Colours are for screens (sRGB). There is no CMYK, Pantone or RAL library.
-- Without WebGPU it uses WebGL 2. The same draft took 8 times as long there, 208 seconds instead of 25 while the computer was busy with
-  other work, and it had some grain. A pattern is one plain colour there, the backdrop doesn't get darker towards its edges, and the ten
+- Without WebGPU it uses WebGL 2. A draft of 2400 by 1600 points took 12 times as long there, 195 seconds instead of 17, and it had some
+  grain. A pattern is one plain colour there, the backdrop doesn't get darker towards its edges, and the ten
   cameras don't bend lines or show grain.
 
 ## How fast it is
 
-Measured on 27 and 28 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
+Measured from 27 to 29 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 159.
 
 | | |
 | --- | --- |
@@ -71,8 +73,8 @@ Measured on 27 and 28 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 1
 | | |
 | --- | --- |
 | Chrome 159 on macOS 27 | Every job above, with a test that looks at the pictures |
-| Safari's engine on macOS 27 | The sample opens and renders, with WebGPU |
-| Firefox 162 on macOS 27, a test build | The sample opens and renders, with WebGL 2 |
+| Safari's engine on macOS 27 | The sample opens and renders, with WebGPU. Without it, it also saves a small picture |
+| Firefox 162 on macOS 27, a test build | The sample opens and renders with WebGL 2, and saves a small picture |
 | Windows, Linux, tablets and phones | Not tried yet |
 
 ## Others who are building this
