@@ -102,13 +102,24 @@ const MORE = 6
 const GAVE_UP = 'The graphics card gave up. Try it again. It can help to close other programs that need it.'
 const TOO_LARGE = "It doesn't fit on the graphics card. Make a smaller picture."
 
+/** Five minutes without a sign from the graphics card. */
+const TOO_LONG = 300000
+
+/** The ms between two moments, without the time in which the computer slept. */
+const awake = (from: number, to: number): number => Math.min(to - from, 2000)
+
 /** Goes on a few ms later. In a tab that nobody looks at, the timers of a page only run once a second or less, but those of a worker go on. */
 const shortly = (): Promise<unknown> =>
   new Promise((done) => {
     if (!document.hidden) return void setTimeout(done)
-    clock ??= new Worker(URL.createObjectURL(new Blob(['onmessage = () => setTimeout(postMessage, 8, 0)'], { type: 'text/javascript' })))
-    clock.addEventListener('message', done, { once: true })
-    clock.postMessage(0)
+    clock ??= new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => setTimeout(() => e.ports[0].postMessage(0), 8)'], { type: 'text/javascript' })))
+    // Everyone who waits gets an answer of their own. If one woke the other, there would soon be thousands of questions
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = (e) => {
+      port1.close()
+      done(e)
+    }
+    clock.postMessage(0, [port2])
   })
 let clock: Worker | undefined
 
@@ -602,20 +613,26 @@ export class Stage {
   /** Waits until the graphics card has drawn all that it was given. Only for WebGL: with WebGPU, MuTracer waits by itself. */
   private async drawn(signal?: AbortSignal): Promise<void> {
     const { gl } = this
-    const from = performance.now()
     const end = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     gl.flush()
-    do {
-      await shortly()
-      signal?.throwIfAborted()
-      if (gl.isContextLost() || performance.now() - from > 300000) throw new Error(GAVE_UP)
-    } while (end && gl.clientWaitSync(end, 0, 0) === gl.TIMEOUT_EXPIRED)
-    gl.deleteSync(end)
+    try {
+      for (let waited = 0, from = performance.now(); waited < TOO_LONG; ) {
+        await shortly()
+        signal?.throwIfAborted()
+        const state = end ? gl.clientWaitSync(end, 0, 0) : gl.WAIT_FAILED
+        if (state === gl.WAIT_FAILED || gl.isContextLost()) break
+        if (state !== gl.TIMEOUT_EXPIRED) return
+        waited += awake(from, (from = performance.now()))
+      }
+      throw new Error(GAVE_UP)
+    } finally {
+      gl.deleteSync(end)
+    }
   }
 
   private pieces(signal?: AbortSignal): Pieces {
     let from = performance.now()
-    let begun = from
+    let idle = 0
     let ms = 0
     let wasFirst = true
     return {
@@ -623,15 +640,16 @@ export class Stage {
         // With the first one, the model also goes to the graphics card
         const took = wasFirst ? 0 : ms
         wasFirst = isFirst
-        begun = performance.now()
+        idle = 0
         return took
       },
       drawn: async () => {
         await this.drawn(signal)
         const now = performance.now()
+        idle += awake(from, now)
         ms = now - from
         from = now
-        if (now - begun > 300000) throw new Error("The graphics card doesn't get ready for it.")
+        if (idle > TOO_LONG) throw new Error("The graphics card doesn't get ready for it.")
       },
     }
   }

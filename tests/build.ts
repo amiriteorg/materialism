@@ -20,10 +20,12 @@ interface Card {
   /** How long the graphics card was busy with each piece of work, without WebGPU: for the large picture, and for the small ones beside it. */
   pieces: number[]
   beside: number[]
+  /** How often the page asked a worker for something: also for the time, while nobody looks at the tab. */
+  asked: number
   stop: Stop
 }
 await page.addInitScript((webgl) => {
-  const card: Card = Object.assign(window, { pieces: [], beside: [], stop: '' as Stop })
+  const card: Card = Object.assign(window, { pieces: [], beside: [], asked: 0, stop: '' as Stop })
   if (!webgl) {
     const devices: GPUDevice[] = []
     const ask = GPUAdapter.prototype.requestDevice
@@ -45,6 +47,11 @@ await page.addInitScript((webgl) => {
     return
   }
   Object.defineProperty(navigator, 'gpu', { value: undefined })
+  const { postMessage } = Worker.prototype
+  Worker.prototype.postMessage = function (this: Worker, ...a: unknown[]) {
+    card.asked++
+    ;(postMessage as (...a: unknown[]) => void).apply(this, a)
+  } as typeof postMessage
   const stop = (gl: WebGL2RenderingContext): void => {
     card.stop = ''
     const it = gl.getExtension('WEBGL_lose_context')!
@@ -183,8 +190,19 @@ try {
     await light.click()
     await page.locator('.note', { hasText: 'The graphics card gave up' }).waitFor({ timeout: 120000 })
     await pieces('beside')
+    // Both at the same time, while nobody looks: each has to wait for its own graphics card, without waking the other
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      Object.assign(window, { asked: 0 })
+    })
+    t = Date.now()
     await light.click()
+    await Promise.all([page.waitForEvent('download', { timeout: 300000 }), press('')])
     await page.getByRole('button', { name: /^See \d more lights/ }).waitFor({ timeout: 300000 })
+    const often = ((await page.evaluate(() => (window as unknown as Card).asked)) / (Date.now() - t)) * 1000
+    console.log(`a hidden tab asks a worker for the time ${often.toFixed(0)} times per second`)
+    assert.ok(often > 1 && often < 400, `it asked ${often} times per second`)
+    await page.evaluate(() => Reflect.deleteProperty(document, 'hidden'))
     await inPieces('lighting again', 20, 'beside')
     console.log('beside: a stopped graphics card is reported, and the next try finds a light')
   }
