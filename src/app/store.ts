@@ -601,9 +601,10 @@ export async function openSample(): Promise<void> {
   const late = watch()
   const done = await working('Opening the sample', async () => {
     const read = async (): ReturnType<typeof openProject> => {
-      const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
-      if (!answer.ok) throw new Error('The sample could not be loaded.')
-      return openProject(new Uint8Array(await answer.arrayBuffer()))
+      // The sample is a file of the program too
+      const bytes = await fetch(new URL('samples/radio.materialism', document.baseURI)).then((answer) => (answer.ok ? answer.arrayBuffer() : null)).catch(() => null)
+      if (!bytes) throw new Error(MISSING)
+      return openProject(new Uint8Array(bytes))
     }
     // With a slow connection somebody may have something of their own by now. Then nobody misses the sample
     const found = await read().catch((e) => {
@@ -653,6 +654,9 @@ export function give(blob: Blob, name: string): void {
 
 let tab = ''
 let claimed = false
+let nowKnown = (): void => {}
+/** Comes when it is known which project this tab has. */
+const known = new Promise<void>((done) => (nowKnown = done))
 let timer: ReturnType<typeof setTimeout> | undefined
 let written = 0
 let writing: Promise<void> | null = null
@@ -671,6 +675,15 @@ function cannotKeep(): void {
   const now = note.value?.bad && note.value.action ? note.value : null
   if (!warned) say(now ? `${now.text.replace(` ${NOT_KEPT}`, '')} ${NOT_KEPT}` : NOT_KEPT, true, now?.action)
   warned = true
+}
+/** It could be kept after all. What else was said stays. */
+function canKeep(): void {
+  warned = false
+  const now = note.value
+  if (!now?.text.endsWith(NOT_KEPT)) return
+  const rest = now.text.slice(0, -NOT_KEPT.length).trim()
+  if (rest) say(rest, true, now.action)
+  else note.value = null
 }
 
 /** With `leaving` it doesn't wait for anything, because the page can be gone a moment later. */
@@ -692,7 +705,7 @@ async function keepNow(leaving = false): Promise<void> {
   writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh }, large).then(
     () => {
       written = Math.max(written, mark)
-      warned = false
+      canKeep()
     },
     // A full disk or a private window
     cannotKeep,
@@ -704,7 +717,12 @@ async function keepNow(leaving = false): Promise<void> {
 /** Loads the page again, but not before the browser has what a person made. If it can't keep that, they have to save it to a file first. */
 export async function loadAgain(): Promise<void> {
   warned = false
-  await keepNow()
+  await working('Loading the page again', async () => {
+    // Not before it is known where to keep it. And somebody can change something while it is being written
+    await known
+    do await keepNow()
+    while (unkept() && !warned)
+  })
   if (!unkept()) location.reload()
 }
 
@@ -755,6 +773,7 @@ async function begin(): Promise<void> {
     // Nothing can be kept here, or it can't be read any more: begin with the sample, and say so at the first change
   } finally {
     claimed = true
+    nowKnown()
     soon()
   }
   if (!late()) await openSample()
