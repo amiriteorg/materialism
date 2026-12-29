@@ -133,7 +133,7 @@ function MaterialSettings({ m }: { m: Material }) {
           onChange={(finish) => {
             if (finish === 'scan') return set(edit.scanned(m, 'leather'))
             if (finish !== 'image') return set({ finish })
-            pickFile(PICTURES, ([file]) => void s.addImage(file!).then((image) => set({ finish, image, finishSize: Math.max(10, Math.round(diagonal(s.bounds.value) / 6)) }), (e: Error) => s.say(e.message, true)))
+            pickFile(PICTURES, ([file]) => void s.addImage(file!).then((image) => set({ finish, image, finishSize: Math.max(10, Math.round(diagonal(s.bounds.value) / 6)) }), s.sayWhy))
           }}
         />
         {m.finish === 'scan' && <Select label="Which one" value={m.scan ?? 'leather'} options={SCANNED} onChange={(which) => set(edit.scanned(m, which))} />}
@@ -174,7 +174,7 @@ function MaterialSettings({ m }: { m: Material }) {
       </Section>
       <div class="foot">
         <button type="button" class="text" onClick={() => s.keepMaterial(m)}><Heart /> Keep in my library</button>
-        <button type="button" class="text" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch((e: Error) => s.say(e.message, true)))}><Plus /> Add a label or logo</button>
+        <button type="button" class="text" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch(s.sayWhy))}><Plus /> Add a label or logo</button>
       </div>
     </>
   )
@@ -229,7 +229,7 @@ function Materials() {
         <>
           <h2>Drag a material onto a part</h2>
           <p>Or click a part, in the picture or in the list, and then a material.</p>
-          <button type="button" class="button" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch((e: Error) => s.say(e.message, true)))}>
+          <button type="button" class="button" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch(s.sayWhy))}>
             <Plus /> Add a label or logo
           </button>
         </>

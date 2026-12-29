@@ -13,6 +13,7 @@ import { PRESETS } from '../core/materials.ts'
 import type { Preset } from '../core/materials.ts'
 import { diagonal, emptyBox, multiply, transformBox, union } from '../core/math.ts'
 import type { Box } from '../core/math.ts'
+import { MISSING, isMissing } from '../core/missing.ts'
 import { PERFECT, gradeOf } from '../core/optics.ts'
 import type { CameraStyle } from '../core/optics.ts'
 import { matchParts } from '../core/parts.ts'
@@ -26,7 +27,7 @@ import { endingOf, openModel, MODELS } from '../io/open.ts'
 import type { Opened } from '../io/open.ts'
 import type { Shape } from '../io/shape.ts'
 import type { Library, Passing, Stage } from '../view/stage.ts'
-import { claim, keep, kept, rework } from './keep.ts'
+import { another, claim, keep, kept, rework } from './keep.ts'
 
 export type Mode = 'materials' | 'light' | 'camera' | 'film'
 export type Picked = { kind: 'parts'; ids: string[] } | { kind: 'label'; id: string } | { kind: 'lamp'; id: string } | { kind: 'move'; id: string } | null
@@ -133,6 +134,8 @@ let changed = 0
 /** Counts the steps that change the product, and what it was when the project was last a file. Looking around is no change. */
 let edits = 0
 let filed = 0
+/** What it was when the sample came. */
+let atFirst = -1
 function show(p: Project): void {
   project.value = p
   steps.value = { undo: history.canUndo, redo: history.canRedo }
@@ -182,13 +185,18 @@ export function say(text: string, bad = false, action?: { name: string; run: () 
 }
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+export function sayWhy(e: unknown, before = ''): void {
+  if (!isMissing(e)) return say(before + reason(e), true)
+  // This takes the place of what stood there, and that can have been the warning
+  say(warned ? `${MISSING} ${NOT_KEPT}` : MISSING, true, { name: 'Load again', run: () => void loadAgain() })
+}
 
 async function working<T>(what: string, job: () => Promise<T>): Promise<T | undefined> {
   busy.value = what
   try {
     return await job()
   } catch (e) {
-    say(reason(e), true)
+    sayWhy(e)
     return undefined
   } finally {
     busy.value = null
@@ -307,7 +315,9 @@ export function frameAll(): void {
 
 // Files
 
-async function readImages(list: Iterable<Image>): Promise<void> {
+/** Gives the reason when a file of the program was missing for one of them. */
+async function readImages(list: Iterable<Image>): Promise<unknown> {
+  let missing: unknown
   for (const i of list) {
     if (bitmaps.has(i.id) || lightPictures.has(i.id)) continue
     try {
@@ -319,10 +329,14 @@ async function readImages(list: Iterable<Image>): Promise<void> {
         if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
       }
     } catch (e) {
-      say(`${i.name} could not be read: ${reason(e)}`, true)
+      if (isMissing(e)) missing = e
+      sayWhy(e, `${i.name} could not be read: `)
     }
   }
   arrived.value++
+  // A picture after it can be broken, and that was said in the same place
+  if (missing) sayWhy(missing)
+  return missing
 }
 
 async function readPicture(i: Image): Promise<ImageBitmap> {
@@ -375,10 +389,10 @@ async function readLight(i: Image): Promise<LightPicture> {
 export async function addImage(file: File): Promise<string> {
   const image: Image = { id: newId('i'), name: file.name, type: file.type || 'application/octet-stream', bytes: new Uint8Array(await file.arrayBuffer()) }
   assets.images.set(image.id, image)
-  await readImages([image])
+  const missing = await readImages([image])
   if (!bitmaps.has(image.id) && !lightPictures.has(image.id)) {
     assets.images.delete(image.id)
-    throw new Error(`${file.name} is not a picture that a browser can read.`)
+    throw missing ?? new Error(`${file.name} is not a picture that a browser can read.`)
   }
   return image.id
 }
@@ -399,11 +413,16 @@ export async function openFiles(files: File[]): Promise<void> {
   const models = files.filter((f) => MODELS.includes(endingOf(f.name)))
   const beside = new Map(files.map((f) => [f.name.toLowerCase(), f]))
   if (models.length > 0) {
+    let wrong: typeof note.value = null
     for (const file of models) {
       const known = sample.value ? undefined : project.value.files.find((f) => f.name === file.name)
+      const before = note.value
       if (known) await updateModel(known.id, file, beside)
       else await addModel(file, beside)
+      if (note.value !== before && note.value?.bad && !wrong?.action) wrong = note.value
     }
+    // The next file opened well, and said so in the same place
+    if (wrong && wrong !== note.value) wrong.action ? sayWhy(new Error(MISSING)) : say(wrong.text, true)
     return
   }
   const light = files.find((f) => LIGHTS.includes(endingOf(f.name)))
@@ -493,7 +512,9 @@ export const sample = signal(false)
 /** A finished picture of the sample, over the real one until that is as clean. It goes at once when anything changes. */
 export const poster = signal<'loading' | 'on' | 'fading' | 'off'>('off')
 
+let resets = 0
 function reset(p: Project, a: Assets): void {
+  resets++
   // All at once: nothing may see the old project with the new shapes
   batch(() => {
     assets = a
@@ -518,6 +539,13 @@ function reset(p: Project, a: Assets): void {
   void readImages(a.images.values())
 }
 
+/** The sample or the new project as it came, before anybody did something. */
+let came: Project | null = project.value
+/** What a person can make without a product: all but the parts, what belongs to them, what is chosen and where the camera is. */
+const withoutProduct = (p: Project): object => ({ ...p, files: 0, parts: 0, tree: 0, materials: 0, labels: 0, looks: p.looks.map((l) => l.name), look: 0, light: 0, shot: 0, camera: { ...p.camera, position: 0, target: 0, focus: 0 } })
+/** Nobody has made anything yet. */
+const isUntouched = (p = project.value): boolean => Object.keys(p.parts).length === 0 && !!came && edit.sameValue(withoutProduct(p), withoutProduct(came))
+
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
 async function mayLeave(): Promise<boolean> {
@@ -526,7 +554,7 @@ async function mayLeave(): Promise<boolean> {
     say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
     return false
   }
-  if (edits === filed || Object.keys(project.value.parts).length === 0) return true
+  if (edits === filed || isUntouched()) return true
   const answer = await new Promise<'save' | 'drop' | 'stay'>((done) => (leaving.value = done))
   leaving.value = null
   if (answer === 'save') await download()
@@ -538,6 +566,7 @@ export async function openOwn(file: File): Promise<void> {
   await working(`Opening ${file.name}`, async () => {
     const { project: p, assets: a } = await openProject(new Uint8Array(await file.arrayBuffer()))
     sample.value = false
+    came = null
     reset(p, a)
     filed = edits
   })
@@ -548,20 +577,38 @@ export async function startNew(): Promise<void> {
   sample.value = false
   const p = edit.newProject()
   given = edit.lightOf(p)
+  came = p
   reset(p, noAssets())
   filed = edits
+}
+
+/** Tells whether somebody has opened or changed something since this was called. Moving the camera doesn't count. */
+function watch(): () => boolean {
+  const [mark, which] = [edits, resets]
+  return () => edits !== mark || resets !== which
 }
 
 export async function openSample(): Promise<void> {
   if (!(await mayLeave())) return
   // Over nothing it can be there at once. Over another project it has to wait until that one is gone
   if (Object.keys(project.value.parts).length === 0) poster.value = 'loading'
+  const late = watch()
   const done = await working('Opening the sample', async () => {
-    const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
-    if (!answer.ok) throw new Error('The sample could not be loaded.')
-    const { project: p, assets: a } = await openProject(new Uint8Array(await answer.arrayBuffer()))
+    const read = async (): ReturnType<typeof openProject> => {
+      const answer = await fetch(new URL('samples/radio.materialism', document.baseURI))
+      if (!answer.ok) throw new Error('The sample could not be loaded.')
+      return openProject(new Uint8Array(await answer.arrayBuffer()))
+    }
+    // With a slow connection somebody may have something of their own by now. Then nobody misses the sample
+    const found = await read().catch((e) => {
+      if (late()) return null
+      throw e
+    })
+    if (!found || late()) return false
+    const { project: p, assets: a } = found
+    came = p
     reset(p, a)
-    filed = edits
+    filed = atFirst = edits
     sample.value = true
     poster.value = 'loading'
     return true
@@ -599,6 +646,7 @@ export function give(blob: Blob, name: string): void {
 // The browser keeps the project, so that closing the tab loses nothing
 
 let tab = ''
+let claimed = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let written = 0
 let writing: Promise<void> | null = null
@@ -609,10 +657,13 @@ function soon(): void {
 /** What a person made since the browser last kept it. */
 const unkept = (): boolean => changed !== written && edits !== filed
 
+const NOT_KEPT = "This browser can't keep your project. Save it to a file before you close the page."
 let warned = false
-/** Once is enough. Saving to a file still works. */
+/** Once is enough, as long as it goes on. Saving to a file still works. */
 function cannotKeep(): void {
-  if (!warned) say("This browser can't keep your project. Save it to a file before you close the page.", true)
+  // What stands there can be the reason why somebody wants to load the page again
+  const now = note.value?.bad && note.value.action ? note.value : null
+  if (!warned) say(now ? `${now.text.replace(` ${NOT_KEPT}`, '')} ${NOT_KEPT}` : NOT_KEPT, true, now?.action)
   warned = true
 }
 
@@ -620,16 +671,23 @@ function cannotKeep(): void {
 async function keepNow(leaving = false): Promise<void> {
   clearTimeout(timer)
   if (writing && !leaving) await writing
-  // The sample as it comes doesn't have to be kept
-  if (changed === written || (sample.value && edits === filed)) return
+  // The sample as it comes doesn't have to be kept, but it takes the place of what this tab has kept before
+  const asItCame = sample.value && edits === atFirst
+  if (changed === written || (asItCame && written === 0)) return
+  // Not before it is known which project this tab has. begin() asks again then
+  if (!claimed) return
   if (!tab) return cannotKeep()
   const mark = changed
   const p = project.value
+  const fresh = asItCame || isUntouched(p)
   const large = new Map<string, unknown>()
-  for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
-  for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
-  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value }, large).then(
-    () => void (written = Math.max(written, mark)),
+  if (!fresh) for (const id of usedShapes(p)) if (assets.shapes.has(id)) large.set(`shape ${id}`, assets.shapes.get(id))
+  if (!fresh) for (const id of usedImages(p)) if (assets.images.has(id)) large.set(`image ${id}`, assets.images.get(id))
+  writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh }, large).then(
+    () => {
+      written = Math.max(written, mark)
+      warned = false
+    },
     // A full disk or a private window
     cannotKeep,
   )
@@ -649,8 +707,6 @@ export const ready = signal(false)
 
 export async function start(): Promise<void> {
   void readLibrary()
-  await begin()
-  ready.value = true
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) void keepNow(true)
     else void readLibrary()
@@ -660,13 +716,17 @@ export async function start(): Promise<void> {
     void keepNow(true)
     e.preventDefault()
   })
+  await begin()
+  ready.value = true
 }
 
 async function begin(): Promise<void> {
+  const late = watch()
   try {
     const { id, last } = await claim()
-    tab = id
-    if (last) {
+    // Somebody was quicker and has something else already. Then what was kept stays as it is, for another tab
+    tab = last && late() ? await another() : id
+    if (last && !late()) {
       const a = noAssets()
       for (const name of last.large) {
         const [kind, key] = name.split(' ') as [string, string]
@@ -674,7 +734,10 @@ async function begin(): Promise<void> {
         else a.images.set(key, last.get<Image>(name)!)
       }
       const p = cleanProject(last.project, (x) => !!a.shapes.get(x), (x) => !!a.images.get(x))
-      if (Object.keys(p.parts).length > 0) {
+      // Somebody may have set up the light before there was a product. An older version didn't say so, and then only a product counts
+      if (!(last.fresh ?? Object.keys(p.parts).length === 0)) {
+        came = null
+        atFirst = -1
         reset(p, a)
         filed = last.filed ? edits : -1
         written = changed
@@ -684,8 +747,11 @@ async function begin(): Promise<void> {
     }
   } catch {
     // Nothing can be kept here, or it can't be read any more: begin with the sample, and say so at the first change
+  } finally {
+    claimed = true
+    soon()
   }
-  await openSample()
+  if (!late()) await openSample()
 }
 
 // Materials

@@ -361,7 +361,9 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await light(), 'Rim light')
       // Also when they come from a project that has nothing else in it
       await menu('New project')
-      await store("s.useStudio('noir'); return import('/src/io/file.ts').then(async (f) => s.openFiles([new File([await f.saveProject(s.project.value, f.noAssets())], 'light.materialism')]))")
+      const opened = store("s.useStudio('noir'); return import('/src/io/file.ts').then(async (f) => s.openFiles([new File([await f.saveProject(s.project.value, f.noAssets())], 'light.materialism')]))")
+      await page.getByRole('dialog').getByRole('button', { name: "Don't save" }).click()
+      await opened
       await page.waitForFunction(() => document.querySelectorAll('.tree .part').length === 0 && document.querySelector('.file span')?.textContent === 'Untitled')
       await openFiles([radio])
       await partCount(26)
@@ -1950,6 +1952,110 @@ const jobs: [string, () => Promise<void>][] = [
         assert.deepEqual(questions, ['beforeunload'])
         assert.equal(await store<string>('return s.currentLook.value.name'), other)
       }
+      // A light that was set up before there is a product stays too. An untouched new project makes room for the sample
+      /** The name of the project after the page was loaded again, and the depth of its shadow. */
+      const after = async (load: () => Promise<unknown>): Promise<[string, number]> => {
+        const before = await page.evaluate(() => performance.timeOrigin)
+        await load()
+        await page.waitForFunction((before) => performance.timeOrigin > before, before, { timeout: 60000 })
+        // waitForFunction would take the promise itself for a yes
+        for (const until = Date.now() + 60000; !(await store<boolean>('return s.ready.value')); await page.waitForTimeout(50)) assert.ok(Date.now() < until, 'the program does not start')
+        return store("return [s.project.value.name, s.currentLight.value.shadow]")
+      }
+      const ownLight = (more = ''): Promise<unknown> => store(`return import('/src/core/project.ts').then((e) => { let p = s.project.value; ${more} s.change({ ...e.changeLight(p, { shadow: 0.37 }), name: 'Only a light' }) })`)
+      await saveProject()
+      await menu('New project')
+      await ownLight()
+      // The old page is gone before it can answer
+      assert.deepEqual(await after(() => store('return s.loadAgain()').catch(() => undefined)), ['Only a light', 0.37])
+      await saveProject()
+      await page.waitForTimeout(1500)
+      assert.deepEqual(await after(() => page.reload()), ['Only a light', 0.37], 'also when it is in a file')
+      await menu('New project')
+      await page.waitForTimeout(1500)
+      assert.equal((await after(() => page.reload()))[0], 'Table radio')
+      // The sample without its parts, and with a light of one's own: nothing takes its place without a question
+      await ownLight('p = e.removeParts(p, Object.keys(p.parts));')
+      for (const again of [false, true]) {
+        if (again) assert.deepEqual(await after(() => store('return s.loadAgain()').catch(() => undefined)), ['Only a light', 0.37])
+        await openFiles([text('radio.step', step)])
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click({ timeout: 10000 })
+        assert.deepEqual(await store("return [s.project.value.name, s.currentLight.value.shadow, Object.keys(s.project.value.parts).length]"), ['Only a light', 0.37, 0])
+      }
+      // What was saved to a file comes back as it was saved, not as it was before
+      await store("return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: 0.74 })))")
+      await saveProject()
+      assert.deepEqual(await after(() => store('return s.loadAgain()').catch(() => undefined)), ['Only a light', 0.74])
+      // A new project that has only a name and a film
+      await menu('New project')
+      await store("s.change({ ...s.project.value, name: 'Launch', film: { ...s.project.value.film, fps: 60 } })")
+      await saveProject()
+      assert.equal((await after(() => store('return s.loadAgain()').catch(() => undefined)))[0], 'Launch')
+      assert.equal(await store<number>('return s.project.value.film.fps'), 60)
+      // What somebody didn't want to save doesn't come back over the sample
+      for (const save of [true, false]) {
+        await menu('New project', null)
+        await store("s.change({ ...s.project.value, name: 'Thrown away' })")
+        await page.waitForTimeout(1500)
+        if (save) await saveProject()
+        await menu('Open the sample', null)
+        if (!save) await page.getByRole('dialog').getByRole('button', { name: "Don't save" }).click()
+        await page.waitForFunction(() => !!document.querySelector('.sample'), undefined, { timeout: 60000 })
+        assert.equal((await after(() => store('return s.loadAgain()').catch(() => undefined)))[0], 'Table radio')
+        assert.equal(await store<boolean>('return s.sample.value'), true)
+      }
+      // Each thing that can be made without a product is asked for, and looking around is not
+      await menu('New project', null)
+      for (const made of ["flow: { views: ['front'], lights: ['now'], looks: 'now', sizes: ['web'], clear: true, format: 'png', turning: false, film: false }", "looks: [{ ...p.looks[0], name: 'Night' }]", 'looks: [...p.looks, { ...p.looks[0], id: "other" }]', 'camera: { ...p.camera, lens: 50 }', 'grade: { ...p.grade, contrast: 0.7 }', 'picture: { ...p.picture, width: 1080 }']) {
+        await store('const p = s.project.value; s.look({ ...p, camera: { ...p.camera, position: [100, 200, 300], target: [1, 2, 3] } })')
+        await menu('New project', null)
+        assert.equal(await page.locator('dialog[open]').count(), 0, 'only the camera was moved')
+        await store(`const p = s.project.value; s.change({ ...p, ${made} })`)
+        await menu('New project', null)
+        await page.getByRole('dialog').getByRole('button', { name: "Don't save" }).click({ timeout: 5000 })
+      }
+      // A project with a light whose reader doesn't come, and after it a picture that is broken: the button stays
+      await page.route(/EXRLoader/, (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
+      await store(`return import('/src/io/file.ts').then(async (f) => {
+        const a = f.noAssets()
+        a.images.set('sun', { id: 'sun', name: 'sun.exr', type: '', bytes: new Uint8Array([118, 47, 49, 1]) })
+        a.images.set('bad', { id: 'bad', name: 'bad.png', type: 'image/png', bytes: new Uint8Array([1, 2, 3]) })
+        const p = s.project.value
+        const [l] = p.lights
+        await s.openFiles([new File([await f.saveProject({ ...p, lights: [{ ...l, image: 'sun' }, { ...l, id: 'second', image: 'bad' }] }, a)], 'two.materialism')]) })`)
+      await page.waitForTimeout(1500)
+      assert.match(await page.locator('.note[data-bad]').innerText(), /A part of the program did not load/)
+      await page.unroute(/EXRLoader/)
+      await after(() => page.getByRole('button', { name: 'Load again' }).click())
+      // The storage failed once and works again: then there is nothing to warn of
+      await page.evaluate(() => {
+        const { transaction } = IDBDatabase.prototype
+        IDBDatabase.prototype.transaction = () => { throw new Error('Full') }
+        Object.assign(window, { mend: () => (IDBDatabase.prototype.transaction = transaction) })
+      })
+      await store("s.change({ ...s.project.value, name: 'Kept in the end' })")
+      await page.locator('.note[data-bad]', { hasText: "can't keep your project" }).waitFor({ timeout: 5000 })
+      await page.evaluate(() => void (window as unknown as { mend(): void }).mend())
+      await store("s.change({ ...s.project.value, name: 'Kept in the end 2' })")
+      await page.waitForTimeout(1500)
+      await store("s.sayWhy(new Error('A part of the program did not load. Check your connection, then load the page again.'))")
+      assert.equal((await page.locator('.note[data-bad]').innerText()).includes("can't keep your project"), false)
+      assert.equal((await after(() => page.getByRole('button', { name: 'Load again' }).click()))[0], 'Kept in the end 2')
+      // The sample comes late, and somebody has a file of their own open by then
+      await menu('New project')
+      await page.route(/radio\.materialism/, async (r) => {
+        await new Promise((done) => setTimeout(done, 4000))
+        await r.continue()
+      })
+      await store(`void s.openSample(); return s.openFiles([new File([${JSON.stringify(threeParts(false))}], 'three.obj')])`)
+      await store("return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { shadow: 0.37 })))")
+      await page.waitForTimeout(6000)
+      const own = (): Promise<[number, number]> => store('return [Object.keys(s.project.value.parts).length, s.currentLight.value.shadow]')
+      assert.deepEqual(await own(), [3, 0.37])
+      await page.unroute(/radio\.materialism/)
+      await after(() => page.reload())
+      assert.deepEqual(await own(), [3, 0.37])
+      await sampleAgain()
     },
   ],
   [
@@ -1982,6 +2088,33 @@ const jobs: [string, () => Promise<void>][] = [
       await opened(third)
       assert.equal(await name(third), 'Second tab')
       await third.close()
+      // Somebody opens a file before the browser knows which project belongs to the tab. Both stay
+      const fourth = await page.context().newPage()
+      await fourth.addInitScript(() => {
+        const { request } = LockManager.prototype
+        LockManager.prototype.request = async function (this: LockManager, ...all: unknown[]) {
+          await new Promise((done) => setTimeout(done, 1500))
+          return (request as (...all: unknown[]) => Promise<unknown>).apply(this, all)
+        } as typeof request
+      })
+      await fourth.goto(page.url())
+      await fourth.evaluate(`import('/src/app/store.ts').then((s) => s.openFiles([new File([${JSON.stringify(threeParts(false))}], 'three.obj')]))`)
+      const parts = (): Promise<number> => fourth.locator('.tree .part').count()
+      assert.equal(await parts(), 3)
+      await fourth.waitForTimeout(6000)
+      assert.equal(await parts(), 3)
+      await fourth.reload()
+      await fourth.waitForFunction(() => document.querySelectorAll('.tree .part').length > 0, undefined, { timeout: 60000 })
+      assert.equal(await parts(), 3)
+      const all = await fourth.evaluate(() => new Promise<string[]>((done) => {
+        const db = indexedDB.open('materialism')
+        db.onsuccess = () => {
+          const r = db.result.transaction('projects').objectStore('projects').getAll() as IDBRequest<{ project: { name: string } }[]>
+          r.onsuccess = () => done((db.result.close(), r.result.map((x) => x.project.name)))
+        }
+      }))
+      assert.ok(all.includes('Second tab') && all.includes('First tab, later'), all.join())
+      await fourth.close()
       await page.bringToFront()
     },
   ],

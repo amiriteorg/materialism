@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { isKnown, LAUNCH } from '../scripts/browser.ts'
+import { threeParts } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), kind] = process.argv.slice(2)
 mkdirSync(folder, { recursive: true })
@@ -229,6 +230,81 @@ try {
     await samples(20)
     assert.deepEqual(await page.locator('.part').allTextContents(), parts)
     console.log('gone: a graphics card that stays away is reported, and the project is there after loading the page again')
+  }
+
+  // One file of the program after the other doesn't come, as when a new version was put online since the page was opened
+  {
+    const visitor = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+    const without = async (file: string): Promise<void> => {
+      await visitor.unrouteAll()
+      await visitor.route(new RegExp(`/${file}(-[^/]*\\.js)?$`), (r) => r.fulfill({ status: 404, contentType: 'text/html', body: '' }))
+    }
+    const open = async (name: string, text: string, ...more: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void> => {
+      await visitor.locator('.file').click()
+      const [chooser] = await Promise.all([visitor.waitForEvent('filechooser'), visitor.getByRole('menuitem', { name: 'Open a file' }).click()])
+      await chooser.setFiles([{ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) }, ...more])
+    }
+    // Also for somebody who has asked for less movement: nothing else brings the line up
+    await visitor.emulateMedia({ reducedMotion: 'reduce' })
+    await without('index')
+    await visitor.goto(`http://127.0.0.1:${port}/`)
+    await visitor.getByText('Materialism is still loading').waitFor({ timeout: 15000 })
+    const box = await visitor.getByText('Materialism is still loading').boundingBox()
+    assert.ok(box && box.y > 0 && box.y + box.height < 900, `the line lies outside of the window, at ${box?.y}`)
+    await visitor.screenshot({ path: join(folder, `smoke${kind ?? ''}-late.png`) })
+    await without('openPbrEnergyLut')
+    await visitor.getByRole('link', { name: 'load the page again' }).click()
+    await visitor.getByRole('heading', { name: "A part of the program didn't load" }).waitFor({ timeout: 60000 })
+    assert.equal(await visitor.getByText('Materialism is still loading').isVisible(), false)
+    await visitor.screenshot({ path: join(folder, `smoke${kind ?? ''}-missing.png`) })
+    for (const [file, name, text] of [['STLLoader', 'part.stl', 'solid a\nendsolid a\n'], ['cad\\.worker', 'part.step', 'ISO-10303-21;'], ['occt\\.js', 'part.step', 'ISO-10303-21;'], ['occt-import-js\\.wasm', 'part.step', 'ISO-10303-21;'], ['EXRLoader', 'sun.exr', 'v/1']] as const) {
+      await without(file)
+      await visitor.getByRole('button', { name: /Load (the page )?again/ }).first().click()
+      await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+      await open(name, text)
+      await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 30000 })
+    }
+    if (kind !== 'webgl') {
+      await without('WGPUCaustics')
+      await visitor.getByRole('button', { name: 'Load again' }).click()
+      await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+      await visitor.getByRole('button', { name: 'Render' }).click()
+      await visitor.getByText('Best', { exact: true }).first().click()
+      await visitor.getByRole('button', { name: 'Save the picture' }).click()
+      await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 60000 })
+    }
+    // The next file opens well, and that doesn't cover the message
+    await without('STLLoader')
+    await visitor.getByRole('button', { name: 'Load again' }).click()
+    await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+    await open('part.stl', 'solid a\nendsolid a\n', { name: 'three.obj', mimeType: 'text/plain', buffer: Buffer.from(threeParts(false)) })
+    await visitor.waitForFunction(() => document.querySelectorAll('.tree .part').length === 3 && !document.querySelector('.busy'), undefined, { timeout: 30000 })
+    await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 2000 })
+    await visitor.context().close()
+    // A browser that keeps nothing: the click must not load the page again, and says why
+    const [good, stl, step] = [['three.obj', threeParts(false)], ['part.stl', 'solid a\nendsolid a\n'], ['part.step', 'ISO-10303-21;']].map(([name, text]) => ({ name: name!, mimeType: 'application/octet-stream', buffer: Buffer.from(text!) }))
+    // The warning about the storage comes 0.6 s after the good file: after the failure, before it, and between two of them
+    for (const [reader, late, files] of [[/STLLoader/, 0, [stl!, good!]], [/cad\.worker/, 2000, [good!, step!]], [/STLLoader|cad\.worker/, 2000, [stl!, good!, step!]]] as const) {
+      const closed = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+      await closed.addInitScript(() => Object.defineProperty(window, 'indexedDB', { get: () => { throw new Error('No storage here') } }))
+      await closed.route(reader, async (r) => {
+        await new Promise((done) => setTimeout(done, late))
+        await r.fulfill({ status: 404, contentType: 'text/html', body: '' })
+      })
+      await closed.goto(`http://127.0.0.1:${port}/`)
+      await closed.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 60000 })
+      await closed.locator('.file').click()
+      const [chooser] = await Promise.all([closed.waitForEvent('filechooser'), closed.getByRole('menuitem', { name: 'Open a file' }).click()])
+      await chooser.setFiles([...files])
+      // Both reasons stand there, and neither covers the other
+      await closed.waitForFunction(() => document.querySelectorAll('.tree .part').length === 3 && !document.querySelector('.busy'), undefined, { timeout: 30000 })
+      await closed.locator('.note[data-bad]', { hasText: /A part of the program did not load.*Save it to a file before you close the page/ }).waitFor({ timeout: 5000 })
+      await closed.getByRole('button', { name: 'Load again' }).click()
+      await closed.locator('.note[data-bad]', { hasText: /^This browser can't keep your project/ }).waitFor({ timeout: 5000 })
+      assert.equal(await closed.locator('.tree .part').count(), 3)
+      await closed.context().close()
+    }
+    console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
   }
 
   await page.goto(`http://127.0.0.1:${port}/about.html`)

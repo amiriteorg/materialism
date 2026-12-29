@@ -185,7 +185,7 @@ export function App() {
       {note && (
         <div class="note" role={note.bad ? 'alert' : 'status'} data-bad={note.bad || undefined}>
           <p>{note.text}</p>
-          {note.action && <button type="button" class="text" onClick={() => { note.action!.run(); s.note.value = null }}>{note.action.name}</button>}
+          {note.action && <button type="button" class="text" onClick={() => { s.note.value = null; note.action!.run() }}>{note.action.name}</button>}
           <button type="button" class="icon" aria-label="Close this message" onClick={() => (s.note.value = null)}><Close /></button>
         </div>
       )}

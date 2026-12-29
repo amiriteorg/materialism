@@ -1,6 +1,7 @@
 // Opens the files that people have: CAD files through a worker, 3D files through three.js.
 import { newId } from '../core/id.ts'
 import { emptyBox, identity, transformBox, union } from '../core/math.ts'
+import { MISSING } from '../core/missing.ts'
 import type { NewPart } from '../core/project.ts'
 import type { Mat4, Material, ModelFile, Node } from '../core/types.ts'
 import type { CadAnswer, CadNode, CadRequest } from './cad.ts'
@@ -49,7 +50,8 @@ async function openCad(file: File, ending: string, options: OpenOptions): Promis
   try {
     const answer = await new Promise<CadAnswer>((done, failed) => {
       worker.onmessage = (e: MessageEvent<CadAnswer>) => done(e.data)
-      worker.onerror = (e) => failed(new Error(e.message || 'The CAD reader stopped. The file may be too large for the memory of a browser tab.'))
+      // It has no message at all when the reader itself didn't come
+      worker.onerror = (e) => failed(new Error(e.message === undefined ? MISSING : e.message || 'The CAD reader stopped. The file may be too large for the memory of a browser tab.'))
       worker.postMessage({ bytes, kind, name: file.name.replace(/\.[^.]+$/, ''), angle: options.angle ?? 15, base: document.baseURI } satisfies CadRequest, [bytes.buffer])
     })
     if (!answer.ok) throw new Error(answer.error)

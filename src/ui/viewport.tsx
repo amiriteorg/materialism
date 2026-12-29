@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'preact/hooks'
 import { eyeFor, focusDistance, lookAt, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
 import { lampFor, nearLampFor, toDirection } from '../core/light.ts'
 import { add, diagonal, distance, multiply, scale, transform } from '../core/math.ts'
+import { isMissing } from '../core/missing.ts'
 import { pick } from '../core/pick.ts'
 import type { Hit } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
@@ -50,7 +51,7 @@ export function Viewport() {
   const lines = useRef<HTMLCanvasElement>(null)
   const size = useSignal({ width: 0, height: 0 })
   /** Why there is no picture at all. */
-  const failed = useSignal<{ why: string; stopped?: boolean } | null>(null)
+  const failed = useSignal<{ why: string; stopped: boolean; missing: boolean } | null>(null)
   /** Why only this project can't be shown. */
   const stumbled = useSignal<string | null>(null)
   const goal = useSignal({ samples: 400, slow: false })
@@ -154,12 +155,12 @@ export function Viewport() {
       stage.engine.on('devicelost', () => void (stopped = true)),
       stage.engine.on('error', (e) => {
         console.error(e)
-        failed.value = { why: e.message, stopped }
+        failed.value = { why: e.message, stopped, missing: isMissing(e) }
       }),
     )
     stage.start().then(
       () => (goal.value = { samples: stage.loop.final.maxSamples, slow: stage.withoutFilter }),
-      (e: unknown) => (failed.value = { why: e instanceof Error ? e.message : String(e), stopped }),
+      (e: unknown) => (failed.value = { why: e instanceof Error ? e.message : String(e), stopped, missing: isMissing(e) }),
     )
 
     // The pointer
@@ -429,7 +430,14 @@ export function Viewport() {
       )}
       {measuring && s.measured.value.length === 0 && <p class="aim">Click two points of the product</p>}
       {s.aim.value === 'lamp' && <p class="aim">Click the product where this lamp should shine back at you</p>}
-      {failed.value && !failed.value.stopped && (
+      {failed.value && !failed.value.stopped && failed.value.missing && (
+        <div class="failed" role="alert">
+          <h2>A part of the program didn't load</h2>
+          <p>The connection may have broken off, or a new version has just been put online. Your project is still here.</p>
+          <button type="button" class="button main" onClick={() => void s.loadAgain()}>Load the page again</button>
+        </div>
+      )}
+      {failed.value && !failed.value.stopped && !failed.value.missing && (
         <div class="failed" role="alert">
           <h2>The picture can't be drawn here</h2>
           <p>Materialism needs a browser with WebGPU or WebGL 2 and a graphics card. A current Chrome, Edge, Safari or Firefox has it.</p>

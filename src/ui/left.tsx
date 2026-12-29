@@ -186,7 +186,7 @@ function Parts() {
         <section class="labels">
           <header>
             <h2>Labels</h2>
-            <button type="button" class="icon" aria-label="Add a label or logo" title="Add a label or logo" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch((e: Error) => s.say(e.message, true)))}>
+            <button type="button" class="icon" aria-label="Add a label or logo" title="Add a label or logo" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch(s.sayWhy))}>
               <Plus />
             </button>
           </header>
