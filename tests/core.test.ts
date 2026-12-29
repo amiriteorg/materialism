@@ -458,6 +458,10 @@ test('labels that cover the same spot of a bottle are known to touch, also when 
   assert.ok(cut(cut(bottle, put(0, 0, [60, 20])), put(100, 0, [60, 20])).indices.length > 0)
   assert.ok(canTouch(put(0, 0, [60, 20]), put(100, 0, [60, 20])))
   assert.ok(!canTouch(put(0, 0, [60, 20]), put(180, 0, [60, 20])))
+  // A surface that both only just hold on to
+  const [left, right] = [-1, 1].map((x): Place => ({ at: [0, 0, 0], normal: [x * Math.sqrt(0.9975), 0, 0.05], width: 30, height: 12 })) as [Place, Place]
+  assert.ok(cut(cut(square(50), left), right).indices.length > 0)
+  assert.ok(canTouch(left, right))
 })
 
 test('a label is as large in a file that counts in metres, turns and stretches its parts', () => {
