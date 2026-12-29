@@ -80,7 +80,7 @@ Measured from 27 to 29 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 
 | Safari's engine on macOS 27 | The sample opens and renders, with WebGPU. Without it, it also saves a small picture |
 | Firefox 162 on macOS 27, a test build | The sample opens and renders with WebGL 2, and saves a small picture |
 | Edge 159 on Windows 11, a laptop with a GeForce RTX 5070 Ti | Every job above, with the same test. Two took too long when all ran one after the other, and passed alone. The first calculated picture takes 17 to 29 s |
-| The same laptop on its other graphics chip, a Radeon 890M | It stopped while it drew silicone. Windows gives the browser this chip, not the faster one |
+| The same laptop on its other graphics chip, a Radeon 890M | It works, but slowly: a draft of the sample radio took 13 minutes. Windows gives the browser this chip, not the faster one. To change that: Settings, System, Display, Graphics, add your browser there and choose “High performance” |
 | Windows without WebGPU | No picture after 25 minutes |
 | Linux, tablets and phones | Not tried yet |
 
