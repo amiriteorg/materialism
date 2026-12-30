@@ -185,7 +185,9 @@ export function say(text: string, bad = false, action?: { name: string; run: () 
   )
 }
 
-const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+/** iPhones sometimes promise a file and then don't hand it over, and the browser's own words for that help nobody. */
+const LATE = "The browser didn't get the file. Choose it once more."
+const reason = (e: unknown): string => (e instanceof DOMException && /^Not(Found|Readable)Error$/.test(e.name) ? LATE : e instanceof Error ? e.message : String(e))
 export function sayWhy(e: unknown, before = ''): void {
   if (!isMissing(e)) return say(before + reason(e), true)
   // This takes the place of what stood there, and that can have been the warning

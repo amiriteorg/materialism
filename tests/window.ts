@@ -591,6 +591,16 @@ const jobs: [string, () => Promise<void>][] = [
         await button('Close this message').click()
         assert.ok(await page.locator('.sample').count(), `${bad} took the place of the sample`)
       }
+      // An iPhone can promise a file and not hand it over
+      await page.evaluate(() => {
+        const { arrayBuffer } = Blob.prototype
+        Blob.prototype.arrayBuffer = function () {
+          return this instanceof File && this.name === 'late.step' ? Promise.reject(new DOMException('gone', 'NotFoundError')) : arrayBuffer.call(this)
+        }
+      })
+      await openFiles([text('late.step', step)])
+      await page.locator('.note[data-bad]', { hasText: 'Choose it once more' }).waitFor({ timeout: 30000 })
+      await button('Close this message').click()
       await isDrawn()
     },
   ],

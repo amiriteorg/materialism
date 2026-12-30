@@ -105,6 +105,8 @@ await page.addInitScript((webgl) => {
 }, webgl)
 if (kind === 'phone') {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' })
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
     const it = WebGL2RenderingContext.prototype
     const { getExtension, drawArrays } = it
     it.getExtension = function (this: WebGL2RenderingContext, name: string) {
@@ -174,6 +176,8 @@ try {
   t = Date.now()
   await page.locator('.file').click()
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Open a file' }).click()])
+  // An iPhone needs the field in the page, and can't choose a STEP file when its ending is asked for
+  assert.deepEqual(await chooser.element().evaluate((x: HTMLInputElement) => [x.isConnected, /\.step/.test(x.accept)]), [true, kind !== 'phone'])
   await chooser.setFiles({ name: 'mine.step', mimeType: 'model/step', buffer: readFileSync(join(root, 'samples/radio.step')) })
   // The sample has another style now, so the program asks about it
   await page.getByRole('button', { name: "Don't save" }).click()
