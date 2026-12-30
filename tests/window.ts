@@ -2750,7 +2750,7 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
-    'light files: a picture, an HDR and an EXR file light the product from the right side',
+    'light files: a picture, an HDR and an EXR file light the product from the right side, also when it is saved at once',
     async () => {
       const both = await blocks()
       for (const [name, bytes] of [['left.exr', await exr('left')], ['right.exr', await exr('right')], ['left.hdr', hdr('left')], ['right.hdr', hdr('right')], ['left.png', png((x, y) => (Math.abs(x - 0.25) < 0.08 && Math.abs(y - 0.38) < 0.19 ? [1, 1, 1] : [0.05, 0.05, 0.05]))]] as const) {
@@ -2771,6 +2771,46 @@ const jobs: [string, () => Promise<void>][] = [
         if (name.startsWith('left')) assert.ok(side > front * 1.5, `${name}: ${front} on the left and ${side} on the right`)
         else assert.ok(front > side * 1.5, `${name}: ${front} on the left and ${side} on the right`)
       }
+      // Only a red picture lights the block, and it takes a while to read. A picture that is saved at once waits for it
+      await saveProject()
+      await page.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/core/project.ts'), import('/src/io/file.ts')]).then(async ([s, e, f]) => {
+        const p = e.setPicture(e.changeLight(s.project.value, { image: 'i-red', imageName: 'red.png' }), { width: 600, height: 400, format: 'png' })
+        const a = f.noAssets()
+        for (const { shape } of Object.values(p.parts)) a.shapes.set(shape, s.shapeOf(shape))
+        const plain = new File([await f.saveProject({ ...p, name: 'Plain', lights: [e.changeLight(p, { image: null }).lights[0]] }, a)], 'plain.materialism')
+        a.images.set('i-red', { id: 'i-red', name: 'red.png', type: 'image/png', bytes: new Uint8Array(${JSON.stringify([...png(() => [0.9, 0.05, 0.05])])}) })
+        const red = new File([await f.saveProject({ ...p, name: 'Red' }, a)], 'red.materialism')
+        const read = window.createImageBitmap
+        window.openRed = async (time) => {
+          window.createImageBitmap = async (...what) => {
+            window.createImageBitmap = read
+            await new Promise((done) => setTimeout(done, time))
+            return read.apply(window, what)
+          }
+          await s.openOwn(red)
+          return !s.shelf.lightPicture('i-red')
+        }
+        window.openPlain = () => s.openOwn(plain)
+      })`)
+      const save = "import('/src/app/output.ts').then((o) => void o.savePicture('draft'))"
+      const block = async (bytes: Buffer): Promise<[number, number, number]> => (await measure(bytes, [0.42, 0.45, 0.47, 0.55])).color
+      const red = await block((await saved(async () => { assert.equal(await page.evaluate('window.openRed(2000)'), true); await page.evaluate(save) })).bytes)
+      assert.ok(red[0] > 0.2 && red[0] > 3 * red[2], `the block is ${red.join()}`)
+      // One that doesn't come at all: the picture can be stopped. Without that light, and in another project, nothing waits for it
+      assert.equal(await page.evaluate('window.openRed(1e9)'), true)
+      await page.evaluate(save)
+      await page.waitForTimeout(1500)
+      assert.equal(await store('return s.saving.value'), true)
+      await page.evaluate("import('/src/app/output.ts').then((o) => o.job.value.cancel())")
+      await page.waitForTimeout(1500)
+      assert.equal(await store('return s.saving.value'), false)
+      await store("return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { image: null })))")
+      assert.match((await saved(() => page.evaluate(save), 30000)).name, /^Red/)
+      await page.evaluate('void window.openPlain()')
+      await page.getByRole('dialog').getByRole('button', { name: "Don't save" }).click({ timeout: 5000 })
+      await page.waitForTimeout(1500)
+      assert.equal(await store('return s.project.value.name'), 'Plain')
+      assert.match((await saved(() => page.evaluate(save), 30000)).name, /^Plain/)
       await sampleAgain()
       await store(`return new Promise((ok) => { const r = indexedDB.deleteDatabase('materialism'); r.onsuccess = r.onerror = r.onblocked = ok })`)
     },

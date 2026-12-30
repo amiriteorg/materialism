@@ -101,12 +101,13 @@ export const shelf: Library = {
     if (!scans.has(file)) void fetchScan(file)
     return scans.get(file) ?? undefined
   },
-  ready: async () => void (await Promise.all(fetching)),
+  ready: async (p) => void (await Promise.all([fetched(), ...[...usedImages(p)].map((id) => reading.get(assets.images.get(id)!))])),
 }
 
 /** The photographed materials. They come from our own address, when somebody first uses them. Null is one that is on its way, or didn't come. */
 const scans = new Map<string, ImageBitmap | null>()
 const fetching = new Set<Promise<void>>()
+export const fetched = async (): Promise<void> => void (await Promise.all(fetching))
 function fetchScan(file: string): Promise<void> {
   scans.set(file, null)
   const job = (async () => {
@@ -319,31 +320,39 @@ export function frameAll(): void {
 
 // Files
 
-/** Gives the reason when a file of the program was missing for one of them. */
+/** Ends for each picture when it has been read, or can't be. What is saved waits for the pictures that it uses. */
+const reading = new WeakMap<Image, Promise<unknown>>()
+/** One after the other. Gives the reason when a file of the program was missing for one of them. */
 async function readImages(list: Iterable<Image>): Promise<unknown> {
-  let missing: unknown
+  let last: Promise<unknown> = Promise.resolve()
   for (const i of list) {
-    if (bitmaps.has(i.id) || lightPictures.has(i.id)) continue
-    try {
-      const light = /\.(hdr|exr)$/i.test(i.name) ? await readLight(i) : null
-      const bitmap = light ? null : await readPicture(i)
-      // Another project can be open by now, with another picture of the same number
-      if ((assets.images.get(i.id) ?? i) !== i) continue
-      if (light) lightPictures.set(i.id, light)
-      if (bitmap) {
-        bitmaps.set(i.id, bitmap)
-        // A JPEG or PNG can light the product too, if only weakly
-        if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
-      }
-    } catch (e) {
-      if (isMissing(e)) missing = e
-      sayWhy(e, `${i.name} could not be read: `)
-    }
+    last = last.then(async (missing) => (await readImage(i)) ?? missing)
+    reading.set(i, last)
   }
+  const missing = await last
   arrived.value++
   // A picture after it can be broken, and that was said in the same place
   if (missing) sayWhy(missing)
   return missing
+}
+
+async function readImage(i: Image): Promise<unknown> {
+  if (bitmaps.has(i.id) || lightPictures.has(i.id)) return
+  try {
+    const light = /\.(hdr|exr)$/i.test(i.name) ? await readLight(i) : null
+    const bitmap = light ? null : await readPicture(i)
+    // Another project can be open by now, with another picture of the same number
+    if ((assets.images.get(i.id) ?? i) !== i) return
+    if (light) lightPictures.set(i.id, light)
+    if (bitmap) {
+      bitmaps.set(i.id, bitmap)
+      // A JPEG or PNG can light the product too, if only weakly
+      if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
+    }
+  } catch (e) {
+    sayWhy(e, `${i.name} could not be read: `)
+    if (isMissing(e)) return e
+  }
 }
 
 async function readPicture(i: Image): Promise<ImageBitmap> {

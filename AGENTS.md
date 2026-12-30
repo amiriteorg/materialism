@@ -50,3 +50,9 @@ the program does and what it can't do.
 - `node scripts/look.ts folder steps.js 1280 720` opens the program, runs your steps and takes pictures.
 
 A change to the look needs a picture at 1440, 1024 and 390 points wide.
+
+## Publishing
+
+Merging to `main` publishes. Cloudflare builds `main` with `npm run build` and puts it on materialism.app and www.materialism.app,
+in about a minute. So both big tests come before the merge, and a look at the live page after it: the page then loads another
+`assets/index-….js`. A pull request is only built, not published. `wrangler.jsonc` has the addresses.

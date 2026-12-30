@@ -3,7 +3,7 @@ import type { Project } from '../core/types.ts'
 import { chipShapes } from '../view/chip.ts'
 import { Stage } from '../view/stage.ts'
 import type { PictureJob } from '../view/stage.ts'
-import { shelf } from './store.ts'
+import { fetched, shelf } from './store.ts'
 
 let stage: Promise<Stage> | null = null
 let last: Promise<unknown> = Promise.resolve()
@@ -11,7 +11,8 @@ let last: Promise<unknown> = Promise.resolve()
 async function open(): Promise<Stage> {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 64
-  const s = new Stage(canvas, { ...shelf, shape: (id) => chipShapes.get(id) ?? shelf.shape(id) })
+  // It doesn't wait for the pictures of the project, because another one can be open before they are there
+  const s = new Stage(canvas, { ...shelf, ready: fetched, shape: (id) => chipShapes.get(id) ?? shelf.shape(id) })
   s.keepsGoing = false
   await s.engine.init()
   return s

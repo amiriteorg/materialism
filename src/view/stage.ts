@@ -50,8 +50,8 @@ interface Pieces {
 export interface Library extends Pictures {
   shape(id: string): Shape | undefined
   lightPicture(id: string): LightPicture | undefined
-  /** Waits for the pictures that were asked for and are not there yet. */
-  ready(): Promise<void>
+  /** Waits for the pictures of this project and of its materials that are not there yet. */
+  ready(p: Project): Promise<void>
 }
 
 /** What is shown on top of the project for a moment, without being part of it. */
@@ -743,8 +743,8 @@ export class Stage {
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
         if (job.gathers && !inPieces) render.caustics = gathering(project)
-        // A photographed material that nothing has shown yet is only fetched now
-        await this.library.ready()
+        // A photographed material that nothing has shown yet is only fetched now, and the project may have been opened a moment ago
+        await orStopped(this.library.ready(project), job.signal)
         put()
         this.engine.update()
         await this.patterns(render, job.signal)
@@ -818,6 +818,16 @@ export class Stage {
     this.loop.dispose()
     this.engine.dispose()
   }
+}
+
+/** Waits for something that can take long, but not after Stop. */
+function orStopped<T>(job: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return job
+  return new Promise((yes, no) => {
+    const stop = (): void => no(signal.reason)
+    signal.addEventListener('abort', stop, { once: true })
+    void job.then(yes, no).finally(() => signal.removeEventListener('abort', stop))
+  })
 }
 
 /**
