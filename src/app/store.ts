@@ -390,27 +390,23 @@ async function readLight(i: Image): Promise<LightPicture> {
   return { width: read.width, height: read.height, data }
 }
 
-let switches = 0
+/** Each project that somebody asks for has a number. The highest one that has come is open, also when an earlier one takes longer. */
+let wanted = 0
+let current = 0
 /** Tells whether the project is still the one that was open when this was called. What is read slowly was meant for that one. */
 function here(): () => boolean {
-  const which = switches
-  return () => which === switches
+  const which = current
+  return () => which === current
 }
 const notHere = (files: File[]): string => `${files.map((f) => f.name).join(', ')} ${files.length === 1 ? 'was' : 'were'} not opened, because another project is open now.`
 
 export async function addImage(file: File): Promise<string> {
   const still = here()
   const image: Image = { id: newId('i'), name: file.name, type: file.type || 'application/octet-stream', bytes: new Uint8Array(await file.arrayBuffer()) }
-  assets.images.set(image.id, image)
   const missing = await readImages([image])
-  if (!still()) {
-    assets.images.delete(image.id)
-    throw new Error(notHere([file]))
-  }
-  if (!bitmaps.has(image.id) && !lightPictures.has(image.id)) {
-    assets.images.delete(image.id)
-    throw missing ?? new Error(`${file.name} is not a picture that a browser can read.`)
-  }
+  if (!still()) throw new Error(notHere([file]))
+  if (!bitmaps.has(image.id) && !lightPictures.has(image.id)) throw missing ?? new Error(`${file.name} is not a picture that a browser can read.`)
+  assets.images.set(image.id, image)
   return image.id
 }
 
@@ -436,7 +432,9 @@ export async function openFiles(files: File[]): Promise<void> {
       const known = sample.value ? undefined : project.value.files.find((f) => f.name === file.name)
       const before = note.value
       if (!(known ? await updateModel(known.id, file, beside) : await addModel(file, beside))) {
-        if (!still()) say(notHere(models.slice(i)), true)
+        // When a part of the program is missing, that is what has to be said
+        const said = note.value !== before && note.value?.bad && note.value.action
+        if (!still() && !said) say(notHere(models.slice(i)), true)
         return
       }
       if (note.value !== before && note.value?.bad && !wrong?.action) wrong = note.value
@@ -462,15 +460,19 @@ async function addModel(file: File, beside: Map<string, File>): Promise<boolean>
   const still = here()
   const opened = await working(`Opening ${file.name}`, () => openModel(file, { beside }))
   // By now somebody may have changed the sample, or what the browser had kept has come back
+  if (opened && sample.value && late() && !(await mayLeave())) return false
+  // While that was asked, another project may have come
+  if (!still() && !sample.value) return false
   if (!opened) return true
-  if (sample.value ? late() && !(await mayLeave()) : !still()) return false
   await working(`Opening ${file.name}`, async () => {
     const first = Object.keys(project.value.parts).length === 0 || sample.value
     // Somebody may have hung lamps before there was a product, or opened a project that has only a light
     const untouched = sample.value || edit.lightOf(project.value) === given
     if (sample.value) reset(edit.newProject(), noAssets())
+    const before = history.canUndo
     take(opened)
-    change(edit.addFile(project.value, opened.file, opened.parts, opened.tree, opened.materials))
+    const step = first ? 'a first model' : null
+    change(edit.addFile(project.value, opened.file, opened.parts, opened.tree, opened.materials), step)
     sample.value = false
     if (first) {
       frameAll()
@@ -481,7 +483,9 @@ async function addModel(file: File, beside: Map<string, File>): Promise<boolean>
         given = firstLight(brightnessOf(seen) ?? 0)
         p = edit.useLight(p, given)
       }
-      history.reset(p)
+      // There is nothing to take back in front of a first model, unless somebody has removed the one before
+      before ? history.push(p, step) : history.reset(p)
+      rest()
       show(p)
       greeting.value = {}
     }
@@ -604,25 +608,28 @@ async function ask(): Promise<boolean> {
 }
 
 export async function openOwn(file: File): Promise<void> {
+  const turn = ++wanted
   if (!(await mayLeave())) return
   const late = watch()
   const opened = await working(`Opening ${file.name}`, async () => openProject(new Uint8Array(await file.arrayBuffer())))
   // By now somebody may have made something, or what the browser had kept has come back
-  if (!opened || (late() && !(await mayLeave()))) return
+  if (!opened || (turn > current && late() && !(await mayLeave()))) return
+  if (turn < current) return say(notHere([file]), true)
+  current = turn
   sample.value = false
   came = null
-  switches++
   reset(opened.project, opened.assets)
   filed = edits
 }
 
 export async function startNew(): Promise<void> {
+  const turn = ++wanted
   if (!(await mayLeave())) return
+  current = turn
   sample.value = false
   const p = edit.newProject()
   given = edit.lightOf(p)
   came = p
-  switches++
   reset(p, noAssets())
   filed = edits
 }
@@ -634,6 +641,7 @@ function watch(): () => boolean {
 }
 
 export async function openSample(begun?: () => boolean): Promise<void> {
+  const turn = begun ? 0 : ++wanted
   if (!(await mayLeave(begun))) return
   // Over nothing it can be there at once. Over another project it has to wait until that one is gone
   if (Object.keys(project.value.parts).length === 0) poster.value = 'loading'
@@ -654,7 +662,7 @@ export async function openSample(begun?: () => boolean): Promise<void> {
     const { project: p, assets: a } = found
     came = p
     // The one that comes by itself is no other project: nothing was open before
-    if (!begun) switches++
+    if (!begun) current = turn
     reset(p, a)
     filed = atFirst = edits
     sample.value = true
@@ -1009,17 +1017,19 @@ export async function readPlain(): Promise<void> {
 }
 
 const withThumb = (p: Project, id: string, thumb: string | undefined): Project => (thumb ? { ...p, shots: p.shots.map((s) => (s.id === id ? { ...s, thumb } : s)) } : p)
+const NO_VIEW = 'The view was not kept, because another project is open now.'
 export async function addShot(): Promise<void> {
   const still = here()
   const thumb = await thumbnail()
-  if (!still()) return
+  if (!still()) return say(NO_VIEW, true)
   const p = edit.addShot(project.value)
   change(withThumb(p, p.shot!, thumb))
 }
 export async function updateShot(id: string): Promise<void> {
   const still = here()
   const thumb = await thumbnail()
-  if (still()) change(withThumb(edit.updateShot(project.value, id), id, thumb))
+  if (!still()) return say(NO_VIEW, true)
+  change(withThumb(edit.updateShot(project.value, id), id, thumb))
 }
 export function openShot(id: string): void {
   if (!mayMove()) return
