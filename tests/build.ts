@@ -319,7 +319,9 @@ try {
       await plain.goto(`http://127.0.0.1:${port}/`)
       await drawn()
       assert.ok(asked > 0, 'the file was asked for')
-      // The sample has no pattern, so nothing is missing in it, and it can be saved
+      // The sample has no pattern, so nothing is missing in it, and it can be saved. A message goes by itself after 12 seconds
+      await plain.waitForTimeout(2000)
+      assert.equal(await plain.locator('.note').count(), 0)
       const [first] = await Promise.all([plain.waitForEvent('download', { timeout: 120000 }), save()])
       assert.match(first.suggestedFilename(), /\.png$/)
       assert.equal(await plain.locator('.note[data-bad]').count(), 0)
