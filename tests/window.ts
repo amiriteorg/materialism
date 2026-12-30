@@ -2638,16 +2638,18 @@ const jobs: [string, () => Promise<void>][] = [
       await answer(first, "Don't save")
       await first.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 15000 })
       assert.deepEqual(await quicker('Just open', 'Quickest', false), [['Just open', []], ...rest(1), ['Quickest', []]])
-      // And when the browser can't write in just that moment, the new project is kept all the same
-      const kept = await quicker('Before', 'Kept all the same', false, `const { transaction } = IDBDatabase.prototype
-        IDBDatabase.prototype.transaction = function (stores, mode) {
-          if (mode !== 'readwrite' || stores.join() !== 'projects') return transaction.apply(this, arguments)
-          IDBDatabase.prototype.transaction = transaction
-          window.failed = true
-          throw new DOMException('No room', 'QuotaExceededError')
-        }`)
-      assert.equal(await first.evaluate('window.failed'), true)
-      assert.ok(kept.some(([name]) => name === 'Kept all the same'), kept.join())
+      // And when the browser can't read or write in just that moment, the new project is kept all the same
+      for (const mode of ['readwrite', 'readonly']) {
+        const kept = await quicker('Before', `Kept after ${mode}`, false, `const { transaction } = IDBDatabase.prototype
+          IDBDatabase.prototype.transaction = function (stores, mode) {
+            if (mode !== '${mode}' || stores.join() !== 'projects') return transaction.apply(this, arguments)
+            IDBDatabase.prototype.transaction = transaction
+            window.failed = true
+            throw new DOMException('Not now', 'UnknownError')
+          }`)
+        assert.equal(await first.evaluate('window.failed'), true)
+        assert.ok(kept.some(([name]) => name === `Kept after ${mode}`), kept.join())
+      }
       await fresh.close()
       // A browser that gives no locks: the program starts, and says that it can't keep the project
       const none = await page.context().newPage()
