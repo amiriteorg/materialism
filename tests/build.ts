@@ -110,6 +110,27 @@ if (kind === 'phone') {
     it.getExtension = function (this: WebGL2RenderingContext, name: string) {
       return name === 'EXT_float_blend' || name === 'OES_texture_float_linear' ? null : (getExtension as (name: string) => unknown).call(this, name)
     } as typeof getExtension
+    // How large each texture is, to see what is read from beyond the edge
+    const sizes = new WeakMap<WebGLTexture, [number, number]>()
+    const { texStorage2D, texImage2D, copyTexSubImage2D } = it
+    const note = (gl: WebGL2RenderingContext, target: number, w: number, h: number): void => {
+      const texture = target === gl.TEXTURE_2D && (gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null)
+      if (texture) sizes.set(texture, [w, h])
+    }
+    it.texStorage2D = function (this: WebGL2RenderingContext, ...a) {
+      note(this, a[0], a[3], a[4])
+      return texStorage2D.apply(this, a)
+    }
+    it.texImage2D = function (this: WebGL2RenderingContext, ...a: unknown[]) {
+      if (a.length > 6) note(this, a[0] as number, a[3] as number, a[4] as number)
+      ;(texImage2D as (...a: unknown[]) => void).apply(this, a)
+    } as typeof texImage2D
+    it.copyTexSubImage2D = function (this: WebGL2RenderingContext, ...a) {
+      const from = this.getFramebufferAttachmentParameter(this.READ_FRAMEBUFFER, this.COLOR_ATTACHMENT0, this.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) as WebGLTexture | null
+      const [w, h] = (from && sizes.get(from)) ?? [Infinity, Infinity]
+      if (a[4] + a[6] > w || a[5] + a[7] > h) console.error(`a piece of ${a[6]} x ${a[7]} was copied from a picture of ${w} x ${h}`)
+      return copyTexSubImage2D.apply(this, a)
+    }
     let draws = 0
     it.drawArrays = function (...a) {
       // Asking takes time, so later only now and then

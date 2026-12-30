@@ -430,7 +430,9 @@ export class WebGLFullQuadPass {
     _alone;
     _addAlone(inputs, options) {
         const renderer = this._renderer, { gl } = renderer;
-        const { x, y, width, height } = options.scissor || { x: 0, y: 0, width: this._width, height: this._height };
+        const { x, y, ...piece } = options.scissor || { x: 0, y: 0, width: this._width, height: this._height };
+        // A small picture gets pieces larger than itself, and a copy of one would take hundreds of megabytes
+        const width = Math.min(piece.width, this._width - x), height = Math.min(piece.height, this._height - y);
         const params = this._outputParams;
         this._alone ??= { drawn: {}, before: new Texture2D({ type: constants.FLOAT }), sum: new WebGLFullQuadPass('sum', renderer, { shader: sumFragment }) };
         const { drawn, before, sum } = this._alone;
@@ -444,6 +446,7 @@ export class WebGLFullQuadPass {
                 gl.clear(gl.COLOR_BUFFER_BIT);
             }
         }
+        if (width <= 0 || height <= 0) return true;
         this._outputTextures = drawn;
         this._outputParams = Object.fromEntries(this._outputs.map((name) => [name, { ...params[name], type: constants.HALF_FLOAT }]));
         try {
@@ -465,7 +468,7 @@ export class WebGLFullQuadPass {
         return true;
     }`],
       ['createPass(inputs, explicitOutputs, options = {}) {', `createPass(inputs, explicitOutputs, options = {}) {
-        if (options.adds && !this._renderer.gl.getExtension('EXT_float_blend')) return this._addAlone(inputs, options);`],
+        if (options.adds && !this._renderer.gl.getExtension('EXT_float_blend') && !this._renderer.gl.isContextLost()) return this._addAlone(inputs, options);`],
       ['dispose() {\n        const gl = this._renderer.gl;', `dispose() {
         const gl = this._renderer.gl;
         if (this._alone) {
