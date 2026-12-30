@@ -874,6 +874,8 @@ export class Stage {
   keepsGoing = true
 
   dispose(): void {
+    // A trial of the lamps that is still running would start it again at its end
+    this.keepsGoing = false
     clearTimeout(this.waiting)
     clearTimeout(this.resting)
     this.loop.dispose()

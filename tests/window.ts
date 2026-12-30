@@ -1476,75 +1476,75 @@ const jobs: [string, () => Promise<void>][] = [
   [
     'few samples: small things behind glass are there at once, no line where the floor ends, and the graphics chip may rest',
     async () => {
-      // Fine grey lines on a white plate, as on the scale of a dial, and a sheet of clear glass before them
-      const parts: [string, number[], number[]][] = [['Plate', [-60, 0, -8], [60, 80, -6]], ...Array.from({ length: 25 }, (_, i): [string, number[], number[]] => [`Line ${i + 1}`, [-48.25 + i * 4, 10, -6], [-47.75 + i * 4, 70, -5.9]]), ['Window', [-60, 0, 0], [60, 80, 3]]]
-      const obj = parts.map(([name, a, b], n) => `o ${name}\n${[a, b].flatMap(([x]) => [a, b].flatMap(([, y]) => [a, b].map(([, , z]) => `v ${x} ${y} ${z}`))).join('\n')}\n${['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f.split(' ').map((i) => Number(i) + n * 8).join(' ')}`).join('\n')}\n`).join('')
-      await menu('New project')
-      await openFiles([text('scale.obj', obj)])
-      await page.waitForFunction(() => /27/.test(document.querySelector('.tree header .count')?.textContent ?? ''), undefined, { timeout: 30000 })
-      await store(`return Promise.all([import('/src/core/project.ts'), import('/src/core/materials.ts')]).then(([e, m]) => {
-        let p = s.project.value
-        const of = (x) => Object.values(p.parts).filter((y) => y.name.startsWith(x)).map((y) => y.id)
-        for (const [name, id] of [['Plate', 'plastic-white'], ['Line', 'plastic-grey'], ['Window', 'glass-clear']]) p = e.assignPreset(p, of(name), m.preset(id))
-        const [x, y] = s.bounds.value.max.map((v, i) => (v + s.bounds.value.min[i]) / 2)
-        s.change({ ...p, camera: { ...p.camera, position: [x, y, 400], target: [x, y, 0], lens: 85 } })
-      })`)
-      const take = async (samples: number): Promise<Buffer> => Buffer.from(await within(120, store<string>(`return s.theStage().take(s.project.value, { width: 900, height: 600, samples: ${samples}, transparent: false, type: 'image/png' }).then((b) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.readAsDataURL(b) }))`)), 'base64')
-      const [few, many] = [await take(2), await take(200)]
-      writeFileSync(join(folder, '12-behind-glass-2.png'), few)
-      writeFileSync(join(folder, '12-behind-glass-200.png'), many)
-      const like = alike(await strips(few), await strips(many))
-      console.log(`    the lines behind the glass at 2 samples and at 200: ${like.toFixed(2)} alike`)
-      assert.ok(like > 0.92, 'the lines behind the glass are smeared')
-
-      // While the product is turned there is only the quick picture. Seen from low, the end of the floor is in it
-      await sampleAgain()
-      await page.waitForFunction(() => !document.querySelector('.poster'), undefined, { timeout: 60000 })
-      const [line, quick] = await store<[number, string]>(`
-        const st = s.theStage(), { loop } = st, { select } = loop, most = loop.preview.maxSamples
-        const { project } = s.shown.value, { camera } = project, d = Math.hypot(...camera.position.map((v, i) => v - camera.target[i]))
-        loop.select = () => 'preview'
-        loop.preview.maxSamples = 1
-        return (async () => {
-          let [worst, seen] = [-1, null]
-          // Where that end falls between two rows of points it hardly shows, so from several heights
-          for (let up = 0.05; up < 0.14; up += 0.0093) {
-            st.show({ ...project, camera: { ...camera, position: [camera.target[0], camera.target[1] + d * up, camera.target[2] + d] } }, {})
-            await new Promise((ok) => setTimeout(ok, 500))
-            await new Promise(requestAnimationFrame)
-            const c = document.querySelector('canvas'), copy = new OffscreenCanvas(c.width, c.height), g = copy.getContext('2d')
-            g.drawImage(c, 0, 0)
-            const w = Math.round(c.width * 0.12), px = g.getImageData(0, 0, w, c.height).data
-            const rows = Array.from({ length: c.height }, (_, y) => { let t = 0; for (let i = 0; i < w; i++) t += px[(y * w + i) * 4 + 1] / w; return t })
-            const line = Math.max(...rows.slice(4, -4).map((v, i) => Math.abs(v - (rows[i] + rows[i + 8]) / 2)))
-            if (line > worst) [worst, seen] = [line, copy]
-          }
-          Object.assign(loop, { select })
-          loop.preview.maxSamples = most
-          st.show(project, {})
-          const file = new FileReader()
-          return [worst, await seen.convertToBlob().then((b) => new Promise((ok) => { file.onload = () => ok(file.result.split(',')[1]); file.readAsDataURL(b) }))]
-        })()`)
-      writeFileSync(join(folder, '12-quick-from-low.png'), Buffer.from(quick, 'base64'))
-      console.log(`    the strongest line across the backdrop is ${line.toFixed(1)} of 255`)
-      assert.ok(line < 2, 'there is a line where the floor ends')
-
-      // The large picture doesn't come after a single sample, when it is worse than the quick one
-      await settle(40)
-      const first = await store<{ samples: number; ms: number }>(`
-        const { loop } = s.theStage(), { camera } = s.project.value, frame = () => new Promise(requestAnimationFrame)
-        return (async () => {
-          for (let i = 1; i <= 12; i++) { s.change({ ...s.project.value, camera: { ...camera, position: camera.position.map((v) => v * (1 + i / 600)) } }); await frame() }
-          const from = performance.now()
-          if (loop.status !== 'previewing') throw new Error('There was no quick picture')
-          while (loop.status === 'previewing' || loop.changing) { if (performance.now() - from > 20000) throw new Error('The large picture never came'); await frame() }
-          return { samples: loop.final.samples, ms: performance.now() - from }
-        })()`)
-      console.log(`    after a move the large picture came with ${first.samples} samples, after ${first.ms.toFixed(0)} ms`)
-      assert.ok(first.samples >= 8 || first.ms >= 700, 'the large picture came too early')
-      await button('Undo').click()
-
       try {
+        // Fine grey lines on a white plate, as on the scale of a dial, and a sheet of clear glass before them
+        const parts: [string, number[], number[]][] = [['Plate', [-60, 0, -8], [60, 80, -6]], ...Array.from({ length: 25 }, (_, i): [string, number[], number[]] => [`Line ${i + 1}`, [-48.25 + i * 4, 10, -6], [-47.75 + i * 4, 70, -5.9]]), ['Window', [-60, 0, 0], [60, 80, 3]]]
+        const obj = parts.map(([name, a, b], n) => `o ${name}\n${[a, b].flatMap(([x]) => [a, b].flatMap(([, y]) => [a, b].map(([, , z]) => `v ${x} ${y} ${z}`))).join('\n')}\n${['1 2 4 3', '5 7 8 6', '1 5 6 2', '3 4 8 7', '1 3 7 5', '2 6 8 4'].map((f) => `f ${f.split(' ').map((i) => Number(i) + n * 8).join(' ')}`).join('\n')}\n`).join('')
+        await menu('New project')
+        await openFiles([text('scale.obj', obj)])
+        await page.waitForFunction(() => /27/.test(document.querySelector('.tree header .count')?.textContent ?? ''), undefined, { timeout: 30000 })
+        await store(`return Promise.all([import('/src/core/project.ts'), import('/src/core/materials.ts')]).then(([e, m]) => {
+          let p = s.project.value
+          const of = (x) => Object.values(p.parts).filter((y) => y.name.startsWith(x)).map((y) => y.id)
+          for (const [name, id] of [['Plate', 'plastic-white'], ['Line', 'plastic-grey'], ['Window', 'glass-clear']]) p = e.assignPreset(p, of(name), m.preset(id))
+          const [x, y] = s.bounds.value.max.map((v, i) => (v + s.bounds.value.min[i]) / 2)
+          s.change({ ...p, camera: { ...p.camera, position: [x, y, 400], target: [x, y, 0], lens: 85 } })
+        })`)
+        const take = async (samples: number): Promise<Buffer> => Buffer.from(await within(120, store<string>(`return s.theStage().take(s.project.value, { width: 900, height: 600, samples: ${samples}, transparent: false, type: 'image/png' }).then((b) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.readAsDataURL(b) }))`)), 'base64')
+        const [few, many] = [await take(2), await take(200)]
+        writeFileSync(join(folder, '12-behind-glass-2.png'), few)
+        writeFileSync(join(folder, '12-behind-glass-200.png'), many)
+        const like = alike(await strips(few), await strips(many))
+        console.log(`    the lines behind the glass at 2 samples and at 200: ${like.toFixed(2)} alike`)
+        assert.ok(like > 0.92, 'the lines behind the glass are smeared')
+
+        // While the product is turned there is only the quick picture. Seen from low, the end of the floor is in it
+        await sampleAgain()
+        await page.waitForFunction(() => !document.querySelector('.poster'), undefined, { timeout: 60000 })
+        const [line, quick] = await store<[number, string]>(`
+          const st = s.theStage(), { loop } = st, { select } = loop, most = loop.preview.maxSamples
+          const { project } = s.shown.value, { camera } = project, d = Math.hypot(...camera.position.map((v, i) => v - camera.target[i]))
+          loop.select = () => 'preview'
+          loop.preview.maxSamples = 1
+          return (async () => {
+            let [worst, seen] = [-1, null]
+            // Where that end falls between two rows of points it hardly shows, so from several heights
+            for (let up = 0.05; up < 0.14; up += 0.0093) {
+              st.show({ ...project, camera: { ...camera, position: [camera.target[0], camera.target[1] + d * up, camera.target[2] + d] } }, {})
+              await new Promise((ok) => setTimeout(ok, 500))
+              await new Promise(requestAnimationFrame)
+              const c = document.querySelector('canvas'), copy = new OffscreenCanvas(c.width, c.height), g = copy.getContext('2d')
+              g.drawImage(c, 0, 0)
+              const w = Math.round(c.width * 0.12), px = g.getImageData(0, 0, w, c.height).data
+              const rows = Array.from({ length: c.height }, (_, y) => { let t = 0; for (let i = 0; i < w; i++) t += px[(y * w + i) * 4 + 1] / w; return t })
+              const line = Math.max(...rows.slice(4, -4).map((v, i) => Math.abs(v - (rows[i] + rows[i + 8]) / 2)))
+              if (line > worst) [worst, seen] = [line, copy]
+            }
+            Object.assign(loop, { select })
+            loop.preview.maxSamples = most
+            st.show(project, {})
+            const file = new FileReader()
+            return [worst, await seen.convertToBlob().then((b) => new Promise((ok) => { file.onload = () => ok(file.result.split(',')[1]); file.readAsDataURL(b) }))]
+          })()`)
+        writeFileSync(join(folder, '12-quick-from-low.png'), Buffer.from(quick, 'base64'))
+        console.log(`    the strongest line across the backdrop is ${line.toFixed(1)} of 255`)
+        assert.ok(line < 2, 'there is a line where the floor ends')
+
+        // The large picture doesn't come after a single sample, when it is worse than the quick one
+        await settle(40)
+        const first = await store<{ samples: number; ms: number }>(`
+          const { loop } = s.theStage(), { camera } = s.project.value, frame = () => new Promise(requestAnimationFrame)
+          return (async () => {
+            for (let i = 1; i <= 12; i++) { s.change({ ...s.project.value, camera: { ...camera, position: camera.position.map((v) => v * (1 + i / 600)) } }); await frame() }
+            const from = performance.now()
+            if (loop.status !== 'previewing') throw new Error('There was no quick picture')
+            while (loop.status === 'previewing' || loop.changing) { if (performance.now() - from > 20000) throw new Error('The large picture never came'); await frame() }
+            return { samples: loop.final.samples, ms: performance.now() - from }
+          })()`)
+        console.log(`    after a move the large picture came with ${first.samples} samples, after ${first.ms.toFixed(0)} ms`)
+        assert.ok(first.samples >= 8 || first.ms >= 700, 'the large picture came too early')
+        await button('Undo').click()
+
         // A graphics chip that went slow gets a moment with nothing to do. When that is decided is in rest.test.ts
         await store(`return import('/src/core/rest.ts').then(({ Rests }) => {
           window.restAt = Infinity
