@@ -15,7 +15,7 @@ import { depthOf } from './help.ts'
 import type { Label, Node, Project } from '../src/core/types.ts'
 import { arrange } from '../src/io/cad.ts'
 import type { Occt } from '../src/io/cad.ts'
-import { noAssets, openProject, readShape, saveProject, writeShape } from '../src/io/file.ts'
+import { noAssets, openProject, readShape, saveProject, writeShape, isProject } from '../src/io/file.ts'
 import type { Assets } from '../src/io/file.ts'
 import { writeMp4 } from '../src/io/mp4.ts'
 import { crc32, mmFor, pixelsFor, withDpi } from '../src/io/png.ts'
@@ -500,4 +500,9 @@ test('a page that visitors turn asks no other address for anything', () => {
   assert.doesNotMatch(page, /\b(src|href)=/)
   // One look needs no buttons
   assert.doesNotMatch(page, /<button/)
+})
+
+test('a project is known by its name, also when a phone has changed it', () => {
+  for (const name of ['Lamp.materialism', 'Lamp.materialism.zip', 'Lamp.materialism-2.zip', 'Lamp.materialism (1)', 'my.lamp.Materialism']) assert.ok(isProject(name), name)
+  for (const name of ['Lamp.zip', 'materialism.zip', 'Lamp.materialism.step', 'materialism', 'Lamp.glb']) assert.ok(!isProject(name), name)
 })

@@ -21,6 +21,8 @@ export interface Assets {
 
 export const noAssets = (): Assets => ({ shapes: new Map(), images: new Map() })
 export const ENDING = '.materialism'
+/** Phones add .zip to it, and a number when there is already one with that name. */
+export const isProject = (name: string): boolean => /\.materialism[^.]*(\.zip)?$/i.test(name)
 
 export function usedShapes(p: Project): Set<string> {
   return new Set(Object.values(p.parts).map((part) => part.shape))

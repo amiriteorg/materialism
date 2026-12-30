@@ -1088,8 +1088,18 @@ const jobs: [string, () => Promise<void>][] = [
       const deep = await seen()
       await shot('14-deep')
       assert.ok((await measure(deep, await around(await find('Strap'), 0.03), flat)).change > 0.5, 'real depth has to be seen')
+      const type = page.evaluate(() => new Promise<string>((tell) => {
+        const { createObjectURL } = URL
+        URL.createObjectURL = (x) => {
+          if (x instanceof Blob && !x.type.startsWith('image/')) tell(x.type)
+          return createObjectURL.call(URL, x)
+        }
+      }))
       const kept = await saveProject()
-      await openFiles([{ name: kept.name, mimeType: 'application/zip', buffer: kept.bytes }])
+      assert.equal(kept.name, 'Table radio.materialism')
+      assert.equal(await type, 'application/octet-stream', 'an iPhone adds .zip to the name of a zip')
+      // One that an iPhone has saved before
+      await openFiles([{ name: `${kept.name}.zip`, mimeType: 'application/zip', buffer: kept.bytes }])
       await settle(80)
       assert.equal(await materialOf('Case'), 'Oak veneer, oiled')
       assert.ok((await measure(await seen(), undefined, deep)).change < 1, 'the project looks the same after it was opened again')

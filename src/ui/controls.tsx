@@ -8,7 +8,7 @@ import { MODELS } from '../io/open.ts'
 import { Fold } from './icons.tsx'
 
 /** Everything that can be opened: models, projects, pictures for labels and pictures of light. */
-export const ACCEPT = [...MODELS.map((m) => `.${m}`), ENDING, '.bin', '.mtl', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.hdr', '.exr'].join(',')
+export const ACCEPT = [...MODELS.map((m) => `.${m}`), ENDING, '.zip', '.bin', '.mtl', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.hdr', '.exr'].join(',')
 
 /** A group with a title. With `shut` it can be folded, and begins like that when it is true. */
 export function Section({ title, children, aside, shut }: { title: string; children: ComponentChildren; aside?: ComponentChildren; shut?: boolean }) {
