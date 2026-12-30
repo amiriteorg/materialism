@@ -224,7 +224,7 @@ function Materials() {
       {s.sample.value && (
         <section class="sample">
           <h2>This is our sample radio</h2>
-          <p>Open your own STEP, IGES, GLB or OBJ file, or drop it anywhere. It stays on this computer.</p>
+          <p>Open your own STEP, IGES, GLB or OBJ file<span class="with-mouse">, or drop it anywhere</span>. It stays on this device.</p>
           <button type="button" class="button" onClick={() => pickFile(ACCEPT, (f) => void s.openFiles(f), true)}>Open a file</button>
         </section>
       )}
@@ -232,7 +232,7 @@ function Materials() {
       {Object.keys(p.parts).length > 0 && (
         <>
           <h2>Drag a material onto a part</h2>
-          <p>Or click a part, in the picture or in the list, and then a material.</p>
+          <p>Or choose a part, in the picture or in the list, and then a material.</p>
           <button type="button" class="button" onClick={() => pickFile(PICTURES, ([f]) => void s.startLabel(f!).catch(s.sayWhy))}>
             <Plus /> Add a label or logo
           </button>

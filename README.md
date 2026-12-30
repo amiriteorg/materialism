@@ -82,8 +82,9 @@ Measured from 27 to 29 December 2026 on a MacBook Pro with an M3 Pro, in Chrome 
 | Edge 159 on Windows 11, a laptop with a GeForce RTX 5070 Ti | Every job above, with the same test. Two took too long when all ran one after the other, and passed alone. The first calculated picture takes 17 to 29 s |
 | The same laptop on its other graphics chip, a Radeon 890M | It works, but slowly: a draft of the sample radio took 13 minutes on 29 December 2026. Windows gives the browser this chip, not the faster one. To change that: Settings, System, Display, Graphics, add your browser there and choose “High performance” |
 | Windows without WebGPU | No picture after 25 minutes |
-| iPhone without WebGPU, so before iOS 26 | In the iPhone 18 Pro simulator with iOS 27, which has no WebGPU: the sample and a STEP file with 26 parts open and render, you can turn them and change materials, and it saves the project and a small picture in about a minute. With many tabs of it open, one picture failed and the next was fine. Not tried on a real iPhone |
-| Linux, tablets, Android, and iPhone with WebGPU | Not tried yet |
+| iPhone without WebGPU, so before iOS 26 | In the iPhone 18 Pro simulator with iOS 27, which has no WebGPU: the sample and a STEP file with 26 parts open and render, you can turn them and change materials, and it saves the project and a small picture in about a minute. With many tabs of it open, one picture failed and the next was fine. Not tried on a real iPhone of that age |
+| A real iPhone with WebGPU, in Chrome | The sample opens, renders and can be turned. Opening files and saving were not tried there |
+| Linux, tablets and Android | Not tried yet |
 
 ## Others who are building this
 

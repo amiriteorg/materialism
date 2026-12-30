@@ -481,6 +481,7 @@ progress::-moz-progress-bar { background: var(--orange) }
   .shot .late { display: inline-grid }
 }
 @media (pointer: coarse) {
+  .with-mouse { display: none }
   .icon { min-width: 38px; min-height: 38px }
   .slider, .select, .color, .tick { min-height: 42px }
   input[type='range'] { height: 38px }

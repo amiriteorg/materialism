@@ -23,6 +23,7 @@ import { boxOf } from '../io/shape.ts'
 import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
 import { bendNothing, glassOf } from '../core/optics.ts'
+import { REST, Rests } from '../core/rest.ts'
 import { ShiftCamera } from './lens.ts'
 import { linesAlong, linesOf } from './lines.ts'
 import { Surface, labelSurface } from './surface.ts'
@@ -166,6 +167,11 @@ export class Stage {
     Object.assign(this.loop.preview!, { bounces: 4, clamping: 40, directLightCandidates: 8 })
     new Moves(this.engine, this.loop)
     this.engine.on('devicelost', () => void (this.lost = true))
+    this.loop.on('sample', ({ samples, isFirstFrame }) => {
+      const now = performance.now()
+      if (isFirstFrame || samples <= 1) this.rests.begin(samples, now)
+      else if (this.rests.at(samples, now) && !this.taking && samples < this.loop.final.maxSamples) this.rest()
+    })
     const floorMaterial = new OpenPBRMaterial({ shadowCatcher: true, baseColor: [0.5, 0.5, 0.5], specularRoughness: 1 })
     this.floor = new Mesh(plane(), floorMaterial)
     const s = sweepSheet()
@@ -210,6 +216,7 @@ export class Stage {
   setSize(width: number, height: number, spread = { x: 1, y: 1 }): void {
     const { canvas } = this.engine.display
     if (canvas.width !== width || canvas.height !== height) this.engine.display.setSize(width, height)
+    this.wake()
     this.spread = spread
     if (!this.wanted || this.taking) return
     this.showCamera(this.wanted.project)
@@ -219,7 +226,9 @@ export class Stage {
   /** While pictures are being made this waits, so that nothing gets into them that came later. */
   show(project: Project, passing: Passing = {}): void {
     this.wanted = { project, passing }
-    if (!this.taking) this.put(project, passing)
+    if (this.taking) return
+    this.wake()
+    this.put(project, passing)
   }
 
   private put(project: Project, passing: Passing): void {
@@ -530,15 +539,16 @@ export class Stage {
     }
   }
 
-  /** New light waits, or it would be in the way. */
+  /** New light waits, or it would be in the way. While the quick picture is shown, that one changes by itself. */
   private composeAgain(): void {
-    if (this.taking || !this.keepsGoing || this.loop.final.samples === 0) return
+    if (this.taking || !this.keepsGoing || this.loop.final.samples === 0 || this.loop.status === 'previewing') return
+    this.wake()
     this.loop.stop()
     this.hold(true)
     this.engine.display.present(this.loop.final)
     clearTimeout(this.waiting)
     this.waiting = setTimeout(() => {
-      if (!this.taking) this.loop.start()
+      if (!this.taking && !this.paused) this.goOn()
       const wait = (): void => {
         this.waiting = setTimeout(() => (this.loop.final.denoising ? wait() : this.hold(false)), 60)
       }
@@ -562,6 +572,45 @@ export class Stage {
   }
 
   private blurred: Render | null = null
+
+  private readonly rests = new Rests()
+
+  private resting: ReturnType<typeof setTimeout> | undefined
+
+  /** The graphics chip gets nothing to do for a moment, see src/core/rest.ts. Any change of the scene ends that. */
+  private rest(): void {
+    if (this.taking || this.paused || !this.keepsGoing || this.resting !== undefined) return
+    this.loop.stop()
+    this.resting = setTimeout(() => this.wake(), REST)
+  }
+
+  private wake(): void {
+    if (this.resting === undefined) return
+    clearTimeout(this.resting)
+    this.resting = undefined
+    if (!this.taking) this.goOn()
+  }
+
+  /** The time until now wasn't for samples, so it says nothing about how long one takes. */
+  private goOn(): void {
+    this.rests.again(this.loop.final.samples, performance.now())
+    this.loop.start()
+  }
+
+  private paused = false
+
+  /** For work elsewhere that needs the whole graphics chip, until `resume`. */
+  pause(): void {
+    this.paused = true
+    clearTimeout(this.resting)
+    this.resting = undefined
+    this.loop.stop()
+  }
+
+  resume(): void {
+    this.paused = false
+    if (!this.taking && this.keepsGoing) this.goOn()
+  }
 
   private waiting: ReturnType<typeof setTimeout> | undefined
 
@@ -721,6 +770,7 @@ export class Stage {
     if (this.taking) throw new Error('Another picture is being made.')
     this.taking = true
     this.lost = false
+    this.wake()
     this.loop.stop()
     const { canvas } = this.engine.display
     let render: Render | undefined
@@ -733,6 +783,7 @@ export class Stage {
       this.pictureWidth = 2048
       this.around = job.around ?? 1
       await this.denoise(render, 'converged')
+      const rests = new Rests()
       for (let i = 0; i < count; i++) {
         job.signal?.throwIfAborted()
         if (inPieces) {
@@ -748,7 +799,16 @@ export class Stage {
         put()
         this.engine.update()
         await this.patterns(render, job.signal)
+        rests.again(0, performance.now())
+        const longer: { rest(samples: number): Promise<void> } = {
+          rest: async (done) => {
+            if (!rests.at(done, performance.now())) return
+            await orStopped(new Promise((r) => setTimeout(r, REST)), job.signal)
+            rests.again(done, performance.now())
+          },
+        }
         await render.converge({
+          ...longer,
           samples,
           // A large picture on a slow computer takes as long as it takes
           timeoutMs: Infinity,
@@ -774,7 +834,7 @@ export class Stage {
         // A quick picture that was still being made would go on, and show what was only for the saved picture
         this.engine.update()
       }
-      if (this.keepsGoing) this.loop.start()
+      if (this.keepsGoing && !this.paused) this.goOn()
     }
   }
 
@@ -814,7 +874,10 @@ export class Stage {
   keepsGoing = true
 
   dispose(): void {
+    // A trial of the lamps that is still running would start it again at its end
+    this.keepsGoing = false
     clearTimeout(this.waiting)
+    clearTimeout(this.resting)
     this.loop.dispose()
     this.engine.dispose()
   }
@@ -825,6 +888,7 @@ function orStopped<T>(job: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return job
   return new Promise((yes, no) => {
     const stop = (): void => no(signal.reason)
+    if (signal.aborted) stop()
     signal.addEventListener('abort', stop, { once: true })
     void job.then(yes, no).finally(() => signal.removeEventListener('abort', stop))
   })
