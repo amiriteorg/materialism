@@ -2601,7 +2601,7 @@ const jobs: [string, () => Promise<void>][] = [
           }
         }
       }))
-      const twelve = (held: boolean): Promise<void> => others.evaluate((held) => new Promise<void>((done) => {
+      const twelve = (held: boolean): Promise<void> => others.evaluate(([held, ahead]) => new Promise<void>((done) => {
         const open = indexedDB.open('materialism')
         open.onsuccess = () => {
           const t = open.result.transaction(['projects'], 'readwrite')
@@ -2609,13 +2609,13 @@ const jobs: [string, () => Promise<void>][] = [
           all.onsuccess = () => {
             for (let i = 0; i < 12; i++) {
               const id = `p-other-${i}`
-              t.objectStore('projects').put({ ...all.result[0], id, project: { ...all.result[0].project, name: `Other ${i}` }, large: [], at: Date.now() + i }, id)
+              t.objectStore('projects').put({ ...all.result[0], id, project: { ...all.result[0].project, name: `Other ${i}` }, large: [], at: Date.now() + ahead + i }, id)
               if (held) void navigator.locks.request(`materialism ${id}`, () => new Promise(() => {}))
             }
           }
           t.oncomplete = () => (open.result.close(), done())
         }
-      }), held)
+      }), [held, held ? 0 : 3_600_000] as const)
       /** This tab lets go of its project, because somebody is quicker than the browser. */
       const quicker = async (before: string, now: string, held: boolean, trouble = ''): Promise<[string, string[]][]> => {
         await first.evaluate(`import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: '${before}' }))`)
@@ -2632,7 +2632,8 @@ const jobs: [string, () => Promise<void>][] = [
       }
       const rest = (from: number): [string, string[]][] => Array.from({ length: 12 - from }, (_, i) => [`Other ${i + from}`, []])
       assert.deepEqual(await quicker('Let go of', 'Quicker', true), [['Let go of', []], ...rest(0), ['Quicker', []]])
-      // The same when those twelve tabs are closed: then the oldest ones go, and not the one that was open until now
+      // The same when those twelve tabs are closed: then the oldest ones go, and not the one that was open until now.
+      // Their dates are an hour ahead, as if the clock of the computer had been set back since
       await others.reload()
       await first.evaluate(`import('/src/app/store.ts').then(async (s) => void s.openFiles([new File([${own}], 'own.materialism')]))`)
       await answer(first, "Don't save")
