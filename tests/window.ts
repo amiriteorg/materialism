@@ -2666,11 +2666,20 @@ const jobs: [string, () => Promise<void>][] = [
       await seventh.goto(page.url())
       await seventh.waitForFunction(() => 'asked' in window, undefined, { timeout: 60000 })
       const from = await seventh.evaluate(() => performance.timeOrigin)
-      await seventh.evaluate("import('/src/app/store.ts').then((s) => { s.change({ ...s.project.value, name: 'Quick' }); void s.loadAgain(); s.saving.value = true })")
-      // But not over a picture that somebody has begun while they were waiting
-      await seventh.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 20000 })
-      assert.equal(await seventh.evaluate(() => performance.timeOrigin), from)
-      await seventh.evaluate("import('/src/app/store.ts').then((s) => void (s.saving.value = false))")
+      // But not over a picture that somebody has begun while they were waiting, also when another one was being made before
+      for (const before of [false, true]) {
+        await seventh.evaluate(`import('/src/app/store.ts').then((s) => {
+          s.note.value = null
+          s.saving.value = ${before}
+          s.change({ ...s.project.value, name: 'Quick' })
+          void s.loadAgain()
+          s.saving.value = false
+          s.saving.value = true
+        })`)
+        await seventh.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 20000 })
+        assert.equal(await seventh.evaluate(() => performance.timeOrigin), from)
+        await seventh.evaluate("import('/src/app/store.ts').then((s) => void (s.saving.value = false))")
+      }
       await seventh.locator('.note').getByRole('button', { name: 'Load again' }).click()
       await seventh.waitForFunction((from) => performance.timeOrigin > from, from, { timeout: 30000 })
       await ready(seventh)

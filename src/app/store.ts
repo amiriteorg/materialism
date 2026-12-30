@@ -780,7 +780,9 @@ async function keepNow(leaving = false): Promise<void> {
 /** Loads the page again, but not before the browser has what a person made. If it can't keep that, they have to save it to a file first. */
 export async function loadAgain(): Promise<void> {
   warned = false
-  const making = saving.value
+  // A picture that is being made already is given up with the page, but not one that somebody begins while they are waiting
+  let givenUp = saving.value
+  const stop = saving.subscribe((now) => void (givenUp &&= now))
   await working('Loading the page again', async () => {
     // It can take a moment until it is known where to keep it. If that doesn't come at all, it can't be kept
     if (changed !== written) await Promise.race([known, new Promise((r) => setTimeout(r, 10000))])
@@ -791,9 +793,9 @@ export async function loadAgain(): Promise<void> {
     }
     if (unkept()) cannotKeep()
   })
+  stop()
   if (unkept()) return
-  // Somebody has begun a picture while they were waiting, and loading the page would stop it
-  if (saving.value && !making) return say('Wait for the picture that is being made, or stop it. Then load the page again.', true, { name: 'Load again', run: () => void loadAgain() })
+  if (saving.value && !givenUp) return say('Wait for the picture that is being made, or stop it. Then load the page again.', true, { name: 'Load again', run: () => void loadAgain() })
   location.reload()
 }
 
