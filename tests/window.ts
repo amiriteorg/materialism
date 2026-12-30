@@ -2638,21 +2638,16 @@ const jobs: [string, () => Promise<void>][] = [
       await answer(first, "Don't save")
       await first.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 15000 })
       assert.deepEqual(await quicker('Just open', 'Quickest', false), [['Just open', []], ...rest(0), ['Quickest', []]])
-      // And when the browser can't read in just that moment, before or after this tab has its project, both are kept all the same
-      const notNow = `const { transaction } = IDBDatabase.prototype
+      // And when the browser can't read the former one in just that moment
+      const kept = await quicker('Not read', 'Kept', false, `const { transaction } = IDBDatabase.prototype
         IDBDatabase.prototype.transaction = function (stores, mode) {
           if (mode !== 'readonly' || stores.join() !== 'projects') return transaction.apply(this, arguments)
           IDBDatabase.prototype.transaction = transaction
           window.failed = true
           throw new DOMException('Not now', 'UnknownError')
-        }`
-      await first.addInitScript({ content: `if (sessionStorage.getItem('fails')) { sessionStorage.removeItem('fails'); ${notNow} }` })
-      for (const when of ['before', 'after']) {
-        if (when === 'before') await first.evaluate(() => sessionStorage.setItem('fails', 'yes'))
-        const kept = await quicker(`Made ${when}`, `Kept ${when}`, false, when === 'after' ? notNow : '')
-        assert.equal(await first.evaluate('window.failed'), true)
-        for (const name of ['Made', 'Kept']) assert.ok(kept.some((x) => x[0] === `${name} ${when}`), `${name}: ${kept.join()}`)
-      }
+        }`)
+      assert.equal(await first.evaluate('window.failed'), true)
+      for (const name of ['Not read', 'Kept']) assert.ok(kept.some((x) => x[0] === name), `${name}: ${kept.join()}`)
       await fresh.close()
       // A browser that gives no locks: the program starts, and says that it can't keep the project
       const none = await page.context().newPage()

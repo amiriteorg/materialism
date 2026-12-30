@@ -843,9 +843,7 @@ async function begin(): Promise<void> {
       }
     }
   } catch {
-    // Nothing can be kept here, or it can't be read any more: begin with the sample, and say so at the first change. When it
-    // was only this once, there has to be a project to keep that change in
-    tab ||= await another().catch(() => '')
+    // Nothing can be kept here, or it can't be read any more: begin with the sample, and say so at the first change
   } finally {
     claimed = true
     nowKnown()

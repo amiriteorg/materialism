@@ -101,11 +101,11 @@ let there = new Set<string>()
 let turns = 0
 
 /** A project as it is now. Until this tab had it, another one may have changed it. */
-const newest = (id: string): Promise<Kept | undefined> =>
-  run(['projects'], 'readonly', (store, done) => {
-    const r = store('projects').get(id) as IDBRequest<Kept | undefined>
+const newest = (read: Kept): Promise<Kept | undefined> =>
+  run<Kept | undefined>(['projects'], 'readonly', (store, done) => {
+    const r = store('projects').get(read.id) as IDBRequest<Kept | undefined>
     r.onsuccess = () => done(r.result)
-  })
+  }).catch(() => read)
 
 /** The project that this tab had before it was loaded again, or else the newest one that isn't open in another tab. */
 export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(name: string) => T | undefined }) | null }> {
@@ -113,12 +113,12 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
     const r = store('projects').getAll() as IDBRequest<Kept[]>
     r.onsuccess = () => done(r.result)
   })
-  const mine = sessionStorage.getItem(NAME)
+  const mine = all.find((x) => x.id === sessionStorage.getItem(NAME))
   let found: Kept | undefined
-  if (mine && all.some((x) => x.id === mine)) {
+  if (mine) {
     // The page before this one may take a moment to let go of it. A copy of the tab never will
     for (let i = 0; i < 10; i++) {
-      if (await take(mine)) {
+      if (await take(mine.id)) {
         found = await newest(mine)
         break
       }
@@ -127,7 +127,7 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
   }
   for (const x of all.sort((a, b) => b.at - a.at)) {
     if (found) break
-    if (await take(x.id)) found = await newest(x.id)
+    if (await take(x.id)) found = await newest(x)
   }
   const id = found?.id ?? newId('p')
   if (!found) await take(id)
@@ -145,12 +145,8 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
   return { id, last: { ...found, get: <T>(name: string) => large.get(name) as T | undefined } }
 }
 
-/** Gives this tab a project of its own beside the one that it had. */
+/** Gives this tab a project of its own beside the one that it has claimed. */
 export async function another(): Promise<string> {
-  // That one stays with this tab as well, until it is closed. Otherwise it could be the oldest one of a closed tab, and go.
-  // When this tab doesn't have it yet, the page before this one may take a moment to let go of it
-  const before = sessionStorage.getItem(NAME)
-  if (before) navigator.locks?.request(lockName(before), () => new Promise(() => {})).catch(() => {})
   const id = newId('p')
   await take(id)
   sessionStorage.setItem(NAME, id)
