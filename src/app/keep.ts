@@ -181,7 +181,9 @@ async function tidy(own: string): Promise<void> {
     const all = store('projects').getAll() as IDBRequest<Kept[]>
     all.onsuccess = () => {
       const others = all.result.filter((x) => x.id !== own).sort((a, b) => b.at - a.at)
-      const stay = others.filter((x, i) => busy.has(x.id) || (!x.filed && i < MOST))
+      // Those that are open in other tabs don't count
+      let closed = 0
+      const stay = others.filter((x) => busy.has(x.id) || (!x.filed && closed++ < MOST))
       for (const x of others) if (!stay.includes(x)) store('projects').delete(x.id)
       const needed = new Set(all.result.filter((x) => x.id === own || stay.includes(x)).flatMap((x) => x.large))
       const keys = store('large').getAllKeys() as IDBRequest<string[]>

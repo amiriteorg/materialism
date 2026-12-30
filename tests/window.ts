@@ -2322,23 +2322,27 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await name(copy), 'Newer')
       await copy.close()
       // Nothing is kept yet, and somebody opens a file while the program is still finding that out. The sample stays away
-      const fresh = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 900 } })
-      const first = await fresh.newPage()
-      await first.addInitScript(() => {
-        const { request } = LockManager.prototype as unknown as { request(...how: unknown[]): Promise<unknown> }
-        const soon = window.setTimeout
-        Object.assign(LockManager.prototype, {
-          async request(...how: unknown[]) {
-            Object.assign(window, { asked: true })
-            while (!('go' in window)) await new Promise((done) => setTimeout(done, 20))
-            return request.apply(this, how)
-          },
+      const firstTab = async (): Promise<Page> => {
+        const first = await (await page.context().browser()!.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+        await first.addInitScript(() => {
+          const { request } = LockManager.prototype as unknown as { request(...how: unknown[]): Promise<unknown> }
+          const soon = window.setTimeout
+          Object.assign(LockManager.prototype, {
+            async request(...how: unknown[]) {
+              Object.assign(window, { asked: true })
+              while (!('go' in window)) await new Promise((done) => setTimeout(done, 20))
+              return request.apply(this, how)
+            },
+          })
+          // What comes at once on a quick computer takes a moment on this one
+          Object.assign(window, { setTimeout: (what: () => void, ms?: number, ...more: unknown[]) => soon(what, ms ?? 1500, ...more) })
         })
-        // What comes at once on a quick computer takes a moment on this one
-        Object.assign(window, { setTimeout: (what: () => void, ms?: number, ...more: unknown[]) => soon(what, ms ?? 1500, ...more) })
-      })
-      await first.goto(page.url())
-      await first.waitForFunction(() => 'asked' in window, undefined, { timeout: 60000 })
+        await first.goto(page.url())
+        await first.waitForFunction(() => 'asked' in window, undefined, { timeout: 60000 })
+        return first
+      }
+      const first = await firstTab()
+      const fresh = first.context()
       await first.evaluate(`import('/src/app/store.ts').then(async (s) => {
         const file = new File([${own}], 'own.materialism')
         file.arrayBuffer = async () => (window.go = true, await new Promise((done) => setTimeout(done, 500)), File.prototype.arrayBuffer.call(file))
@@ -2348,12 +2352,64 @@ const jobs: [string, () => Promise<void>][] = [
       await first.waitForTimeout(2000)
       assert.equal(await first.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
       assert.ok((await first.locator('.tree .part').count()) > 5)
+      // Or somebody changes something in that moment: nobody has asked for the sample, so nobody is asked whether to save
+      const other = await firstTab()
+      await other.evaluate("import('/src/app/store.ts').then(async (s) => { await s.startNew(); window.go = true })")
+      await other.waitForTimeout(700)
+      await other.evaluate("import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: 'Only a name' }))")
+      await other.waitForTimeout(2500)
+      assert.equal(await other.locator('dialog[open]').count(), 0)
+      await ready(other)
+      assert.equal(await name(other), 'Only a name')
+      await other.context().close()
       // It is kept too when the page is loaded again, although it is in a file
       await first.evaluate("import('/src/app/store.ts').then((s) => void s.loadAgain())").catch(() => {})
       await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 30000 })
       await first.evaluate(() => void Object.assign(window, { go: true }))
       await ready(first)
       assert.equal(await first.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
+      // Twelve other tabs with newer projects: the one that this tab lets go of stays in the browser, with its shapes
+      await first.evaluate("import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: 'Let go of' }))")
+      await first.waitForTimeout(3000)
+      const others = await fresh.newPage()
+      await others.goto(`${new URL(page.url()).origin}/about.html`)
+      /** What the browser has, and which shapes and pictures of those it has. */
+      const inBrowser = (): Promise<{ name: string; id: string; lost: string[] }[]> => others.evaluate(() => new Promise((done) => {
+        const open = indexedDB.open('materialism')
+        open.onsuccess = () => {
+          const t = open.result.transaction(['projects', 'large'])
+          const [all, keys] = [t.objectStore('projects').getAll(), t.objectStore('large').getAllKeys()]
+          t.oncomplete = () => {
+            open.result.close()
+            done((all.result as { id: string; project: { name: string }; large: string[] }[]).map((x) => ({ name: x.project.name, id: x.id, lost: x.large.filter((l) => !keys.result.includes(l)) })))
+          }
+        }
+      }))
+      await others.evaluate(() => new Promise<void>((done) => {
+        const open = indexedDB.open('materialism')
+        open.onsuccess = () => {
+          const t = open.result.transaction(['projects'], 'readwrite')
+          const all = t.objectStore('projects').getAll()
+          all.onsuccess = () => {
+            for (let i = 0; i < 12; i++) {
+              const id = `p-other-${i}`
+              t.objectStore('projects').put({ ...all.result[0], id, project: { ...all.result[0].project, name: `Other ${i}` }, large: [], at: Date.now() + 1000 + i }, id)
+              void navigator.locks.request(`materialism ${id}`, () => new Promise(() => {}))
+            }
+          }
+          t.oncomplete = () => (open.result.close(), done())
+        }
+      }))
+      await first.reload()
+      await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 60000 })
+      await first.evaluate("import('/src/app/store.ts').then((s) => { window.go = true; s.change({ ...s.project.value, name: 'Quicker' }) })")
+      await ready(first)
+      await first.waitForTimeout(4000)
+      assert.equal(await name(first), 'Quicker')
+      assert.equal(await first.locator('dialog[open]').count(), 0)
+      const there = await inBrowser()
+      assert.deepEqual(there.filter((x) => !x.name.startsWith('Other')).map((x) => [x.name, x.lost]).sort(), [['Let go of', []], ['Quicker', []]])
+      assert.equal(there.length, 14)
       await fresh.close()
       // A browser that gives no locks: the program starts, and says that it can't keep the project
       const none = await page.context().newPage()

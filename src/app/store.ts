@@ -558,9 +558,12 @@ const isUntouched = (p = project.value): boolean => Object.keys(p.parts).length 
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
 let asked: Promise<unknown> = Promise.resolve()
-/** One question at a time. The next one waits until the project of the one before is there, as then there may be nothing to ask. */
-function mayLeave(): Promise<boolean> {
-  const answer = asked.then(ask)
+/**
+ * One question at a time. The next one waits until the project of the one before is there, as then there may be nothing to
+ * ask. With `begun` nobody has asked for the other project, so it doesn't come any more when something was done since then.
+ */
+function mayLeave(begun?: () => boolean): Promise<boolean> {
+  const answer = asked.then(() => !begun?.() && ask())
   asked = answer.catch(() => {}).then(() => new Promise((next) => setTimeout(next)))
   return answer
 }
@@ -605,9 +608,8 @@ function watch(): () => boolean {
   return () => edits !== mark || resets !== which
 }
 
-/** With `begun` nobody has asked for it, so whatever came since then stays. */
 export async function openSample(begun?: () => boolean): Promise<void> {
-  if (!(await mayLeave()) || begun?.()) return
+  if (!(await mayLeave(begun))) return
   // Over nothing it can be there at once. Over another project it has to wait until that one is gone
   if (Object.keys(project.value.parts).length === 0) poster.value = 'loading'
   const late = watch()
