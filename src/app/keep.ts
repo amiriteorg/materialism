@@ -79,12 +79,6 @@ export const rework = <T>(key: string, change: (old: T | undefined) => T): Promi
 
 const lockName = (id: string): string => `${NAME} ${id}`
 
-/** The newest date that a project here has. */
-let latest = 0
-const seen = (all: Kept[]): void => void (latest = Math.max(latest, ...all.map((x) => x.at)))
-/** Later than all of them, also when the clock of the computer was set back. */
-const later = (): number => (latest = Math.max(latest + 1, Date.now()))
-
 /** Lets go of the project that this tab has, so that another tab can have it. */
 let letGo = (): void => {}
 
@@ -124,7 +118,6 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
     const r = store('projects').getAll() as IDBRequest<Kept[]>
     r.onsuccess = () => done(r.result)
   })
-  seen(all)
   const mine = sessionStorage.getItem(NAME)
   let found: Kept | undefined
   if (mine && all.some((x) => x.id === mine)) {
@@ -162,17 +155,19 @@ export async function another(): Promise<string> {
   const before = sessionStorage.getItem(NAME)
   // That one was open until now. Of the projects of closed tabs the oldest go first, so it counts as the newest
   if (before) {
-    await run<void>(['projects'], 'readwrite', (store) => {
+    const newest = await run<boolean>(['projects'], 'readwrite', (store, done) => {
       const r = store('projects').getAll() as IDBRequest<Kept[]>
       r.onsuccess = () => {
-        seen(r.result)
+        const at = Date.now()
+        // Somebody has set the clock back
+        if (r.result.some((x) => x.at > at)) return done(false)
         const own = r.result.find((x) => x.id === before)
-        if (own) store('projects').put({ ...own, at: later() } satisfies Kept, before)
+        if (own) store('projects').put({ ...own, at } satisfies Kept, before)
+        done(true)
       }
-    }).catch(() => {
-      // As the oldest one it would go first. So this tab holds on to it for as long as it is open
-      letGo = () => {}
-    })
+    }).catch(() => false)
+    // It could be the first to go. So this tab holds on to it for as long as it is open
+    if (!newest) letGo = () => {}
   }
   const id = newId('p')
   await take(id)
@@ -186,7 +181,7 @@ export async function keep(project: Omit<Kept, 'at' | 'large'>, large: Map<strin
   const names = [...large.keys()]
   const turn = ++turns
   await run<void>(['projects', 'large'], 'readwrite', (store, _, t) => {
-    store('projects').put({ ...project, large: names, at: later() } satisfies Kept, project.id)
+    store('projects').put({ ...project, large: names, at: Date.now() } satisfies Kept, project.id)
     for (const [name, value] of large) if (!there.has(name)) store('large').put(value, name)
     // Without waiting for an answer, because the page may be gone by then
     t.commit()
@@ -202,7 +197,6 @@ async function tidy(own: string): Promise<void> {
   await run<void>(['projects', 'large'], 'readwrite', (store) => {
     const all = store('projects').getAll() as IDBRequest<Kept[]>
     all.onsuccess = () => {
-      seen(all.result)
       const others = all.result.filter((x) => x.id !== own).sort((a, b) => b.at - a.at)
       // Those that are open in other tabs don't count
       let closed = 0

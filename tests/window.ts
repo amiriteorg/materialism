@@ -2601,7 +2601,7 @@ const jobs: [string, () => Promise<void>][] = [
           }
         }
       }))
-      const twelve = (held: boolean): Promise<void> => others.evaluate(([held, ahead]) => new Promise<void>((done) => {
+      const twelve = (held: boolean, ahead: number): Promise<void> => others.evaluate(([held, ahead]) => new Promise<void>((done) => {
         const open = indexedDB.open('materialism')
         open.onsuccess = () => {
           const t = open.result.transaction(['projects'], 'readwrite')
@@ -2615,12 +2615,12 @@ const jobs: [string, () => Promise<void>][] = [
           }
           t.oncomplete = () => (open.result.close(), done())
         }
-      }), [held, held ? 0 : 3_600_000] as const)
+      }), [held, ahead] as const)
       /** This tab lets go of its project, because somebody is quicker than the browser. */
-      const quicker = async (before: string, now: string, held: boolean, trouble = ''): Promise<[string, string[]][]> => {
+      const quicker = async (before: string, now: string, held: boolean, trouble = '', ahead = 0): Promise<[string, string[]][]> => {
         await first.evaluate(`import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: '${before}' }))`)
         await first.waitForTimeout(3000)
-        await twelve(held)
+        await twelve(held, ahead)
         await first.reload()
         await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 60000 })
         await first.evaluate(`import('/src/app/store.ts').then((s) => { ${trouble}; window.go = true; s.change({ ...s.project.value, name: '${now}' }) })`)
@@ -2632,13 +2632,14 @@ const jobs: [string, () => Promise<void>][] = [
       }
       const rest = (from: number): [string, string[]][] => Array.from({ length: 12 - from }, (_, i) => [`Other ${i + from}`, []])
       assert.deepEqual(await quicker('Let go of', 'Quicker', true), [['Let go of', []], ...rest(0), ['Quicker', []]])
-      // The same when those twelve tabs are closed: then the oldest ones go, and not the one that was open until now.
-      // Their dates are an hour ahead, as if the clock of the computer had been set back since
+      // The same when those twelve tabs are closed: then the oldest ones go, and not the one that was open until now
       await others.reload()
       await first.evaluate(`import('/src/app/store.ts').then(async (s) => void s.openFiles([new File([${own}], 'own.materialism')]))`)
       await answer(first, "Don't save")
       await first.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 15000 })
       assert.deepEqual(await quicker('Just open', 'Quickest', false), [['Just open', []], ...rest(1), ['Quickest', []]])
+      // Nor when somebody has set the clock back an hour, and all of the others seem newer
+      assert.deepEqual(await quicker('An hour ago', 'Now', false, '', 3_600_000), [['An hour ago', []], ['Now', []], ...rest(0)])
       // And when the browser can't read or write in just that moment, both of them are kept all the same
       for (const mode of ['readwrite', 'readonly']) {
         const kept = await quicker(`Before ${mode}`, `Kept after ${mode}`, false, `const { transaction } = IDBDatabase.prototype
