@@ -93,7 +93,7 @@ export async function findLight(p = s.project.value, signal?: AbortSignal, goesO
     if (running === mine) {
       running = null
       trying.value = null
-      if (!s.saving.value) stage?.resume()
+      stage?.resume()
     }
   }
 }

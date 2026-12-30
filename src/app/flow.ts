@@ -18,9 +18,7 @@ export async function saveSet(flow: Flow, quality: Quality): Promise<void> {
   const bounds = [...boxes.values()].reduce(union, emptyBox())
   const lights: Lights = new Map([['now', { name: 'Light', light: edit.lightOf(p) }]])
   let count = 0
-  let began = false
   const ready = await run('Making the pictures', async (signal, onProgress, preview, name) => {
-    began = true
     if (flow.lights.some((x) => x !== 'now' && isLight(x))) {
       if (!suits(p)) name('Trying lamps')
       const own = suits(p) ? found.value! : await findLight(p, signal)
@@ -56,8 +54,6 @@ export async function saveSet(flow: Flow, quality: Quality): Promise<void> {
     s.give(await zipped(files), `${p.name} - pictures.zip`)
     s.say(count === 1 ? 'The picture is in your downloads' : `${count} pictures are in your downloads`)
   })
-  // The trial of the lamps had stopped it. When something else is being made, that has the graphics card
-  if (began) s.theStage()?.resume()
   if (!ready) return
   const first = lights.get(flow.lights.find((x) => lights.has(x)) ?? 'now')!
   const lit = edit.setPicture(edit.useLight(p, turnLight(first.light, first.side === undefined ? 0 : sideOf(p.camera) - first.side)), { transparent: flow.clear })

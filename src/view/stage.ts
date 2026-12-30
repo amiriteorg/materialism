@@ -539,16 +539,16 @@ export class Stage {
     }
   }
 
-  /** New light waits, or it would be in the way. */
+  /** New light waits, or it would be in the way. While the quick picture is shown, that one changes by itself. */
   private composeAgain(): void {
-    if (this.taking || !this.keepsGoing || this.loop.final.samples === 0) return
+    if (this.taking || !this.keepsGoing || this.loop.final.samples === 0 || this.loop.status === 'previewing') return
     this.wake()
     this.loop.stop()
     this.hold(true)
     this.engine.display.present(this.loop.final)
     clearTimeout(this.waiting)
     this.waiting = setTimeout(() => {
-      if (!this.taking) this.loop.start()
+      if (!this.taking && !this.paused) this.loop.start()
       const wait = (): void => {
         this.waiting = setTimeout(() => (this.loop.final.denoising ? wait() : this.hold(false)), 60)
       }
@@ -604,7 +604,7 @@ export class Stage {
 
   resume(): void {
     this.paused = false
-    this.loop.start()
+    if (!this.taking && this.keepsGoing) this.loop.start()
   }
 
   private waiting: ReturnType<typeof setTimeout> | undefined
@@ -829,7 +829,7 @@ export class Stage {
         // A quick picture that was still being made would go on, and show what was only for the saved picture
         this.engine.update()
       }
-      if (this.keepsGoing) this.resume()
+      if (this.keepsGoing && !this.paused) this.loop.start()
     }
   }
 
