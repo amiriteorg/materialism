@@ -2219,11 +2219,11 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await parts(), 3)
       await fourth.waitForTimeout(6000)
       assert.equal(await parts(), 3)
-      // The one that this tab didn't take can be opened in the next
+      // The one that this tab didn't take stays with it until it is closed, so the next one begins with the sample
       const fifth = await page.context().newPage()
       await fifth.goto(page.url())
       await opened(fifth)
-      assert.equal(await name(fifth), 'Second tab')
+      assert.equal(await name(fifth), 'Table radio')
       await fifth.close()
       await fourth.reload()
       await fourth.waitForFunction(() => document.querySelectorAll('.tree .part').length > 0, undefined, { timeout: 60000 })
