@@ -164,12 +164,14 @@ test('a colour with the name of a material is a colour', () => {
 })
 
 test('a very long name takes no time', () => {
-  const start = performance.now()
+  // The work itself, because a busy computer lets it wait
+  const start = process.cpuUsage()
   for (const name of ['new '.repeat(20000) + '!', 'x' + ' 1'.repeat(20000) + ' z', 'a' + ' '.repeat(50000) + '(1)x', '1'.repeat(50000) + 'x', 'Solid '.repeat(20000)]) {
     guess(name)
     withCopies(Array.from({ length: 6 }, (_, i) => ({ id: `${i}`, name, part: `${i}`, children: [] })), () => 1)
   }
-  assert.ok(performance.now() - start < 500, `${performance.now() - start} ms`)
+  const { user, system } = process.cpuUsage(start)
+  assert.ok((user + system) / 1000 < 500, `${(user + system) / 1000} ms`)
 })
 
 test('words that only look like a material say nothing', () => {
