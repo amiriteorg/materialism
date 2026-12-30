@@ -92,7 +92,9 @@ await page.addInitScript((webgl) => {
   })
   const { readPixels, getError } = WebGL2RenderingContext.prototype
   WebGL2RenderingContext.prototype.readPixels = function (this: WebGL2RenderingContext, ...a: unknown[]) {
-    if ((a[2] as number) > 1 && card.stop === ((this.canvas as HTMLCanvasElement).isConnected ? 'reading' : 'reading beside')) stop(this)
+    const { isConnected } = this.canvas as HTMLCanvasElement
+    // Beside it there may still be small pictures of materials to make, which are square. When one of those is lost, nobody is told
+    if ((a[2] as number) > 1 && card.stop === (isConnected ? 'reading' : 'reading beside') && (isConnected || a[2] !== a[3])) stop(this)
     ;(readPixels as (...a: unknown[]) => void).apply(this, a)
     wasRead = (a[2] as number) > 1 && (this.canvas as HTMLCanvasElement).isConnected
   } as typeof readPixels
