@@ -1577,7 +1577,7 @@ const jobs: [string, () => Promise<void>][] = [
             const look = setInterval(() => (drew ||= loop._running && a.trying.value !== null), 5)
             // Nor does the picture go on when something changes that it can show without new samples, or somebody saves one that fails
             s.saving.value = true
-            return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { fade: 0.35 }))).then(() => done).finally(() => (clearInterval(look), (s.saving.value = false))).then(() => ({ drew, after: loop._running }))
+            return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { fade: 0.7 }))).then(() => done).finally(() => (clearInterval(look), (s.saving.value = false))).then(() => ({ drew, after: loop._running }))
           })`))
         assert.deepEqual(trial, { drew: false, after: true })
         // Nor does a picture that is saved. It is the same with a rest in it as without, and can be stopped then

@@ -548,7 +548,7 @@ export class Stage {
     this.engine.display.present(this.loop.final)
     clearTimeout(this.waiting)
     this.waiting = setTimeout(() => {
-      if (!this.taking && !this.paused) this.loop.start()
+      if (!this.taking && !this.paused) this.goOn()
       const wait = (): void => {
         this.waiting = setTimeout(() => (this.loop.final.denoising ? wait() : this.hold(false)), 60)
       }
@@ -588,8 +588,13 @@ export class Stage {
     if (this.resting === undefined) return
     clearTimeout(this.resting)
     this.resting = undefined
+    if (!this.taking) this.goOn()
+  }
+
+  /** The time until now wasn't for samples, so it says nothing about how long one takes. */
+  private goOn(): void {
     this.rests.again(this.loop.final.samples, performance.now())
-    if (!this.taking) this.loop.start()
+    this.loop.start()
   }
 
   private paused = false
@@ -604,7 +609,7 @@ export class Stage {
 
   resume(): void {
     this.paused = false
-    if (!this.taking && this.keepsGoing) this.loop.start()
+    if (!this.taking && this.keepsGoing) this.goOn()
   }
 
   private waiting: ReturnType<typeof setTimeout> | undefined
@@ -829,7 +834,7 @@ export class Stage {
         // A quick picture that was still being made would go on, and show what was only for the saved picture
         this.engine.update()
       }
-      if (this.keepsGoing && !this.paused) this.loop.start()
+      if (this.keepsGoing && !this.paused) this.goOn()
     }
   }
 
