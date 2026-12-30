@@ -744,7 +744,7 @@ export class Stage {
         put()
         if (job.gathers && !inPieces) render.caustics = gathering(project)
         // A photographed material that nothing has shown yet is only fetched now, and the project may have been opened a moment ago
-        await Promise.race([this.library.ready(), new Promise((_, no) => job.signal?.addEventListener('abort', () => no(job.signal!.reason), { once: true }))])
+        await orStopped(this.library.ready(), job.signal)
         put()
         this.engine.update()
         await this.patterns(render, job.signal)
@@ -818,6 +818,16 @@ export class Stage {
     this.loop.dispose()
     this.engine.dispose()
   }
+}
+
+/** Waits for something that can take long, but not after Stop. */
+function orStopped<T>(job: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return job
+  return new Promise((yes, no) => {
+    const stop = (): void => no(signal.reason)
+    signal.addEventListener('abort', stop, { once: true })
+    void job.then(yes, no).finally(() => signal.removeEventListener('abort', stop))
+  })
 }
 
 /**

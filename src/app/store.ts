@@ -96,12 +96,7 @@ export const useStage = (s: Stage | null): void => void (stage = s)
 export const shelf: Library = {
   shape: (id) => assets.shapes.get(id),
   image: (id) => bitmaps.get(id) ?? mineRead.get(id),
-  lightPicture: (id) => {
-    // A JPEG or PNG can light the product too, if only weakly
-    const bitmap = bitmaps.get(id)
-    if (bitmap && !lightPictures.has(id)) lightPictures.set(id, fromBitmap(bitmap))
-    return lightPictures.get(id)
-  },
+  lightPicture: (id) => lightPictures.get(id),
   scan: (file) => {
     if (!scans.has(file)) void fetchScan(file)
     return scans.get(file) ?? undefined
@@ -325,15 +320,10 @@ export function frameAll(): void {
 
 // Files
 
-/** The pictures of the open project, until all of them are there. What is saved waits for them. */
+/** The pictures that came with the open project, until all of them are there. What is saved waits for them. */
 let reading: Promise<unknown> = Promise.resolve()
 /** Gives the reason when a file of the program was missing for one of them. */
-function readImages(list: Iterable<Image>): Promise<unknown> {
-  const job = readEach(list)
-  reading = Promise.all([reading, job])
-  return job
-}
-async function readEach(list: Iterable<Image>): Promise<unknown> {
+async function readImages(list: Iterable<Image>): Promise<unknown> {
   let missing: unknown
   for (const i of list) {
     if (bitmaps.has(i.id) || lightPictures.has(i.id)) continue
@@ -343,7 +333,11 @@ async function readEach(list: Iterable<Image>): Promise<unknown> {
       // Another project can be open by now, with another picture of the same number
       if ((assets.images.get(i.id) ?? i) !== i) continue
       if (light) lightPictures.set(i.id, light)
-      if (bitmap) bitmaps.set(i.id, bitmap)
+      if (bitmap) {
+        bitmaps.set(i.id, bitmap)
+        // A JPEG or PNG can light the product too, if only weakly
+        if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
+      }
     } catch (e) {
       if (isMissing(e)) missing = e
       sayWhy(e, `${i.name} could not be read: `)
@@ -425,7 +419,7 @@ export async function addImage(file: File): Promise<string> {
 function take(opened: Partial<Opened>): void {
   for (const s of opened.shapes ?? []) assets.shapes.set(s.id, s)
   for (const i of opened.images ?? []) assets.images.set(i.id, i)
-  if (opened.images?.length) void readImages(opened.images)
+  if (opened.images?.length) reading = Promise.all([reading, readImages(opened.images)])
 }
 
 const PICTURES = ['png', 'jpg', 'jpeg', 'webp', 'svg', 'avif', 'gif']
@@ -587,8 +581,7 @@ function reset(p: Project, a: Assets): void {
     show(p)
   })
   // Nothing waits for the pictures of the project before
-  reading = Promise.resolve()
-  void readImages(a.images.values())
+  reading = readImages(a.images.values())
 }
 
 /** The sample or the new project as it came, before anybody did something. */
@@ -974,6 +967,8 @@ export function placeLabel(part: string, at: Vec3, normal: Vec3): void {
 
 export async function lightFrom(file: File): Promise<void> {
   const image = await addImage(file)
+  const bitmap = bitmaps.get(image)
+  if (bitmap && !lightPictures.has(image)) lightPictures.set(image, fromBitmap(bitmap))
   // Paper would stand in front of everything behind the product, and a light picture shines from all sides
   const backdrop = currentLight.value.backdrop === 'sweep' ? 'color' : currentLight.value.backdrop
   change(edit.changeLight(project.value, { image, imageName: file.name, brightness: 1, ambient: 0, lamps: [], backdrop, near: undefined, name: file.name.replace(/\.[^.]+$/, '') }))

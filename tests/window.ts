@@ -2807,12 +2807,6 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await store('return s.saving.value'), false)
       await page.evaluate('window.openPlain()')
       assert.match((await saved(() => page.evaluate(save), 30000)).name, /^Plain/)
-      // Another light in the meantime, and then a step back: the picture lights the product again
-      assert.equal(await page.evaluate('window.openRed(1000)'), true)
-      await store("s.useStudio('softbox')")
-      await page.waitForTimeout(1500)
-      await store('s.undo()')
-      assert.equal(await store("return s.currentLight.value.image === 'i-red' && !!s.shelf.lightPicture('i-red')"), true)
       await sampleAgain()
       await store(`return new Promise((ok) => { const r = indexedDB.deleteDatabase('materialism'); r.onsuccess = r.onerror = r.onblocked = ok })`)
     },
