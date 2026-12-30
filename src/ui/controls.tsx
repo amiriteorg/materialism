@@ -255,11 +255,18 @@ export function Name({ value, onChange, label, onClick }: { value: string; onCha
   )
 }
 
+let field: HTMLInputElement | undefined
+
 export function pickFile(accept: string, use: (files: File[]) => void, many = false): void {
-  const input = document.createElement('input')
+  field?.remove()
+  const input = (field = document.createElement('input'))
   input.type = 'file'
-  input.accept = accept
+  // iPhones and iPads don't let anybody choose a file with an ending they don't know, such as a STEP file or a project
+  if (!(accept.includes('.') && /Apple/.test(navigator.vendor) && navigator.maxTouchPoints > 1)) input.accept = accept
   input.multiple = many
   input.onchange = () => input.files?.length && use([...input.files])
+  // They also only give the file to a field that is in the page
+  input.hidden = true
+  document.body.append(input)
   input.click()
 }
