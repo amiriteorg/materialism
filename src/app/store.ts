@@ -101,15 +101,21 @@ export const shelf: Library = {
     if (!scans.has(file)) void fetchScan(file)
     return scans.get(file) ?? undefined
   },
-  ready: async () => void (await Promise.all(fetching)),
+  ready: async () => void (await Promise.all(reading)),
 }
 
 /** The photographed materials. They come from our own address, when somebody first uses them. Null is one that is on its way, or didn't come. */
 const scans = new Map<string, ImageBitmap | null>()
-const fetching = new Set<Promise<void>>()
+/** What is still being read. A picture that somebody saves waits for it. */
+const reading = new Set<Promise<unknown>>()
+function awaited<T>(job: Promise<T>): Promise<T> {
+  reading.add(job)
+  void job.finally(() => reading.delete(job))
+  return job
+}
 function fetchScan(file: string): Promise<void> {
   scans.set(file, null)
-  const job = (async () => {
+  return awaited((async () => {
     try {
       const r = await fetch(`${import.meta.env.BASE_URL}scans/${file}.webp`)
       if (!r.ok) throw new Error(`${r.status}`)
@@ -120,10 +126,7 @@ function fetchScan(file: string): Promise<void> {
       // Asked for again the next time, but not at once
       setTimeout(() => scans.delete(file), 5000)
     }
-  })()
-  fetching.add(job)
-  void job.finally(() => fetching.delete(job))
-  return job
+  })())
 }
 export const imageOf = (id: string): Image | undefined => assets.images.get(id)
 export const shapeOf = (id: string): Shape | undefined => assets.shapes.get(id)
@@ -320,7 +323,8 @@ export function frameAll(): void {
 // Files
 
 /** Gives the reason when a file of the program was missing for one of them. */
-async function readImages(list: Iterable<Image>): Promise<unknown> {
+const readImages = (list: Iterable<Image>): Promise<unknown> => awaited(readEach(list))
+async function readEach(list: Iterable<Image>): Promise<unknown> {
   let missing: unknown
   for (const i of list) {
     if (bitmaps.has(i.id) || lightPictures.has(i.id)) continue
