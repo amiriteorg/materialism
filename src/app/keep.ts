@@ -158,7 +158,8 @@ export async function another(): Promise<string> {
     await run<void>(['projects'], 'readwrite', (store) => {
       const r = store('projects').get(before) as IDBRequest<Kept | undefined>
       r.onsuccess = () => void (r.result && store('projects').put({ ...r.result, at: Date.now() } satisfies Kept, before))
-    })
+      // A new project of its own matters more than this
+    }).catch(() => undefined)
   }
   const id = newId('p')
   await take(id)

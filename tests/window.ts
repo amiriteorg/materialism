@@ -2374,7 +2374,7 @@ const jobs: [string, () => Promise<void>][] = [
       await dealt(sixth)
       assert.deepEqual((await state()).slice(1), [[], 0])
       await sixth.locator('.note[data-bad]', { hasText: 'late.obj was not opened' }).waitFor({ timeout: 5000 })
-      // Or while the sample is being saved before another project, which has a model of the same name
+      // Or while the program asks about them, and another project comes in that moment, which has a model of the same name
       await run("s.change({ ...s.project.value, name: 'Another product' })")
       await run(`await s.openFiles([new File([${three}], 'three.obj')])`)
       const product = `await Promise.all([import('/src/app/store.ts'), import('/src/io/file.ts')]).then(async ([s, f]) => {
@@ -2389,16 +2389,13 @@ const jobs: [string, () => Promise<void>][] = [
       await answer(sixth, "Don't save")
       await sixth.waitForFunction(() => !!document.querySelector('.sample'), undefined, { timeout: 30000 })
       await run(`s.change({ ...s.project.value, name: 'My radio' })
-        const { postMessage } = Worker.prototype
-        Worker.prototype.postMessage = function (...what) { setTimeout(() => postMessage.apply(this, what), 2000) }
-        window.mend = () => (Worker.prototype.postMessage = postMessage)
-        void s.openOwn(new File([window.product], 'another.materialism'))`)
-      await answer(sixth, 'Save project')
-      await sixth.waitForTimeout(500)
-      await sixth.evaluate(`import('/src/app/store.ts').then((s) => {
-        window.mend()
-        window.reading = s.openFiles([new File([${three}], 'incoming.obj'), new File([${wider}], 'three.obj')])
-      })`)
+        const file = new File([window.product], 'another.materialism')
+        file.arrayBuffer = async () => (await new Promise((done) => setTimeout(done, 2000)), File.prototype.arrayBuffer.call(file))
+        void s.openOwn(file)
+        window.reading = s.openFiles([new File([${three}], 'incoming.obj'), new File([${wider}], 'three.obj')])`)
+      await answer(sixth, "Don't save")
+      for (let i = 0; i < 100 && (await state())[0] !== 'Another product'; i++) await sixth.waitForTimeout(100)
+      await answer(sixth, "Don't save")
       await dealt(sixth)
       assert.deepEqual(await state(), ['Another product', ['three.obj'], 3])
       assert.equal(await width(), its)
@@ -2620,13 +2617,13 @@ const jobs: [string, () => Promise<void>][] = [
         }
       }), held)
       /** This tab lets go of its project, because somebody is quicker than the browser. */
-      const quicker = async (before: string, now: string, held: boolean): Promise<[string, string[]][]> => {
+      const quicker = async (before: string, now: string, held: boolean, trouble = ''): Promise<[string, string[]][]> => {
         await first.evaluate(`import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: '${before}' }))`)
         await first.waitForTimeout(3000)
         await twelve(held)
         await first.reload()
         await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 60000 })
-        await first.evaluate(`import('/src/app/store.ts').then((s) => { window.go = true; s.change({ ...s.project.value, name: '${now}' }) })`)
+        await first.evaluate(`import('/src/app/store.ts').then((s) => { ${trouble}; window.go = true; s.change({ ...s.project.value, name: '${now}' }) })`)
         await ready(first)
         await first.waitForTimeout(4000)
         assert.equal(await name(first), now)
@@ -2641,6 +2638,16 @@ const jobs: [string, () => Promise<void>][] = [
       await answer(first, "Don't save")
       await first.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 15000 })
       assert.deepEqual(await quicker('Just open', 'Quickest', false), [['Just open', []], ...rest(1), ['Quickest', []]])
+      // And when the browser can't write in just that moment, the new project is kept all the same
+      const kept = await quicker('Before', 'Kept all the same', false, `const { transaction } = IDBDatabase.prototype
+        IDBDatabase.prototype.transaction = function (stores, mode) {
+          if (mode !== 'readwrite' || stores.join() !== 'projects') return transaction.apply(this, arguments)
+          IDBDatabase.prototype.transaction = transaction
+          window.failed = true
+          throw new DOMException('No room', 'QuotaExceededError')
+        }`)
+      assert.equal(await first.evaluate('window.failed'), true)
+      assert.ok(kept.some(([name]) => name === 'Kept all the same'), kept.join())
       await fresh.close()
       // A browser that gives no locks: the program starts, and says that it can't keep the project
       const none = await page.context().newPage()
