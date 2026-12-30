@@ -2796,7 +2796,7 @@ const jobs: [string, () => Promise<void>][] = [
       const block = async (bytes: Buffer): Promise<[number, number, number]> => (await measure(bytes, [0.42, 0.45, 0.47, 0.55])).color
       const red = await block((await saved(async () => { assert.equal(await page.evaluate('window.openRed(2000)'), true); await page.evaluate(save) })).bytes)
       assert.ok(red[0] > 0.2 && red[0] > 3 * red[2], `the block is ${red.join()}`)
-      // One that doesn't come at all: the picture can be stopped, and the next project doesn't wait for it
+      // One that doesn't come at all: the picture can be stopped. Without that light, and in another project, nothing waits for it
       assert.equal(await page.evaluate('window.openRed(1e9)'), true)
       await page.evaluate(save)
       await page.waitForTimeout(1500)
@@ -2805,6 +2805,8 @@ const jobs: [string, () => Promise<void>][] = [
       await page.waitForFunction("import('/src/app/store.ts').then((s) => !s.saving.value)", undefined, { timeout: 5000 })
       await page.waitForTimeout(500)
       assert.equal(await store('return s.saving.value'), false)
+      await store("return import('/src/core/project.ts').then((e) => s.change(e.changeLight(s.project.value, { image: null })))")
+      assert.match((await saved(() => page.evaluate(save), 30000)).name, /^Red/)
       await page.evaluate('window.openPlain()')
       assert.match((await saved(() => page.evaluate(save), 30000)).name, /^Plain/)
       await sampleAgain()
