@@ -2303,8 +2303,26 @@ const jobs: [string, () => Promise<void>][] = [
       await dealt(sixth)
       assert.equal(await name(sixth), 'Another version')
       assert.equal(await width(), now)
-      await sixth.locator('.note[data-bad]', { hasText: 'three.obj was not updated' }).waitFor({ timeout: 5000 })
+      await sixth.locator('.note[data-bad]', { hasText: 'three.obj was not opened, because another project is open now' }).waitFor({ timeout: 5000 })
       await sixth.getByRole('button', { name: 'Close this message' }).click()
+      // Nor do the other files that were chosen with it, or a label: all of them were meant for the project before
+      const logo = `new Uint8Array(${JSON.stringify([...png(() => [0.8, 0.05, 0.05])])})`
+      for (const [file, bytes, then, says] of [
+        ['three.obj', three, `s.openFiles([file, new File([${three}], 'four.obj')])`, 'three.obj, four.obj were not opened'],
+        ['logo.png', logo, 's.openFiles([file])', 'logo.png was not opened'],
+      ] as const) {
+        await readSlowly(sixth, file, bytes, then)
+        await began(sixth)
+        await sixth.evaluate("import('/src/app/store.ts').then(async (s) => { await s.startNew(); s.change({ ...s.project.value, name: 'New one' }) })")
+        await dealt(sixth)
+        await sixth.locator('.note[data-bad]', { hasText: `${says}, because another project is open now` }).waitFor({ timeout: 5000 })
+        assert.deepEqual(await sixth.evaluate("import('/src/app/store.ts').then((s) => [s.project.value.name, s.project.value.files.length, s.waitingLabel.value, s.steps.value.undo])"), ['New one', 0, null, true])
+        await sixth.getByRole('button', { name: 'Close this message' }).click()
+        await sixth.evaluate("import('/src/app/store.ts').then((s) => void s.undo())")
+      }
+      assert.equal(await sixth.evaluate("import('/src/app/store.ts').then(async (s) => { const view = s.addShot(); await s.startNew(); await view; return s.project.value.shots.length })"), 0)
+      await sixth.evaluate(`import('/src/app/store.ts').then((s) => void s.openFiles([new File([${three}], 'three.obj')]))`)
+      await sixth.waitForFunction(() => document.querySelectorAll('.tree .part').length === 3, undefined, { timeout: 15000 })
       // And it says so when there is nothing left to update
       await readSlowly(sixth, 'three.obj', three, 's.updateModel(s.project.value.files[0].id, file)')
       await began(sixth)
