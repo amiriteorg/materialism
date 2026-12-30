@@ -70,8 +70,8 @@ export async function findLight(p = s.project.value, signal?: AbortSignal, goesO
   const pictures: Float32Array[] = []
   trying.value = 0
   // The large picture would take most of the graphics card's time
-  const large = s.theStage()?.loop
-  large?.stop()
+  const stage = s.theStage()
+  stage?.pause()
   try {
     await sideMeasure(tries.map((light) => edit.useLight(plain, light)), { width, height, samples: SAMPLES, signal: stop }, (light, i) => {
       if (!goesOn()) return mine.abort()
@@ -93,7 +93,7 @@ export async function findLight(p = s.project.value, signal?: AbortSignal, goesO
     if (running === mine) {
       running = null
       trying.value = null
-      if (!s.saving.value) large?.start()
+      if (!s.saving.value) stage?.resume()
     }
   }
 }

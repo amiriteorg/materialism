@@ -57,7 +57,7 @@ export async function saveSet(flow: Flow, quality: Quality): Promise<void> {
     s.say(count === 1 ? 'The picture is in your downloads' : `${count} pictures are in your downloads`)
   })
   // The trial of the lamps had stopped it. When something else is being made, that has the graphics card
-  if (began) s.theStage()?.loop.start()
+  if (began) s.theStage()?.resume()
   if (!ready) return
   const first = lights.get(flow.lights.find((x) => lights.has(x)) ?? 'now')!
   const lit = edit.setPicture(edit.useLight(p, turnLight(first.light, first.side === undefined ? 0 : sideOf(p.camera) - first.side)), { transparent: flow.clear })

@@ -579,7 +579,7 @@ export class Stage {
 
   /** The graphics chip gets nothing to do for a moment, see src/core/rest.ts. Any change of the scene ends that. */
   private rest(): void {
-    if (this.taking || !this.keepsGoing || this.resting !== undefined) return
+    if (this.taking || this.paused || !this.keepsGoing || this.resting !== undefined) return
     this.loop.stop()
     this.resting = setTimeout(() => this.wake(), REST)
   }
@@ -590,6 +590,21 @@ export class Stage {
     this.resting = undefined
     this.rests.again(this.loop.final.samples, performance.now())
     if (!this.taking) this.loop.start()
+  }
+
+  private paused = false
+
+  /** For work elsewhere that needs the whole graphics chip, until `resume`. */
+  pause(): void {
+    this.paused = true
+    clearTimeout(this.resting)
+    this.resting = undefined
+    this.loop.stop()
+  }
+
+  resume(): void {
+    this.paused = false
+    this.loop.start()
   }
 
   private waiting: ReturnType<typeof setTimeout> | undefined
@@ -814,7 +829,7 @@ export class Stage {
         // A quick picture that was still being made would go on, and show what was only for the saved picture
         this.engine.update()
       }
-      if (this.keepsGoing) this.loop.start()
+      if (this.keepsGoing) this.resume()
     }
   }
 
@@ -866,6 +881,7 @@ function orStopped<T>(job: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return job
   return new Promise((yes, no) => {
     const stop = (): void => no(signal.reason)
+    if (signal.aborted) stop()
     signal.addEventListener('abort', stop, { once: true })
     void job.then(yes, no).finally(() => signal.removeEventListener('abort', stop))
   })

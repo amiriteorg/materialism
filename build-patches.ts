@@ -228,15 +228,16 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/Render\.js$/,
-    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds.',
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. When the filter fails, the picture is shown without it after 5 seconds.',
     replace: [
       ['this._denoisePending = undefined; this._denoisedSamples = 0; }', 'this._denoisePending = undefined; this._denoisedSamples = 0; this._viewAt = performance.now(); }'],
       [
         'get _presentable() { return this._complete && (',
-        `get _waits() { return !!this._filter && this._schedule() === 'progressive' && this._denoisedSamples === 0 && !!this._fallback?._presentable; }
+        `get _waits() { return !!this._filter && this._schedule() === 'progressive' && this._denoisedSamples === 0 && !!this._fallback?._complete; }
     get _presentable() { return this._complete && !(this._waits && performance.now() - this._viewAt < 5000) && (`,
       ],
       ['if (this._denoisedSamples === 0)\n            return 1;', 'if (this._denoisedSamples === 0)\n            return this._waits && performance.now() - this._viewAt < 700 ? Math.min(8, this.maxSamples) : 1;'],
+      ['if (sinceUpdate < 500)\n            return this.maxSamples;', 'if (sinceUpdate < 500)\n            return this._denoisedSamples < 8 ? Math.min(8, this.maxSamples) : this.maxSamples;'],
       [
         'else\n                        await new Promise(resolve => setTimeout(resolve, 0));\n                    if (options.targetBatchTimeMs',
         'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',

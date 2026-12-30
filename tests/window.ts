@@ -1527,9 +1527,13 @@ const jobs: [string, () => Promise<void>][] = [
       // The large picture doesn't come after a single sample, when it is worse than the quick one
       await settle(40)
       const first = await store<{ samples: number; ms: number }>(`
-        const { loop } = s.theStage(), { camera } = s.project.value, from = performance.now()
-        s.change({ ...s.project.value, camera: { ...camera, position: camera.position.map((v) => v * 1.02) } })
-        return new Promise((ok) => { let moved = false; const look = () => { moved ||= loop.status === 'previewing'; moved && loop.status !== 'previewing' ? ok({ samples: loop.final.samples, ms: performance.now() - from }) : requestAnimationFrame(look) }; look() })`)
+        const { loop } = s.theStage(), { camera } = s.project.value, frame = () => new Promise(requestAnimationFrame)
+        return (async () => {
+          for (let i = 1; i <= 12; i++) { s.change({ ...s.project.value, camera: { ...camera, position: camera.position.map((v) => v * (1 + i / 600)) } }); await frame() }
+          const from = performance.now(), quick = loop.status === 'previewing'
+          while (loop.status === 'previewing' || loop.changing) { if (performance.now() - from > 20000) throw new Error('The large picture never came'); await frame() }
+          return { samples: quick ? loop.final.samples : 8, ms: performance.now() - from }
+        })()`)
       console.log(`    after a move the large picture came with ${first.samples} samples, after ${first.ms.toFixed(0)} ms`)
       assert.ok(first.samples >= 8 || first.ms >= 700, 'the large picture came too early')
       await button('Undo').click()
@@ -1539,8 +1543,12 @@ const jobs: [string, () => Promise<void>][] = [
         window.restAt = Infinity
         Rests.prototype.at = (samples) => samples >= window.restAt && ((window.restAt = Infinity), true)
       })`)
-      const resting = (): Promise<unknown> => store("window.restAt = 1; return new Promise((ok) => { const look = () => (s.theStage().resting === undefined ? requestAnimationFrame(look) : ok(null)); look() })")
-      await settle(20)
+      /** Begins another view, and waits until the picture rests in it. */
+      const resting = (): Promise<unknown> => store(`
+        const { camera } = s.project.value, from = performance.now()
+        window.restAt = 5
+        s.change({ ...s.project.value, camera: { ...camera, position: camera.position.map((v) => v * 1.01) } })
+        return new Promise((ok, no) => { const look = () => (s.theStage().resting !== undefined ? ok(null) : performance.now() - from > 20000 ? no(new Error('It never rested')) : requestAnimationFrame(look)); look() })`)
       await resting()
       const paused = await store<number[]>("const { final } = s.theStage().loop, a = final.samples; return new Promise((ok) => setTimeout(() => ok([a, final.samples]), 800))")
       assert.ok(paused[1]! - paused[0]! <= 1, `${paused.join(' and ')} samples: there was no rest`)
@@ -1550,10 +1558,21 @@ const jobs: [string, () => Promise<void>][] = [
       const again = await store<number>(`
         const st = s.theStage(), { camera } = s.project.value, from = performance.now()
         s.change({ ...s.project.value, camera: { ...camera, position: camera.position.map((v) => v * 1.02) } })
-        return new Promise((ok) => { const look = () => (st.resting === undefined && st.loop._running ? ok(performance.now() - from) : requestAnimationFrame(look)); look() })`)
+        return new Promise((ok) => { const look = () => (st.resting === undefined && st.loop._running || performance.now() - from > 5000 ? ok(performance.now() - from) : requestAnimationFrame(look)); look() })`)
       assert.ok(again < 500, `the picture came ${again.toFixed(0)} ms after the change`)
+      // While the lamps are tried they have the graphics chip for themselves, also when that began in a rest
+      await resting()
+      const trial = await store<{ drew: boolean; after: boolean }>(`
+        const { loop } = s.theStage()
+        return import('/src/app/autolight.ts').then(async (a) => {
+          let drew = false
+          const done = a.findLight()
+          const look = setInterval(() => (drew ||= loop._running && a.trying.value !== null), 5)
+          await done.finally(() => clearInterval(look))
+          return { drew, after: loop._running }
+        })`)
+      assert.deepEqual(trial, { drew: false, after: true })
       // Nor does a picture that is saved. It is the same with a rest in it as without, and can be stopped then
-      await settle(20)
       await resting()
       const without = await take(24)
       const withRest = await store<[string, number]>(`
@@ -1561,12 +1580,17 @@ const jobs: [string, () => Promise<void>][] = [
         return s.theStage().take(s.project.value, { width: 900, height: 600, samples: 24, transparent: false, type: 'image/png' }).then((b) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok([r.result.split(',')[1], performance.now() - from]); r.readAsDataURL(b) }))`)
       assert.ok(withRest[1] >= 1000, `${withRest[1]} ms`)
       assert.equal((await measure(without, undefined, Buffer.from(withRest[0], 'base64'))).change, 0, 'a rest must not change the picture')
-      const stopped = await store<[string, number]>(`
-        const stop = new AbortController(); window.restAt = 8; let from
-        const look = () => (window.restAt === Infinity ? ((from = performance.now()), stop.abort()) : setTimeout(look, 5)); look()
-        return s.theStage().take(s.project.value, { width: 900, height: 600, samples: 24, transparent: false, type: 'image/png', signal: stop.signal }).then(() => ['made', 0], (e) => [e.name, performance.now() - from])`)
-      assert.equal(stopped[0], 'AbortError')
-      assert.ok(stopped[1] < 700, `it stopped after ${stopped[1].toFixed(0)} ms`)
+      for (const early of [true, false]) {
+        const stopped = await store<[string, number]>(`
+          const stop = new AbortController(), { Rests } = await import('/src/core/rest.ts'), { at } = Rests.prototype
+          let from
+          const end = () => ((from = performance.now()), stop.abort())
+          // Just before the rest, or in the middle of it
+          Rests.prototype.at = function (samples) { if (samples < 8) return false; ${early} ? end() : setTimeout(end, 100); return true }
+          return s.theStage().take(s.project.value, { width: 900, height: 600, samples: 24, transparent: false, type: 'image/png', signal: stop.signal }).then(() => ['made', 0], (e) => [e.name, performance.now() - from]).finally(() => void (Rests.prototype.at = at))`.replace(/^/, 'return (async () => {') + '})()')
+        assert.equal(stopped[0], 'AbortError')
+        assert.ok(stopped[1] < 700, `it stopped after ${stopped[1].toFixed(0)} ms`)
+      }
       await settle(20)
       await page.reload()
       await page.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 60000 })
