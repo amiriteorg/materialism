@@ -416,6 +416,88 @@ function atMost(points, grid, width, height, maxNumTiles) {
       ['camera.focusDistance !== this._focusDistance)', 'camera.focusDistance !== this._focusDistance || camera.glass !== this._glass)'],
     ],
   },
+  {
+    file: /mutracer\/lib\/renderer\/WebGLFullQuadPass\.js$/,
+    why: 'iPhones before iOS 26 have no WebGPU, and their graphics chip can not add to a picture that has 32 bits for each colour. MuTracer adds every sample that way, so all but the first piece of the picture stayed empty, and the program said that it was finished. There each piece is now drawn by itself with 16 bits, which is enough for one sample, and then added to a copy of what was there. That goes one picture at a time, because the oldest ones can not draw four with 32 bits at once.',
+    replace: [
+      ['import { FrameBuffer, Texture2D, WebGLProgramBindings }', 'import { constants, FrameBuffer, Shader, Texture2D, WebGLProgramBindings }'],
+      ['export class WebGLFullQuadPass {', `const sumFragment = new FragmentShader({
+    name: 'sum',
+    uniforms: { drawn: Shader.uniform('sampler2D'), before: Shader.uniform('sampler2D'), corner: Shader.uniform('ivec2', [0, 0]) },
+    main: 'void main(){ivec2 p=ivec2(gl_FragCoord.xy);out_color=min(texelFetch(drawn,p,0),vec4(65504.0))+texelFetch(before,p-corner,0);}',
+});
+export class WebGLFullQuadPass {
+    _alone;
+    _addAlone(inputs, options) {
+        const renderer = this._renderer, { gl } = renderer;
+        const { x, y, width, height } = options.scissor || { x: 0, y: 0, width: this._width, height: this._height };
+        const params = this._outputParams;
+        this._alone ??= { drawn: {}, before: new Texture2D({ type: constants.FLOAT }), sum: new WebGLFullQuadPass('sum', renderer, { shader: sumFragment }) };
+        const { drawn, before, sum } = this._alone;
+        this._prepareOutputs();
+        const sums = this._outputTextures;
+        if (options.clear) {
+            gl.disable(gl.SCISSOR_TEST);
+            gl.clearColor(0, 0, 0, 0);
+            for (const name of this._outputs) {
+                sum._frameBuffer.bind(renderer, [sums[name]]);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+            }
+        }
+        this._outputTextures = drawn;
+        this._outputParams = Object.fromEntries(this._outputs.map((name) => [name, { ...params[name], type: constants.HALF_FLOAT }]));
+        try {
+            if (!this.createPass(inputs, undefined, { scissor: { x, y, width, height } })) return false;
+        }
+        finally {
+            this._outputTextures = sums;
+            this._outputParams = params;
+        }
+        for (const key of ['_width', '_height', '_capacityWidth', '_capacityHeight', '_reserveCapacity']) sum[key] = this[key];
+        before.ensureStorage(gl, Math.max(width, before.width), Math.max(height, before.height));
+        for (const name of this._outputs) {
+            sum._frameBuffer.bind(renderer, [sums[name]]);
+            before.bind(gl, 0);
+            gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, x, y, width, height);
+            sum.setOutputParams({ color: params[name] });
+            sum.createPass({ drawn: drawn[name], before, corner: [x, y] }, { color: sums[name] }, { scissor: { x, y, width, height } });
+        }
+        return true;
+    }`],
+      ['createPass(inputs, explicitOutputs, options = {}) {', `createPass(inputs, explicitOutputs, options = {}) {
+        if (options.adds && !this._renderer.gl.getExtension('EXT_float_blend')) return this._addAlone(inputs, options);`],
+      ['dispose() {\n        const gl = this._renderer.gl;', `dispose() {
+        const gl = this._renderer.gl;
+        if (this._alone) {
+            for (const texture of [...Object.values(this._alone.drawn), this._alone.before]) texture.dispose(gl);
+            this._alone.sum._frameBuffer.dispose(this._renderer);
+            this._alone = undefined;
+        }`],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WebGLRayTracePass\.js$/,
+    why: 'The same: which passes add. And there the ray tracer has to smooth the light picture by itself. It could, but was told that it need not.',
+    replace: [
+      ['blend: !clear,', 'blend: !clear,\n            adds: true,'],
+      ['OES_texture_float_linear: true,', "OES_texture_float_linear: !!this._renderer.gl.getExtension('OES_texture_float_linear'),"],
+    ],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/textureData\.js$/,
+    why: 'The same phones can not smooth between points with 32 bits for each colour. A texture that asks for it is black there.',
+    replace: [
+      ['export class Texture2D {', `const smooths = new WeakMap();
+function canSmooth(gl) {
+    if (!smooths.has(gl)) smooths.set(gl, !!gl.getExtension('OES_texture_float_linear'));
+    return smooths.get(gl);
+}
+export class Texture2D {`],
+      ['gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, this._options.minFilter || gl.NEAREST);\n        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, this._options.magFilter || gl.NEAREST);', `const hard = this._options.type === constants.FLOAT && !canSmooth(gl);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, hard ? gl.NEAREST : this._options.minFilter || gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, hard ? gl.NEAREST : this._options.magFilter || gl.NEAREST);`],
+    ],
+  },
 ]
 
 export function patchMutracer(): Plugin {

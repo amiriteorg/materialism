@@ -1,5 +1,5 @@
 // Opens the finished program from dist/ with its real policy and does the main things once: npm run build, then
-// node tests/build.ts [folder] [webgl]. The window test uses the development version and tests much more.
+// node tests/build.ts [folder] [webgl or phone]. The window test uses the development version and tests much more.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,11 +11,13 @@ import { isKnown, LAUNCH } from '../scripts/browser.ts'
 import { threeParts } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), kind] = process.argv.slice(2)
+/** Without WebGPU. "phone" also leaves out what the graphics chip of an iPhone can't do, for those before iOS 26. */
+const webgl = kind === 'webgl' || kind === 'phone'
 mkdirSync(folder, { recursive: true })
 const root = fileURLToPath(new URL('..', import.meta.url))
 const server = await preview({ root, preview: { port: 0, host: '127.0.0.1' }, logLevel: 'error' })
 const { port } = server.httpServer.address() as { port: number }
-const browser = await chromium.launch(kind === 'webgl' ? { ...LAUNCH, args: LAUNCH.args.map((x) => (x === '--enable-unsafe-webgpu' ? '--disable-features=WebGPU' : x)) } : LAUNCH)
+const browser = await chromium.launch(webgl ? { ...LAUNCH, args: LAUNCH.args.map((x) => (x === '--enable-unsafe-webgpu' ? '--disable-features=WebGPU' : x)) } : LAUNCH)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 /** When the graphics card is stopped on purpose: while a picture is drawn, or at the worst moment, when it is ready and about to be read. */
 type Stop = '' | 'drawing' | 'reading' | 'reading beside' | 'no room'
@@ -100,7 +102,30 @@ await page.addInitScript((webgl) => {
     card.stop = ''
     return this.OUT_OF_MEMORY
   }
-}, kind === 'webgl')
+}, webgl)
+if (kind === 'phone') {
+  await page.addInitScript(() => {
+    const it = WebGL2RenderingContext.prototype
+    const { getExtension, drawArrays } = it
+    it.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return name === 'EXT_float_blend' || name === 'OES_texture_float_linear' ? null : (getExtension as (name: string) => unknown).call(this, name)
+    } as typeof getExtension
+    let draws = 0
+    it.drawArrays = function (...a) {
+      // Asking takes time, so later only now and then
+      if ((++draws < 500 || draws % 40 === 0) && this.getParameter(this.DRAW_FRAMEBUFFER_BINDING)) {
+        const bits: number[] = []
+        for (let i = 0; i < 8; i++) {
+          const one = this.COLOR_ATTACHMENT0 + i
+          if (this.getFramebufferAttachmentParameter(this.DRAW_FRAMEBUFFER, one, this.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)) bits.push(this.getFramebufferAttachmentParameter(this.DRAW_FRAMEBUFFER, one, this.FRAMEBUFFER_ATTACHMENT_RED_SIZE) as number)
+        }
+        if (bits.reduce((sum, x) => sum + 4 * x, 0) > 256) console.error(`an old phone can't draw into ${bits.join(' + ')} bits at once`)
+        if (bits.includes(32) && this.isEnabled(this.BLEND)) console.error("an old phone can't add to 32 bits")
+      }
+      return drawArrays.apply(this, a)
+    }
+  })
+}
 const said: string[] = []
 const asked = new Set<string>()
 page.on('console', (m) => void (m.type() === 'error' || m.type() === 'warning' ? said.push(`${m.type()}: ${m.text()}`) : 0))
@@ -148,7 +173,7 @@ try {
   const pieces = (which: 'pieces' | 'beside' = 'pieces'): Promise<number[]> => page.evaluate((which) => (window as unknown as Card)[which].splice(0), which)
   /** Without a wait after each piece, minutes of work pile up. That can stop the whole screen of a computer. */
   const inPieces = async (what: string, least: number, which: 'pieces' | 'beside' = 'pieces'): Promise<void> => {
-    if (kind !== 'webgl') return
+    if (!webgl) return
     // Chrome still gets its programs ready during the first ones
     const all = (await pieces(which)).slice(5)
     const longest = Math.max(...all)
@@ -169,7 +194,7 @@ try {
     await page.getByRole('button', { name: 'Save the picture' }).click()
     if (stop === 'drawing') await arm()
   }
-  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ...(kind === 'webgl' ? ([['no room', /doesn't fit on the graphics card/]] as [Stop, RegExp][]) : [])]
+  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ...(webgl ? ([['no room', /doesn't fit on the graphics card/]] as [Stop, RegExp][]) : [])]
   for (const [stop, message] of stops) {
     await pieces()
     await press(stop)
@@ -189,7 +214,7 @@ try {
     given = 0
     console.log(`${stop}: a stopped graphics card is reported, and the next picture is saved`)
   }
-  if (kind === 'webgl') {
+  if (webgl) {
     // The small renderer beside the large one has a graphics card of its own to lose
     const light = page.getByRole('button', { name: 'Light it for me' })
     await page.evaluate(() => void Object.assign(window, { stop: 'reading beside' }))
@@ -213,7 +238,7 @@ try {
     console.log('beside: a stopped graphics card is reported, and the next try finds a light')
   }
 
-  if (kind !== 'webgl') {
+  if (!webgl) {
     // Chrome doesn't always give it back. Then the page says so, and has the same project after it was loaded again
     const before = said.length
     const parts = await page.locator('.part').allTextContents()
@@ -264,7 +289,7 @@ try {
       await open(name, text)
       await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 30000 })
     }
-    if (kind !== 'webgl') {
+    if (!webgl) {
       await without('WGPUCaustics')
       await visitor.getByRole('button', { name: 'Load again' }).click()
       await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
@@ -305,7 +330,7 @@ try {
       await closed.context().close()
     }
     // A pattern is drawn as one plain colour until its file is there. Without WebGPU it always is
-    if (kind !== 'webgl') {
+    if (!webgl) {
       const plain = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
       const drawn = (): Promise<unknown> => plain.waitForFunction(() => /^\d\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
       const said = plain.locator('.note[data-bad]', { hasText: 'A part of the program did not load' })
@@ -368,7 +393,7 @@ try {
   assert.ok((await (await fetch(`http://127.0.0.1:${port}/licences.txt`)).text()).includes('Open CASCADE'))
   assert.deepEqual([...asked], [`127.0.0.1:${port}`], 'it asked another address for something')
   // With WebGL, MuTracer sometimes binds a table one moment before it is filled. Chrome says so, and the picture is right
-  assert.deepEqual(said.filter((x) => !isKnown(x) && !(kind === 'webgl' && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
+  assert.deepEqual(said.filter((x) => !isKnown(x) && !(webgl && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
   console.log('ok')
 } catch (e) {
   console.log(said)
