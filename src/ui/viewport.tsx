@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'preact/hooks'
 import { eyeFor, focusDistance, lookAt, orbit, pan, project as toScreen, rayAt, zoom } from '../core/camera.ts'
 import { lampFor, nearLampFor, toDirection } from '../core/light.ts'
 import { add, diagonal, distance, multiply, scale, transform } from '../core/math.ts'
-import { isMissing } from '../core/missing.ts'
+import { MISSING, isMissing } from '../core/missing.ts'
 import { pick } from '../core/pick.ts'
 import type { Hit } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
@@ -116,6 +116,19 @@ export function Viewport() {
 
     /** The graphics card has stopped, and there has been no new picture here since. */
     let stopped = false
+    /** The file that draws patterns: whether it has come, and for which change it was said that it hasn't. */
+    let drawsPatterns: 'unknown' | 'asking' | 'yes' = 'unknown'
+    let told = -1
+    const patterns = async (): Promise<void> => {
+      if (drawsPatterns !== 'unknown' || !stage.patterned) return
+      drawsPatterns = 'asking'
+      const { outcome, state } = await stage.engine.waitForMaterialGraphs()
+      drawsPatterns = state.status === 'ready' ? 'yes' : 'unknown'
+      // What it says can be about a product that isn't there any more
+      if (outcome !== 'settled' || !stage.patterned || state.revision === told || !state.diagnostics.some((d) => isMissing(d.message))) return
+      told = state.revision
+      s.sayWhy(new Error(MISSING))
+    }
     // A project that can't be shown is no reason not to show the next one
     off.push(
       effect(() => {
@@ -147,6 +160,7 @@ export function Viewport() {
         // It draws again, so whatever went wrong before is over
         if (failed.value) failed.value = null
         stopped = false
+        void patterns()
         // Several can come at once, so the count may step over any particular number
         if (s.poster.value === 'on' && samples >= CLEAN * (stage.withoutFilter ? 6 : 1)) s.poster.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'fading'
         const said = s.pointing.value.samples

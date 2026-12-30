@@ -304,6 +304,55 @@ try {
       assert.equal(await closed.locator('.tree .part').count(), 3)
       await closed.context().close()
     }
+    // A pattern is drawn as one plain colour until its file is there. Without WebGPU it always is
+    if (kind !== 'webgl') {
+      const plain = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+      const drawn = (): Promise<unknown> => plain.waitForFunction(() => /^\d\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
+      const said = plain.locator('.note[data-bad]', { hasText: 'A part of the program did not load' })
+      const save = async (): Promise<void> => {
+        await plain.getByRole('button', { name: 'Render' }).click()
+        await plain.getByText('Draft', { exact: true }).first().click()
+        await plain.getByRole('button', { name: 'Save the picture' }).click()
+      }
+      let asked = 0
+      await plain.route(/\/runtime(-[^/]*\.js)?$/, (r) => (asked++, r.fulfill({ status: 404, contentType: 'text/html', body: '' })))
+      await plain.goto(`http://127.0.0.1:${port}/`)
+      await drawn()
+      assert.ok(asked > 0, 'the file was asked for')
+      // The sample has no pattern, so nothing is missing in it, and it can be saved. A message goes by itself after 12 seconds
+      await plain.waitForTimeout(2000)
+      assert.equal(await plain.locator('.note').count(), 0)
+      const [first] = await Promise.all([plain.waitForEvent('download', { timeout: 120000 }), save()])
+      assert.match(first.suggestedFilename(), /\.png$/)
+      assert.equal(await plain.locator('.note[data-bad]').count(), 0)
+      await plain.keyboard.press('Escape')
+      // With a pattern it is said on the screen, and again in place of a picture that would show one plain colour
+      await plain.locator('.tree .part').filter({ hasText: 'Front plate' }).first().click()
+      await plain.getByPlaceholder('Find a material').fill('Checked, black and white')
+      await plain.locator('.chip').first().click()
+      await said.waitFor({ timeout: 30000 })
+      await plain.getByRole('button', { name: 'Close this message' }).click()
+      let downloads = 0
+      plain.on('download', () => void downloads++)
+      await save()
+      await said.waitFor({ timeout: 60000 })
+      await plain.waitForTimeout(3000)
+      assert.equal(await plain.getByRole('button', { name: 'Stop' }).count(), 0, 'nothing is being made any more')
+      assert.equal(downloads, 0)
+      await plain.unrouteAll()
+      const before = await plain.evaluate(() => performance.timeOrigin)
+      await plain.getByRole('button', { name: 'Load again' }).click()
+      await plain.waitForFunction((before) => performance.timeOrigin > before, before, { timeout: 30000 })
+      await drawn()
+      await plain.locator('.tree .part').filter({ hasText: 'Front plate' }).first().click()
+      await plain.getByPlaceholder('Find a material').fill('Checked, black and white')
+      await plain.locator('.chip[data-on]').filter({ hasText: 'Checked, black and white' }).waitFor({ timeout: 5000 })
+      const [second] = await Promise.all([plain.waitForEvent('download', { timeout: 120000 }), save()])
+      await second.saveAs(join(folder, 'smoke-pattern.png'))
+      assert.equal(await plain.locator('.note[data-bad]').count(), 0)
+      await plain.context().close()
+      console.log('pattern: without the file that draws it, nothing is said about a product that has none, and no picture is saved of one that has')
+    }
     console.log('missing: a file of the program that does not come is reported as that, and the page can be loaded again')
   }
 

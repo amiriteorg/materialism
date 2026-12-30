@@ -13,6 +13,7 @@ import type { Box } from '../core/math.ts'
 import { applyGrade, isNeutral } from '../core/grade.ts'
 import { isUnder, sheetMatrix, sideOf, sweepSheet } from '../core/sweep.ts'
 import { lightBehind } from '../core/tone.ts'
+import { MISSING, isMissing } from '../core/missing.ts'
 import { turnOf, turned, turnsFor } from '../core/turn.ts'
 import { isOwnPiece, isPlaced, spotIn } from '../core/pattern.ts'
 import type { Spot } from '../core/pattern.ts'
@@ -777,19 +778,36 @@ export class Stage {
     }
   }
 
+  /** Whether something that can be seen has a pattern that the graphics card calculates. */
+  get patterned(): boolean {
+    return !this.withoutFilter && this.scene.meshes.some((m) => m.visible && m.materials.some((o) => !!o.graph))
+  }
+
   /**
    * Until a new pattern is ready the renderer shows one plain colour. It only looks whether one is ready when it draws,
    * so while nothing else draws, waiting alone would never end.
    */
   private async patterns(render: Render, signal?: AbortSignal): Promise<void> {
+    const patterned = this.patterned
+    // Not before it draws does it see that there is a new pattern. Until then it says that none is missing
+    while (patterned && /preparing|compiling/.test(render.refine())) {
+      signal?.throwIfAborted()
+      await new Promise((r) => setTimeout(r, 16))
+    }
     let waiting = true
-    const ready = this.engine.waitForMaterialGraphs(signal ? { signal } : {}).then(() => void (waiting = false))
-    while (waiting) {
-      if (render.refine() === 'error') break
+    let missing = false
+    const ready = this.engine.waitForMaterialGraphs(signal ? { signal } : {}).then(({ state }) => {
+      waiting = false
+      missing = state.diagnostics.some((d) => isMissing(d.message))
+    })
+    for (let going = true; waiting && going; ) {
+      going = render.refine() !== 'error'
       await this.engine.display.canvas.pieces?.drawn()
       await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
     }
     signal?.throwIfAborted()
+    // A picture with one plain colour in place of the pattern is not what somebody wanted to save
+    if (patterned && missing) throw new Error(MISSING)
   }
 
   /** Off for a stage that only takes pictures and never shows one. */
