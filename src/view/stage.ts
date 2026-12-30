@@ -800,8 +800,8 @@ export class Stage {
       waiting = false
       missing = state.diagnostics.some((d) => isMissing(d.message))
     })
-    while (waiting) {
-      if (render.refine() === 'error') break
+    for (let going = true; waiting && going; ) {
+      going = render.refine() !== 'error'
       await this.engine.display.canvas.pieces?.drawn()
       await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
     }

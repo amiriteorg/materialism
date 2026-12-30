@@ -122,9 +122,10 @@ export function Viewport() {
     const patterns = async (): Promise<void> => {
       if (drawsPatterns !== 'unknown' || !stage.patterned) return
       drawsPatterns = 'asking'
-      const { state } = await stage.engine.waitForMaterialGraphs()
+      const { outcome, state } = await stage.engine.waitForMaterialGraphs()
       drawsPatterns = state.status === 'ready' ? 'yes' : 'unknown'
-      if (state.revision === told || !state.diagnostics.some((d) => isMissing(d.message))) return
+      // What it says can be about a product that isn't there any more
+      if (outcome !== 'settled' || !stage.patterned || state.revision === told || !state.diagnostics.some((d) => isMissing(d.message))) return
       told = state.revision
       s.sayWhy(new Error(MISSING))
     }

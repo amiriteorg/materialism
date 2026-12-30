@@ -1400,7 +1400,13 @@ const jobs: [string, () => Promise<void>][] = [
       // The file that draws patterns doesn't come. That only matters to a picture that has one, also when nothing had one before
       const without = await page.context().newPage()
       let asked = 0
-      await without.route(/materialGraph\/runtime\.js|\/runtime-/, (r) => (asked++, r.fulfill({ status: 404, contentType: 'text/html', body: '' })))
+      let answer = (): void => {}
+      const answered = new Promise<void>((done) => (answer = done))
+      await without.route(/materialGraph\/runtime\.js|\/runtime-/, async (r) => {
+        asked++
+        await answered
+        await r.fulfill({ status: 404, contentType: 'text/html', body: '' })
+      })
       await without.goto(page.url())
       await without.waitForFunction(() => /^\d\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
       const take = (id: string): Promise<string> => without.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/core/materials.ts'), import('/src/core/project.ts')]).then(async ([s, m, e]) => {
@@ -1408,8 +1414,13 @@ const jobs: [string, () => Promise<void>][] = [
         const next = '${id}' ? e.assignPreset(p, Object.keys(p.parts), m.preset('${id}')) : p
         return s.theStage().take(next, { width: 300, height: 200, samples: 4, transparent: false, type: 'image/png' }).then((b) => 'a picture', (x) => x.message)
       })`)
+      assert.equal(asked, 1, 'the file was asked for')
+      // It is still on its way when the picture begins
+      const early = take('plastic-checked')
+      await without.waitForTimeout(3000)
+      answer()
+      assert.match(await early, /A part of the program did not load/)
       assert.equal(await take(''), 'a picture')
-      assert.ok(asked > 0, 'the file was asked for')
       assert.equal(await without.locator('.note').count(), 0, 'nothing is missing in this product')
       assert.match(await take('plastic-checked'), /A part of the program did not load/)
       assert.equal(await take(''), 'a picture')
@@ -2055,6 +2066,33 @@ const jobs: [string, () => Promise<void>][] = [
       await page.evaluate(() => void (window as unknown as { mend(): void }).mend())
       await store("s.change({ ...s.project.value, name: 'Kept in the end 2' })")
       await page.locator('.note').waitFor({ state: 'detached', timeout: 3000 })
+      // An older one that is only ready after a newer one has failed doesn't take the warning away
+      await page.evaluate(() => {
+        const { query } = LockManager.prototype
+        LockManager.prototype.query = async function () {
+          Object.assign(window, { tidies: true })
+          while (!('go' in window)) await new Promise((done) => setTimeout(done, 20))
+          LockManager.prototype.query = query
+          return query.call(this)
+        }
+      })
+      await store("s.change({ ...s.project.value, name: 'Kept' })")
+      await page.waitForFunction(() => 'tidies' in window, undefined, { timeout: 5000 })
+      await store("s.change({ ...s.project.value, name: 'Not kept yet' })")
+      await page.evaluate(() => {
+        const { transaction } = IDBDatabase.prototype
+        IDBDatabase.prototype.transaction = () => { throw new Error('Full') }
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        IDBDatabase.prototype.transaction = transaction
+        Reflect.deleteProperty(document, 'hidden')
+      })
+      await page.locator('.note[data-bad]', { hasText: "can't keep your project" }).waitFor({ timeout: 5000 })
+      await page.evaluate(() => void Object.assign(window, { go: true }))
+      await page.waitForTimeout(1500)
+      assert.match(await page.locator('.note[data-bad]').innerText(), /can't keep your project/)
+      await store("s.change({ ...s.project.value, name: 'Kept in the end 2' })")
+      await page.locator('.note').waitFor({ state: 'detached', timeout: 3000 })
       await store("s.sayWhy(new Error('A part of the program did not load. Check your connection, then load the page again.'))")
       assert.equal((await page.locator('.note[data-bad]').innerText()).includes("can't keep your project"), false)
       assert.equal((await after(() => page.getByRole('button', { name: 'Load again' }).click()))[0], 'Kept in the end 2')
@@ -2185,11 +2223,11 @@ const jobs: [string, () => Promise<void>][] = [
       await fourth.reload()
       const readSlowly = (p: Page, file: string, bytes: string, then = 's.openFiles([file])'): Promise<unknown> => p.evaluate(`import('/src/app/store.ts').then(async (s) => {
         const file = new File([${bytes}], '${file}')
-        file.arrayBuffer = async () => (window.began = true, await new Promise((done) => setTimeout(done, 4000)), File.prototype.arrayBuffer.call(file))
+        file.arrayBuffer = async () => (window.began = (window.began ?? 0) + 1, await new Promise((done) => setTimeout(done, 4000)), File.prototype.arrayBuffer.call(file))
         delete window.began
         window.reading = ${then}
       })`)
-      const began = (p: Page): Promise<unknown> => p.waitForFunction(() => 'began' in window, undefined, { timeout: 10000 })
+      const began = (p: Page, files = 1): Promise<unknown> => p.waitForFunction((files) => ((window as unknown as { began?: number }).began ?? 0) >= files, files, { timeout: 10000 })
       /** Until every file is dealt with. A question that nobody can answer any more would never end. */
       const dealt = (p: Page): Promise<unknown> => p.evaluate("Promise.race([window.reading, new Promise((_, failed) => setTimeout(() => failed(new Error('a file is still waiting')), 15000))])")
       const answer = (p: Page, name: string): Promise<void> => p.locator('dialog[open]').getByRole('button', { name }).click({ timeout: 15000 })
@@ -2217,7 +2255,7 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await name(sixth), 'Table radio')
       // Two at once, and each one has a question of its own: when both have been read, and before that
       await readSlowly(sixth, 'own.materialism', own, 'Promise.all([s.openOwn(file), s.openOwn(file)])')
-      await began(sixth)
+      await began(sixth, 2)
       await change('Two at once')
       for (const says of ['Cancel', 'Cancel']) await answer(sixth, says).then(() => sixth.waitForTimeout(300))
       await dealt(sixth)
@@ -2283,6 +2321,40 @@ const jobs: [string, () => Promise<void>][] = [
       await ready(copy)
       assert.equal(await name(copy), 'Newer')
       await copy.close()
+      // Nothing is kept yet, and somebody opens a file while the program is still finding that out. The sample stays away
+      const fresh = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 900 } })
+      const first = await fresh.newPage()
+      await first.addInitScript(() => {
+        const { request } = LockManager.prototype as unknown as { request(...how: unknown[]): Promise<unknown> }
+        const soon = window.setTimeout
+        Object.assign(LockManager.prototype, {
+          async request(...how: unknown[]) {
+            Object.assign(window, { asked: true })
+            while (!('go' in window)) await new Promise((done) => setTimeout(done, 20))
+            return request.apply(this, how)
+          },
+        })
+        // What comes at once on a quick computer takes a moment on this one
+        Object.assign(window, { setTimeout: (what: () => void, ms?: number, ...more: unknown[]) => soon(what, ms ?? 1500, ...more) })
+      })
+      await first.goto(page.url())
+      await first.waitForFunction(() => 'asked' in window, undefined, { timeout: 60000 })
+      await first.evaluate(`import('/src/app/store.ts').then(async (s) => {
+        const file = new File([${own}], 'own.materialism')
+        file.arrayBuffer = async () => (window.go = true, await new Promise((done) => setTimeout(done, 500)), File.prototype.arrayBuffer.call(file))
+        await s.openFiles([file])
+      })`)
+      await ready(first)
+      await first.waitForTimeout(2000)
+      assert.equal(await first.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
+      assert.ok((await first.locator('.tree .part').count()) > 5)
+      // It is kept too when the page is loaded again, although it is in a file
+      await first.evaluate("import('/src/app/store.ts').then((s) => void s.loadAgain())").catch(() => {})
+      await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 30000 })
+      await first.evaluate(() => void Object.assign(window, { go: true }))
+      await ready(first)
+      assert.equal(await first.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
+      await fresh.close()
       // A browser that gives no locks: the program starts, and says that it can't keep the project
       const none = await page.context().newPage()
       await none.addInitScript(() => Object.assign(LockManager.prototype, { request: () => Promise.reject(new DOMException('No locks here', 'SecurityError')) }))

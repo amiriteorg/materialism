@@ -605,8 +605,9 @@ function watch(): () => boolean {
   return () => edits !== mark || resets !== which
 }
 
-export async function openSample(): Promise<void> {
-  if (!(await mayLeave())) return
+/** With `begun` nobody has asked for it, so whatever came since then stays. */
+export async function openSample(begun?: () => boolean): Promise<void> {
+  if (!(await mayLeave()) || begun?.()) return
   // Over nothing it can be there at once. Over another project it has to wait until that one is gone
   if (Object.keys(project.value.parts).length === 0) poster.value = 'loading'
   const late = watch()
@@ -718,7 +719,8 @@ async function keepNow(leaving = false): Promise<void> {
   writing = keep({ id: tab, project: p, filed: edits === filed, sample: sample.value, fresh }, large).then(
     () => {
       written = Math.max(written, mark)
-      canKeep()
+      // A later one can have failed in the meantime
+      if (mark === changed) canKeep()
     },
     // A full disk or a private window
     cannotKeep,
@@ -732,7 +734,7 @@ export async function loadAgain(): Promise<void> {
   warned = false
   await working('Loading the page again', async () => {
     // It can take a moment until it is known where to keep it. If that doesn't come at all, it can't be kept
-    if (unkept()) await Promise.race([known, new Promise((r) => setTimeout(r, 10000))])
+    if (changed !== written) await Promise.race([known, new Promise((r) => setTimeout(r, 10000))])
     // Somebody can change something while it is being written
     for (let mark = -1; mark !== changed && !warned; ) {
       mark = changed
@@ -793,7 +795,7 @@ async function begin(): Promise<void> {
     nowKnown()
     soon()
   }
-  if (!late()) await openSample()
+  if (!late()) await openSample(late)
 }
 
 // Materials
