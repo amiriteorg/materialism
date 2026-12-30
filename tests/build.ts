@@ -114,10 +114,14 @@ if (kind === 'phone') {
     } as typeof getExtension
     // How large each texture is, to see what is read from beyond the edge
     const sizes = new WeakMap<WebGLTexture, [number, number]>()
+    // Those that have not been copied to since they got their size
+    const fresh = new WeakSet<WebGLTexture>()
     const { texStorage2D, texImage2D, copyTexSubImage2D } = it
     const note = (gl: WebGL2RenderingContext, target: number, w: number, h: number): void => {
       const texture = target === gl.TEXTURE_2D && (gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null)
-      if (texture) sizes.set(texture, [w, h])
+      if (!texture) return
+      sizes.set(texture, [w, h])
+      fresh.add(texture)
     }
     it.texStorage2D = function (this: WebGL2RenderingContext, ...a) {
       note(this, a[0], a[3], a[4])
@@ -131,6 +135,9 @@ if (kind === 'phone') {
       const from = this.getFramebufferAttachmentParameter(this.READ_FRAMEBUFFER, this.COLOR_ATTACHMENT0, this.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) as WebGLTexture | null
       const [w, h] = (from && sizes.get(from)) ?? [Infinity, Infinity]
       if (a[4] + a[6] > w || a[5] + a[7] > h) console.error(`a piece of ${a[6]} x ${a[7]} was copied from a picture of ${w} x ${h}`)
+      const to = this.getParameter(this.TEXTURE_BINDING_2D) as WebGLTexture | null
+      const [tw, th] = (to && sizes.get(to)) ?? [0, 0]
+      if (to && fresh.delete(to) && tw * th > w * h) console.error(`a copy of ${tw} x ${th} was made for a picture of ${w} x ${h}`)
       return copyTexSubImage2D.apply(this, a)
     }
     let draws = 0
@@ -165,6 +172,15 @@ try {
   await samples(60)
   console.log(`60 samples after ${((Date.now() - t) / 1000).toFixed(1)} s`)
   await page.screenshot({ path: join(folder, `smoke${kind ?? ''}.png`) })
+
+  if (kind === 'phone') {
+    // A wide picture and then a tall one
+    for (const [width, height] of [[1700, 420], [500, 1300], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.waitForTimeout(700)
+      await samples(10)
+    }
+  }
 
   // A style is a filter of the browser, which the policy must let through
   await page.locator('.modes').getByRole('button', { name: 'Film' }).click()

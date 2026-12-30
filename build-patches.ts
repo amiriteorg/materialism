@@ -457,7 +457,9 @@ export class WebGLFullQuadPass {
             this._outputParams = params;
         }
         for (const key of ['_width', '_height', '_capacityWidth', '_capacityHeight', '_reserveCapacity']) sum[key] = this[key];
-        before.ensureStorage(gl, Math.max(width, before.width), Math.max(height, before.height));
+        // Never as wide as the widest and as high as the highest one: after a wide and a tall picture, that is a huge square
+        const fits = before.width >= width && before.height >= height;
+        before.ensureStorage(gl, fits ? before.width : width, fits ? before.height : height);
         for (const name of this._outputs) {
             sum._frameBuffer.bind(renderer, [sums[name]]);
             before.bind(gl, 0);

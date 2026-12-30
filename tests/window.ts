@@ -32,11 +32,11 @@ async function give(open: () => Promise<unknown>, files: { name: string; mimeTyp
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), open()])
   await chooser.setFiles(files)
 }
-async function saved(start: () => Promise<unknown>, timeout = 240000): Promise<{ name: string; path: string; bytes: Buffer }> {
+async function saved(start: () => Promise<unknown>, timeout = 240000): Promise<{ name: string; path: string; url: string; bytes: Buffer }> {
   const [d] = await Promise.all([page.waitForEvent('download', { timeout }) as Promise<Download>, start()])
   const path = join(folder, d.suggestedFilename())
   await d.saveAs(path)
-  return { name: d.suggestedFilename(), path, bytes: readFileSync(path) }
+  return { name: d.suggestedFilename(), path, url: d.url(), bytes: readFileSync(path) }
 }
 const at = async (x: number, y: number): Promise<[number, number]> => {
   const b = (await sheet.boundingBox())!
@@ -1088,17 +1088,22 @@ const jobs: [string, () => Promise<void>][] = [
       const deep = await seen()
       await shot('14-deep')
       assert.ok((await measure(deep, await around(await find('Strap'), 0.03), flat)).change > 0.5, 'real depth has to be seen')
-      const type = page.evaluate(() => new Promise<string>((tell) => {
+      await page.evaluate(() => {
         const { createObjectURL } = URL
+        const types = Object.assign(window, { types: {} as Record<string, string> }).types
         URL.createObjectURL = (x) => {
-          if (x instanceof Blob && !x.type.startsWith('image/')) tell(x.type)
-          return createObjectURL.call(URL, x)
+          const url = createObjectURL.call(URL, x)
+          if (x instanceof Blob) types[url] = x.type
+          return url
         }
-      }))
+      })
       const kept = await saveProject()
       assert.equal(kept.name, 'Table radio.materialism')
-      assert.equal(await type, 'application/octet-stream', 'an iPhone adds .zip to the name of a zip')
-      // One that an iPhone has saved before
+      const type = await page.evaluate((url) => (window as unknown as { types: Record<string, string> }).types[url], kept.url)
+      assert.equal(type, 'application/octet-stream', 'an iPhone adds .zip to the name of a zip')
+      // One that an iPhone has saved before, and nothing of it is there any more
+      await menu('New project')
+      assert.equal(await page.locator('.tree .part').count(), 0)
       await openFiles([{ name: `${kept.name}.zip`, mimeType: 'application/zip', buffer: kept.bytes }])
       await settle(80)
       assert.equal(await materialOf('Case'), 'Oak veneer, oiled')

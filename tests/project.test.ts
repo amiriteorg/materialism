@@ -504,5 +504,5 @@ test('a page that visitors turn asks no other address for anything', () => {
 
 test('a project is known by its name, also when a phone has changed it', () => {
   for (const name of ['Lamp.materialism', 'Lamp.materialism.zip', 'Lamp.materialism-2.zip', 'Lamp.materialism (1)', 'my.lamp.Materialism']) assert.ok(isProject(name), name)
-  for (const name of ['Lamp.zip', 'materialism.zip', 'Lamp.materialism.step', 'materialism', 'Lamp.glb']) assert.ok(!isProject(name), name)
+  for (const name of ['Lamp.materialism-assets.zip', 'Lamp.zip', 'materialism.zip', 'Lamp.materialism.step', 'materialism', 'Lamp.glb']) assert.ok(!isProject(name), name)
 })
