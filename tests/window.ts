@@ -2586,7 +2586,7 @@ const jobs: [string, () => Promise<void>][] = [
       await ready(quick)
       assert.equal(await quick.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
       await quick.context().close()
-      // Twelve other tabs with newer projects: the one that this tab lets go of stays in the browser, with its shapes
+      // Twelve other tabs with newer projects: the one that this tab had until now stays in the browser, with its shapes
       const others = await fresh.newPage()
       await others.goto(`${new URL(page.url()).origin}/about.html`)
       /** What the browser has, and which shapes and pictures of those it has. */
@@ -2601,7 +2601,7 @@ const jobs: [string, () => Promise<void>][] = [
           }
         }
       }))
-      const twelve = (held: boolean, ahead: number): Promise<void> => others.evaluate(([held, ahead]) => new Promise<void>((done) => {
+      const twelve = (held: boolean): Promise<void> => others.evaluate((held) => new Promise<void>((done) => {
         const open = indexedDB.open('materialism')
         open.onsuccess = () => {
           const t = open.result.transaction(['projects'], 'readwrite')
@@ -2609,18 +2609,18 @@ const jobs: [string, () => Promise<void>][] = [
           all.onsuccess = () => {
             for (let i = 0; i < 12; i++) {
               const id = `p-other-${i}`
-              t.objectStore('projects').put({ ...all.result[0], id, project: { ...all.result[0].project, name: `Other ${i}` }, large: [], at: Date.now() + ahead + i }, id)
+              t.objectStore('projects').put({ ...all.result[0], id, project: { ...all.result[0].project, name: `Other ${i}` }, large: [], at: Date.now() + i }, id)
               if (held) void navigator.locks.request(`materialism ${id}`, () => new Promise(() => {}))
             }
           }
           t.oncomplete = () => (open.result.close(), done())
         }
-      }), [held, ahead] as const)
-      /** This tab lets go of its project, because somebody is quicker than the browser. */
-      const quicker = async (before: string, now: string, held: boolean, trouble = '', ahead = 0): Promise<[string, string[]][]> => {
+      }), held)
+      /** This tab gets another project, because somebody is quicker than the browser. */
+      const quicker = async (before: string, now: string, held: boolean, trouble = ''): Promise<[string, string[]][]> => {
         await first.evaluate(`import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: '${before}' }))`)
         await first.waitForTimeout(3000)
-        await twelve(held, ahead)
+        await twelve(held)
         await first.reload()
         await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 60000 })
         await first.evaluate(`import('/src/app/store.ts').then((s) => { ${trouble}; window.go = true; s.change({ ...s.project.value, name: '${now}' }) })`)
@@ -2631,26 +2631,27 @@ const jobs: [string, () => Promise<void>][] = [
         return (await inBrowser()).map((x): [string, string[]] => [x.name, x.lost]).sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true }))
       }
       const rest = (from: number): [string, string[]][] => Array.from({ length: 12 - from }, (_, i) => [`Other ${i + from}`, []])
-      assert.deepEqual(await quicker('Let go of', 'Quicker', true), [['Let go of', []], ...rest(0), ['Quicker', []]])
-      // The same when those twelve tabs are closed: then the oldest ones go, and not the one that was open until now
+      assert.deepEqual(await quicker('Former', 'Quicker', true), [['Former', []], ...rest(0), ['Quicker', []]])
+      // The same when those twelve tabs are closed: the one that was open until now stays with this tab, and doesn't count
       await others.reload()
       await first.evaluate(`import('/src/app/store.ts').then(async (s) => void s.openFiles([new File([${own}], 'own.materialism')]))`)
       await answer(first, "Don't save")
       await first.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 15000 })
-      assert.deepEqual(await quicker('Just open', 'Quickest', false), [['Just open', []], ...rest(1), ['Quickest', []]])
-      // Nor when somebody has set the clock back an hour, and all of the others seem newer
-      assert.deepEqual(await quicker('An hour ago', 'Now', false, '', 3_600_000), [['An hour ago', []], ['Now', []], ...rest(0)])
-      // And when the browser can't read or write in just that moment, both of them are kept all the same
-      for (const mode of ['readwrite', 'readonly']) {
-        const kept = await quicker(`Before ${mode}`, `Kept after ${mode}`, false, `const { transaction } = IDBDatabase.prototype
-          IDBDatabase.prototype.transaction = function (stores, mode) {
-            if (mode !== '${mode}' || stores.join() !== 'projects') return transaction.apply(this, arguments)
-            IDBDatabase.prototype.transaction = transaction
-            window.failed = true
-            throw new DOMException('Not now', 'UnknownError')
-          }`)
+      assert.deepEqual(await quicker('Just open', 'Quickest', false), [['Just open', []], ...rest(0), ['Quickest', []]])
+      // And when the browser can't read in just that moment, before or after this tab has its project, both are kept all the same
+      const notNow = `const { transaction } = IDBDatabase.prototype
+        IDBDatabase.prototype.transaction = function (stores, mode) {
+          if (mode !== 'readonly' || stores.join() !== 'projects') return transaction.apply(this, arguments)
+          IDBDatabase.prototype.transaction = transaction
+          window.failed = true
+          throw new DOMException('Not now', 'UnknownError')
+        }`
+      await first.addInitScript({ content: `if (sessionStorage.getItem('fails')) { sessionStorage.removeItem('fails'); ${notNow} }` })
+      for (const when of ['before', 'after']) {
+        if (when === 'before') await first.evaluate(() => sessionStorage.setItem('fails', 'yes'))
+        const kept = await quicker(`Made ${when}`, `Kept ${when}`, false, when === 'after' ? notNow : '')
         assert.equal(await first.evaluate('window.failed'), true)
-        for (const name of ['Before', 'Kept after']) assert.ok(kept.some((x) => x[0] === `${name} ${mode}`), `${name}: ${kept.join()}`)
+        for (const name of ['Made', 'Kept']) assert.ok(kept.some((x) => x[0] === `${name} ${when}`), `${name}: ${kept.join()}`)
       }
       await fresh.close()
       // A browser that gives no locks: the program starts, and says that it can't keep the project

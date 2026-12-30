@@ -79,18 +79,13 @@ export const rework = <T>(key: string, change: (old: T | undefined) => T): Promi
 
 const lockName = (id: string): string => `${NAME} ${id}`
 
-/** Lets go of the project that this tab has, so that another tab can have it. */
-let letGo = (): void => {}
-
-/** True when no other tab has this project. This tab then has it until it takes another one or is closed. */
+/** True when no other tab has this project. This tab then has it until it is closed. */
 function take(id: string): Promise<boolean> {
   if (!navigator.locks) return Promise.resolve(true)
   return new Promise((done, failed) => {
     const asked = navigator.locks.request(lockName(id), { ifAvailable: true }, (lock) => {
       done(lock !== null)
-      if (!lock) return
-      letGo()
-      return new Promise<void>((free) => (letGo = free))
+      return lock ? new Promise(() => {}) : undefined
     })
     asked.catch(failed)
   })
@@ -150,25 +145,12 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
   return { id, last: { ...found, get: <T>(name: string) => large.get(name) as T | undefined } }
 }
 
-/** Gives this tab a project of its own in place of the one that it has claimed. */
+/** Gives this tab a project of its own beside the one that it had. */
 export async function another(): Promise<string> {
+  // That one stays with this tab as well, until it is closed. Otherwise it could be the oldest one of a closed tab, and go.
+  // When this tab doesn't have it yet, the page before this one may take a moment to let go of it
   const before = sessionStorage.getItem(NAME)
-  // That one was open until now. Of the projects of closed tabs the oldest go first, so it counts as the newest
-  if (before) {
-    const newest = await run<boolean>(['projects'], 'readwrite', (store, done) => {
-      const r = store('projects').getAll() as IDBRequest<Kept[]>
-      r.onsuccess = () => {
-        const at = Date.now()
-        // Somebody has set the clock back
-        if (r.result.some((x) => x.at > at)) return done(false)
-        const own = r.result.find((x) => x.id === before)
-        if (own) store('projects').put({ ...own, at } satisfies Kept, before)
-        done(true)
-      }
-    }).catch(() => false)
-    // It could be the first to go. So this tab holds on to it for as long as it is open
-    if (!newest) letGo = () => {}
-  }
+  if (before) navigator.locks?.request(lockName(before), () => new Promise(() => {})).catch(() => {})
   const id = newId('p')
   await take(id)
   sessionStorage.setItem(NAME, id)
