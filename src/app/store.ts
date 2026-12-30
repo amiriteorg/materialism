@@ -455,13 +455,14 @@ let given: Light | null = edit.lightOf(project.value)
 
 /** Says no when the project was not left for it, or when somebody has opened another one. Then the next file has to stay away too. */
 async function addModel(file: File, beside: Map<string, File>): Promise<boolean> {
-  if (sample.value && !(await mayLeave())) return false
-  const late = watch()
   const still = here()
+  if (sample.value && !(await mayLeave())) return false
+  // While that was asked or saved, another project may have come
+  if (!still() && !sample.value) return false
+  const late = watch()
   const opened = await working(`Opening ${file.name}`, () => openModel(file, { beside }))
   // By now somebody may have changed the sample, or what the browser had kept has come back
   if (opened && sample.value && late() && !(await mayLeave())) return false
-  // While that was asked, another project may have come
   if (!still() && !sample.value) return false
   if (!opened) return true
   await working(`Opening ${file.name}`, async () => {
@@ -484,9 +485,10 @@ async function addModel(file: File, beside: Map<string, File>): Promise<boolean>
         p = edit.useLight(p, given)
       }
       // There is nothing to take back in front of a first model, unless somebody has removed the one before
-      before ? history.push(p, step) : history.reset(p)
+      // As a new object, because the step has to know the camera too
+      before ? history.push({ ...p }, step) : history.reset(p)
       rest()
-      show(p)
+      show(history.current)
       greeting.value = {}
     }
     say(`${file.name}: ${opened.parts.length} ${opened.parts.length === 1 ? 'part' : 'parts'}`)

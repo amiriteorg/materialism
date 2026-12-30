@@ -2348,6 +2348,35 @@ const jobs: [string, () => Promise<void>][] = [
       await dealt(sixth)
       assert.deepEqual((await state()).slice(1), [[], 0])
       await sixth.locator('.note[data-bad]', { hasText: 'late.obj was not opened' }).waitFor({ timeout: 5000 })
+      // Or while the sample is being saved before another project, which has a model of the same name
+      await run("s.change({ ...s.project.value, name: 'Another product' })")
+      await run(`await s.openFiles([new File([${three}], 'three.obj')])`)
+      const product = `await Promise.all([import('/src/app/store.ts'), import('/src/io/file.ts')]).then(async ([s, f]) => {
+        const a = f.noAssets()
+        const p = s.project.value
+        for (const x of Object.values(p.parts)) a.shapes.set(x.shape, s.shapeOf(x.shape))
+        return f.saveProject(p, a)
+      })`
+      await sixth.evaluate(`(async () => { window.product = ${product} })()`)
+      const its = await width()
+      await run(`void s.openSample()`)
+      await answer(sixth, "Don't save")
+      await sixth.waitForFunction(() => !!document.querySelector('.sample'), undefined, { timeout: 30000 })
+      await run(`s.change({ ...s.project.value, name: 'My radio' })
+        const { postMessage } = Worker.prototype
+        Worker.prototype.postMessage = function (...what) { setTimeout(() => postMessage.apply(this, what), 2000) }
+        window.mend = () => (Worker.prototype.postMessage = postMessage)
+        void s.openOwn(new File([window.product], 'another.materialism'))`)
+      await answer(sixth, 'Save project')
+      await sixth.waitForTimeout(500)
+      await sixth.evaluate(`import('/src/app/store.ts').then((s) => {
+        window.mend()
+        window.reading = s.openFiles([new File([${three}], 'incoming.obj'), new File([${wider}], 'three.obj')])
+      })`)
+      await dealt(sixth)
+      assert.deepEqual(await state(), ['Another product', ['three.obj'], 3])
+      assert.equal(await width(), its)
+      await sixth.locator('.note[data-bad]', { hasText: 'incoming.obj, three.obj were not opened' }).waitFor({ timeout: 5000 })
       // A label that is still being read when the first model takes the place of the sample belongs to that model
       await run('await s.openSample()')
       await readSlowly(sixth, 'logo.png', logo)
@@ -2357,18 +2386,24 @@ const jobs: [string, () => Promise<void>][] = [
       assert.deepEqual((await state()).slice(1), [['three.obj'], 3])
       assert.equal(await sixth.evaluate("import('/src/app/store.ts').then((s) => !!s.imageOf(s.waitingLabel.value.image))"), true)
       // Somebody removes everything while two files are being read. The second one opens, and every step can still be taken back
-      await run("s.change({ ...s.project.value, name: 'Mine' })")
-      await readSlowly(sixth, 'three.obj', three, `s.openFiles([file, new File([${three}], 'four.obj')])`)
+      await sixth.evaluate("Promise.all([import('/src/app/store.ts'), import('/src/core/project.ts')]).then(([s, e]) => void s.change({ ...e.changeLight(s.project.value, { exposure: 0.3 }), name: 'Mine' }))")
+      const target = (): Promise<number> => sixth.evaluate("import('/src/app/store.ts').then((s) => s.project.value.camera.target[0])") as Promise<number>
+      const near = await target()
+      const far = JSON.stringify(threeParts(false).replace(/^v (\S+)/gm, (_, x: string) => `v ${Number(x) + 10000}`))
+      await readSlowly(sixth, 'three.obj', three, `s.openFiles([file, new File([${far}], 'four.obj')])`)
       await began(sixth)
       await sixth.evaluate("Promise.all([import('/src/app/store.ts'), import('/src/core/project.ts')]).then(([s, e]) => void s.change({ ...e.removeParts(s.project.value, Object.keys(s.project.value.parts)), files: [] }))")
       await dealt(sixth)
       assert.deepEqual(await state(), ['Mine', ['four.obj'], 3])
+      assert.ok((await target()) - near > 9000, `the camera looks at ${await target()}`)
       await run('s.undo()')
       assert.deepEqual(await state(), ['Mine', [], 0])
       await run('s.redo()')
       assert.deepEqual(await state(), ['Mine', ['four.obj'], 3])
+      assert.ok((await target()) - near > 9000, `the camera looks at ${await target()}`)
       await run('s.undo(); s.undo()')
       assert.deepEqual(await state(), ['Mine', ['three.obj'], 3])
+      assert.equal(await target(), near)
       // And it says so when there is nothing left to update
       await readSlowly(sixth, 'three.obj', three, 's.updateModel(s.project.value.files[0].id, file)')
       await began(sixth)
