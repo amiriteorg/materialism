@@ -2428,6 +2428,21 @@ const jobs: [string, () => Promise<void>][] = [
       await dealt(sixth)
       assert.deepEqual(await state(), ['Mine', ['three.obj'], 3])
       await sixth.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 5000 })
+      await run("s.saving.value = false; s.say('Ready')")
+      // Also a picture that somebody begins while the project is being saved for the other one
+      await readSlowly(sixth, 'own.materialism', own)
+      await began(sixth)
+      await run("s.change({ ...s.project.value, name: 'Saved first' })")
+      await sixth.locator('dialog[open]').waitFor({ timeout: 15000 })
+      await run(`const { postMessage } = Worker.prototype
+        Worker.prototype.postMessage = function (...what) { setTimeout(() => postMessage.apply(this, what), 2000) }
+        window.mend = () => (Worker.prototype.postMessage = postMessage)`)
+      await answer(sixth, 'Save project')
+      await sixth.locator('.busy', { hasText: 'Saving' }).waitFor({ timeout: 5000 })
+      await run('window.mend(); s.saving.value = true')
+      await dealt(sixth)
+      assert.deepEqual(await state(), ['Saved first', ['three.obj'], 3])
+      await sixth.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 5000 })
       await run('s.saving.value = false')
       // And it says so when there is nothing left to update
       await readSlowly(sixth, 'three.obj', three, 's.updateModel(s.project.value.files[0].id, file)')

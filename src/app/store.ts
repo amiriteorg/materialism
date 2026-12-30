@@ -596,17 +596,20 @@ function mayLeave(begun?: () => boolean): Promise<boolean> {
   asked = answer.catch(() => {}).then(() => new Promise((next) => setTimeout(next)))
   return answer
 }
+/** The pictures that are being made still need the shapes of the project. */
+function making(): boolean {
+  if (saving.value) say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
+  return saving.value
+}
 async function ask(): Promise<boolean> {
-  // The pictures that are being made still need its shapes
-  if (saving.value) {
-    say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
-    return false
-  }
+  if (making()) return false
   if (edits === filed || isUntouched()) return true
   const answer = await new Promise<'save' | 'drop' | 'stay'>((done) => (leaving.value = done))
   leaving.value = null
+  if (answer === 'stay') return false
   if (answer === 'save') await download()
-  return answer === 'drop' || (answer === 'save' && edits === filed)
+  // While it was being saved, somebody may have begun a picture or changed something
+  return !making() && (answer === 'drop' || edits === filed)
 }
 
 export async function openOwn(file: File): Promise<void> {
