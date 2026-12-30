@@ -2404,6 +2404,31 @@ const jobs: [string, () => Promise<void>][] = [
       await run('s.undo(); s.undo()')
       assert.deepEqual(await state(), ['Mine', ['three.obj'], 3])
       assert.equal(await target(), near)
+      // The second first model gets its light by itself as well, but not when somebody has chosen one
+      const light = (): Promise<[string, number]> => sixth.evaluate("import('/src/app/store.ts').then((s) => [s.currentLight.value.name, s.currentLight.value.exposure])") as Promise<[string, number]>
+      const model = `await s.openFiles([new File([${three}], 'three.obj')])`
+      await run('void s.startNew()')
+      await answer(sixth, "Don't save")
+      await sixth.waitForFunction(() => document.querySelectorAll('.tree .part').length === 0, undefined, { timeout: 15000 })
+      const [empty] = await light()
+      await run(`s.change({ ...s.project.value, name: 'Mine' }); ${model}`)
+      const [bright, exposure] = await light()
+      assert.notEqual(bright, empty)
+      await run(`s.undo(); ${model}`)
+      assert.deepEqual(await light(), [bright, exposure])
+      await run('s.undo()')
+      await sixth.evaluate("Promise.all([import('/src/app/store.ts'), import('/src/core/project.ts')]).then(([s, e]) => void s.change(e.changeLight(s.project.value, { exposure: 0.3 })))")
+      await run(model)
+      assert.deepEqual(await light(), [empty, 0.3])
+      // While a picture is being made its shapes have to stay, also when a project that was asked for before comes only now
+      await run('await s.download()')
+      await readSlowly(sixth, 'own.materialism', own)
+      await began(sixth)
+      await run('s.saving.value = true')
+      await dealt(sixth)
+      assert.deepEqual(await state(), ['Mine', ['three.obj'], 3])
+      await sixth.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 5000 })
+      await run('s.saving.value = false')
       // And it says so when there is nothing left to update
       await readSlowly(sixth, 'three.obj', three, 's.updateModel(s.project.value.files[0].id, file)')
       await began(sixth)
@@ -2497,8 +2522,6 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await quick.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
       await quick.context().close()
       // Twelve other tabs with newer projects: the one that this tab lets go of stays in the browser, with its shapes
-      await first.evaluate("import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: 'Let go of' }))")
-      await first.waitForTimeout(3000)
       const others = await fresh.newPage()
       await others.goto(`${new URL(page.url()).origin}/about.html`)
       /** What the browser has, and which shapes and pictures of those it has. */
@@ -2513,7 +2536,7 @@ const jobs: [string, () => Promise<void>][] = [
           }
         }
       }))
-      await others.evaluate(() => new Promise<void>((done) => {
+      const twelve = (held: boolean): Promise<void> => others.evaluate((held) => new Promise<void>((done) => {
         const open = indexedDB.open('materialism')
         open.onsuccess = () => {
           const t = open.result.transaction(['projects'], 'readwrite')
@@ -2521,23 +2544,35 @@ const jobs: [string, () => Promise<void>][] = [
           all.onsuccess = () => {
             for (let i = 0; i < 12; i++) {
               const id = `p-other-${i}`
-              t.objectStore('projects').put({ ...all.result[0], id, project: { ...all.result[0].project, name: `Other ${i}` }, large: [], at: Date.now() + 1000 + i }, id)
-              void navigator.locks.request(`materialism ${id}`, () => new Promise(() => {}))
+              t.objectStore('projects').put({ ...all.result[0], id, project: { ...all.result[0].project, name: `Other ${i}` }, large: [], at: Date.now() + i }, id)
+              if (held) void navigator.locks.request(`materialism ${id}`, () => new Promise(() => {}))
             }
           }
           t.oncomplete = () => (open.result.close(), done())
         }
-      }))
-      await first.reload()
-      await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 60000 })
-      await first.evaluate("import('/src/app/store.ts').then((s) => { window.go = true; s.change({ ...s.project.value, name: 'Quicker' }) })")
-      await ready(first)
-      await first.waitForTimeout(4000)
-      assert.equal(await name(first), 'Quicker')
-      assert.equal(await first.locator('dialog[open]').count(), 0)
-      const there = await inBrowser()
-      assert.deepEqual(there.filter((x) => !x.name.startsWith('Other')).map((x) => [x.name, x.lost]).sort(), [['Let go of', []], ['Quicker', []]])
-      assert.equal(there.length, 14)
+      }), held)
+      /** This tab lets go of its project, because somebody is quicker than the browser. */
+      const quicker = async (before: string, now: string, held: boolean): Promise<[string, string[]][]> => {
+        await first.evaluate(`import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: '${before}' }))`)
+        await first.waitForTimeout(3000)
+        await twelve(held)
+        await first.reload()
+        await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 60000 })
+        await first.evaluate(`import('/src/app/store.ts').then((s) => { window.go = true; s.change({ ...s.project.value, name: '${now}' }) })`)
+        await ready(first)
+        await first.waitForTimeout(4000)
+        assert.equal(await name(first), now)
+        assert.equal(await first.locator('dialog[open]').count(), 0)
+        return (await inBrowser()).map((x): [string, string[]] => [x.name, x.lost]).sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true }))
+      }
+      const rest = (from: number): [string, string[]][] => Array.from({ length: 12 - from }, (_, i) => [`Other ${i + from}`, []])
+      assert.deepEqual(await quicker('Let go of', 'Quicker', true), [['Let go of', []], ...rest(0), ['Quicker', []]])
+      // The same when those twelve tabs are closed: then the oldest ones go, and not the one that was open until now
+      await others.reload()
+      await first.evaluate(`import('/src/app/store.ts').then(async (s) => void s.openFiles([new File([${own}], 'own.materialism')]))`)
+      await answer(first, "Don't save")
+      await first.waitForFunction(() => document.querySelectorAll('.tree .part').length > 5, undefined, { timeout: 15000 })
+      assert.deepEqual(await quicker('Just open', 'Quickest', false), [['Just open', []], ...rest(1), ['Quickest', []]])
       await fresh.close()
       // A browser that gives no locks: the program starts, and says that it can't keep the project
       const none = await page.context().newPage()

@@ -152,6 +152,14 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
 
 /** Gives this tab a project of its own in place of the one that it has claimed. */
 export async function another(): Promise<string> {
+  const before = sessionStorage.getItem(NAME)
+  // That one was open until now. Of the projects of closed tabs the oldest go first, so it counts as the newest
+  if (before) {
+    await run<void>(['projects'], 'readwrite', (store) => {
+      const r = store('projects').get(before) as IDBRequest<Kept | undefined>
+      r.onsuccess = () => void (r.result && store('projects').put({ ...r.result, at: Date.now() } satisfies Kept, before))
+    })
+  }
   const id = newId('p')
   await take(id)
   sessionStorage.setItem(NAME, id)

@@ -450,8 +450,8 @@ export async function openFiles(files: File[]): Promise<void> {
   if (files.length > 0) say(`Materialism can't open ${files[0]!.name}. It opens ${MODELS.map((m) => m.toUpperCase()).join(', ')}, pictures for labels, and HDR or EXR for light.`, true)
 }
 
-/** The light that came with a project and that nobody chose. Every change of a light makes another one of it. */
-let given: Light | null = edit.lightOf(project.value)
+/** The lights that came with a project or a first model, and that nobody chose. Every change of a light makes another one of it. */
+const given = new WeakSet<Light>([edit.lightOf(project.value)])
 
 /** Says no when the project was not left for it, or when somebody has opened another one. Then the next file has to stay away too. */
 async function addModel(file: File, beside: Map<string, File>): Promise<boolean> {
@@ -468,7 +468,7 @@ async function addModel(file: File, beside: Map<string, File>): Promise<boolean>
   await working(`Opening ${file.name}`, async () => {
     const first = Object.keys(project.value.parts).length === 0 || sample.value
     // Somebody may have hung lamps before there was a product, or opened a project that has only a light
-    const untouched = sample.value || edit.lightOf(project.value) === given
+    const untouched = sample.value || given.has(edit.lightOf(project.value))
     if (sample.value) reset(edit.newProject(), noAssets())
     const before = history.canUndo
     take(opened)
@@ -481,8 +481,8 @@ async function addModel(file: File, beside: Map<string, File>): Promise<boolean>
       if (untouched) {
         const [w, h] = [60, 60 / aspect.value]
         const seen = survey(p.camera, targets({ project: p, passing: {} }), (part) => edit.materialOf(p, part), w, h, 3)
-        given = firstLight(brightnessOf(seen) ?? 0)
-        p = edit.useLight(p, given)
+        p = edit.useLight(p, firstLight(brightnessOf(seen) ?? 0))
+        given.add(edit.lightOf(p))
       }
       // There is nothing to take back in front of a first model, unless somebody has removed the one before
       // As a new object, because the step has to know the camera too
@@ -630,16 +630,19 @@ export async function startNew(): Promise<void> {
   current = turn
   sample.value = false
   const p = edit.newProject()
-  given = edit.lightOf(p)
+  given.add(edit.lightOf(p))
   came = p
   reset(p, noAssets())
   filed = edits
 }
 
-/** Tells whether somebody has opened or changed something since this was called. Moving the camera doesn't count. */
+/**
+ * Tells whether somebody has opened or changed something since this was called, or is making a picture, which still needs the
+ * shapes. Moving the camera doesn't count.
+ */
 function watch(): () => boolean {
   const [mark, which] = [edits, resets]
-  return () => edits !== mark || resets !== which
+  return () => edits !== mark || resets !== which || saving.value
 }
 
 export async function openSample(begun?: () => boolean): Promise<void> {
