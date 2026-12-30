@@ -112,8 +112,41 @@ if (kind === 'phone') {
     it.getExtension = function (this: WebGL2RenderingContext, name: string) {
       return name === 'EXT_float_blend' || name === 'OES_texture_float_linear' ? null : (getExtension as (name: string) => unknown).call(this, name)
     } as typeof getExtension
-    // How large each texture is, to see what is read from beyond the edge
-    const sizes = new WeakMap<WebGLTexture, [number, number]>()
+    // How large each texture is, to see what is read from beyond the edge, and what stays in memory
+    const sizes = new Map<WebGLTexture, [number, number]>()
+    // A deleted one stays for as long as it is attached to something
+    const deleted = new WeakSet<WebGLTexture>()
+    const attached = new Map<WebGLFramebuffer, Map<number, WebGLTexture | null>>()
+    const { deleteTexture, framebufferTexture2D, deleteFramebuffer } = it
+    const bound = (gl: WebGL2RenderingContext, target: number): Map<number, WebGLTexture | null> | undefined => {
+      const one = gl.getParameter(target === gl.READ_FRAMEBUFFER ? gl.READ_FRAMEBUFFER_BINDING : gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null
+      if (one && !attached.has(one)) attached.set(one, new Map())
+      return one ? attached.get(one) : undefined
+    }
+    it.deleteTexture = function (texture) {
+      if (texture) {
+        deleted.add(texture)
+        for (const target of [this.READ_FRAMEBUFFER, this.DRAW_FRAMEBUFFER]) {
+          const here = bound(this, target)
+          for (const [at, one] of here ?? []) if (one === texture) here!.delete(at)
+        }
+      }
+      deleteTexture.call(this, texture)
+    }
+    it.framebufferTexture2D = function (...a) {
+      bound(this, a[0])?.set(a[1], a[3])
+      framebufferTexture2D.apply(this, a)
+    }
+    it.deleteFramebuffer = function (one) {
+      if (one) attached.delete(one)
+      deleteFramebuffer.call(this, one)
+    }
+    Object.assign(window, {
+      held: (width: number) => {
+        const used = new Set([...attached.values()].flatMap((x) => [...x.values()]))
+        return [...sizes].filter(([texture, [w]]) => w === width && (!deleted.has(texture) || used.has(texture))).map(([texture, size]) => `${size.join(' x ')}${deleted.has(texture) ? ', still attached' : ''}`)
+      },
+    })
     // Those that have not been copied to since they got their size
     const fresh = new WeakSet<WebGLTexture>()
     const { texStorage2D, texImage2D, copyTexSubImage2D } = it
@@ -222,6 +255,23 @@ try {
     assert.ok(all.length >= least && longest < 1500, `${what}: ${all.length} pieces, the longest took ${longest} ms`)
   }
   await inPieces('the draft', 500)
+
+  if (kind === 'phone') {
+    // A see-through picture draws the shadow by itself, which nothing on the screen does then
+    await page.getByRole('button', { name: 'Render', exact: true }).click()
+    await page.getByLabel('Width').first().fill('1202')
+    await page.getByLabel('Width').first().press('Enter')
+    await page.getByRole('switch', { name: /See-through/ }).check()
+    await Promise.all([page.waitForEvent('download', { timeout: 400000 }), page.getByRole('button', { name: 'Save the picture' }).click()])
+    await page.waitForTimeout(1500)
+    const held = await page.evaluate(() => (window as unknown as { held: (width: number) => string[] }).held(1202))
+    console.log(`after a picture of 1202 points, ${held.length} of its size stay in memory`, held)
+    assert.deepEqual(held, [])
+    await pieces()
+    await page.getByRole('button', { name: 'Render', exact: true }).click()
+    await page.getByRole('switch', { name: /See-through/ }).uncheck()
+    await page.keyboard.press('Escape')
+  }
 
   // When the graphics card stops there is a message and no empty picture, and the next one can be saved right away
   let given = 0

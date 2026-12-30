@@ -426,16 +426,27 @@ function atMost(points, grid, width, height, maxNumTiles) {
     uniforms: { drawn: Shader.uniform('sampler2D'), before: Shader.uniform('sampler2D'), corner: Shader.uniform('ivec2', [0, 0]) },
     main: 'void main(){ivec2 p=ivec2(gl_FragCoord.xy);out_color=min(texelFetch(drawn,p,0),vec4(65504.0))+texelFetch(before,p-corner,0);}',
 });
+// All that add share these, for they do it one after the other. They are as large as the picture, so they go with it
+const shared = new WeakMap();
+function release(pass) {
+    const it = shared.get(pass._renderer);
+    if (!it) return;
+    for (const texture of [...it.drawn, it.before]) texture.dispose(pass._renderer.gl);
+    // It would come back as large as it was
+    it.before.resize(1, 1);
+    // A texture stays in memory for as long as it is attached to something
+    for (const { _frameBuffer } of [it.sum, pass]) _frameBuffer.dispose(pass._renderer);
+}
 export class WebGLFullQuadPass {
-    _alone;
     _addAlone(inputs, options) {
         const renderer = this._renderer, { gl } = renderer;
         const { x, y, ...piece } = options.scissor || { x: 0, y: 0, width: this._width, height: this._height };
         // A small picture gets pieces larger than itself, and a copy of one would take hundreds of megabytes
         const width = Math.min(piece.width, this._width - x), height = Math.min(piece.height, this._height - y);
         const params = this._outputParams;
-        this._alone ??= { drawn: {}, before: new Texture2D({ type: constants.FLOAT }), sum: new WebGLFullQuadPass('sum', renderer, { shader: sumFragment }) };
-        const { drawn, before, sum } = this._alone;
+        if (!shared.has(renderer)) shared.set(renderer, { drawn: [], before: new Texture2D({ type: constants.FLOAT }), sum: new WebGLFullQuadPass('sum', renderer, { shader: sumFragment }) });
+        const { before, sum, drawn: ready } = shared.get(renderer);
+        const drawn = Object.fromEntries(this._outputs.map((name, i) => [name, ready[i] ??= new Texture2D({ type: constants.HALF_FLOAT })]));
         this._prepareOutputs();
         const sums = this._outputTextures;
         if (options.clear) {
@@ -473,11 +484,10 @@ export class WebGLFullQuadPass {
         if (options.adds && !this._renderer.gl.getExtension('EXT_float_blend') && !this._renderer.gl.isContextLost()) return this._addAlone(inputs, options);`],
       ['dispose() {\n        const gl = this._renderer.gl;', `dispose() {
         const gl = this._renderer.gl;
-        if (this._alone) {
-            for (const texture of [...Object.values(this._alone.drawn), this._alone.before]) texture.dispose(gl);
-            this._alone.sum._frameBuffer.dispose(this._renderer);
-            this._alone = undefined;
-        }`],
+        release(this);`],
+      ['        this._targetOutputs.delete(target);\n', `        this._targetOutputs.delete(target);
+        release(this);
+`],
     ],
   },
   {
