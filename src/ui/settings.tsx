@@ -69,7 +69,11 @@ const ALONG = new Set<Finish>(['brushed', 'wood', 'carbon', 'ribs', 'corduroy', 
 
 function MaterialSettings({ m }: { m: Material }) {
   const p = s.project.value
-  const set = (change: Partial<Material>, key?: string): void => s.change(edit.changeMaterial(p, m.id, change), key ?? `${m.id} ${Object.keys(change).join()}`)
+  // A picture takes a moment to read. By then somebody may have changed something, or have opened something without this material
+  const set = (change: Partial<Material>, key?: string): void => {
+    const now = s.project.value
+    if (now.materials[m.id]) s.change(edit.changeMaterial(now, m.id, change), key ?? `${m.id} ${Object.keys(change).join()}`)
+  }
   const others = edit.partsWith(p, m.id)
   const chosen = s.chosenParts.value
   const shares = others.length > chosen.length

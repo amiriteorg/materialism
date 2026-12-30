@@ -325,9 +325,12 @@ async function readImages(list: Iterable<Image>): Promise<unknown> {
   for (const i of list) {
     if (bitmaps.has(i.id) || lightPictures.has(i.id)) continue
     try {
-      if (/\.(hdr|exr)$/i.test(i.name)) lightPictures.set(i.id, await readLight(i))
-      else {
-        const bitmap = await readPicture(i)
+      const light = /\.(hdr|exr)$/i.test(i.name) ? await readLight(i) : null
+      const bitmap = light ? null : await readPicture(i)
+      // Another project can be open by now, with another picture of the same number
+      if ((assets.images.get(i.id) ?? i) !== i) continue
+      if (light) lightPictures.set(i.id, light)
+      if (bitmap) {
         bitmaps.set(i.id, bitmap)
         // A JPEG or PNG can light the product too, if only weakly
         if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
@@ -777,6 +780,7 @@ async function keepNow(leaving = false): Promise<void> {
 /** Loads the page again, but not before the browser has what a person made. If it can't keep that, they have to save it to a file first. */
 export async function loadAgain(): Promise<void> {
   warned = false
+  const making = saving.value
   await working('Loading the page again', async () => {
     // It can take a moment until it is known where to keep it. If that doesn't come at all, it can't be kept
     if (changed !== written) await Promise.race([known, new Promise((r) => setTimeout(r, 10000))])
@@ -787,7 +791,10 @@ export async function loadAgain(): Promise<void> {
     }
     if (unkept()) cannotKeep()
   })
-  if (!unkept()) location.reload()
+  if (unkept()) return
+  // Somebody has begun a picture while they were waiting, and loading the page would stop it
+  if (saving.value && !making) return say('Wait for the picture that is being made, or stop it. Then load the page again.', true, { name: 'Load again', run: () => void loadAgain() })
+  location.reload()
 }
 
 /** False until it is known what to begin with. */

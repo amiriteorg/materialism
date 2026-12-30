@@ -1630,12 +1630,38 @@ const jobs: [string, () => Promise<void>][] = [
       assert.equal(await surface().inputValue(), was)
       await surface().selectOption('hammered')
       assert.equal(await surface().inputValue(), 'hammered')
+      // One that takes a moment to read changes only the surface, and what somebody did in the meantime stays
+      const slowly = async (meanwhile: string): Promise<void> => {
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), surface().selectOption('image')])
+        await page.evaluate(() => {
+          const read = window.createImageBitmap as (...what: unknown[]) => Promise<ImageBitmap>
+          Object.assign(window, { createImageBitmap: async (...what: unknown[]) => {
+            Object.assign(window, { createImageBitmap: read, reading: true })
+            await new Promise((done) => setTimeout(done, 2000))
+            return read.apply(window, what)
+          } })
+        })
+        await chooser.setFiles({ name: 'red.png', mimeType: 'image/png', buffer: Buffer.from(png(() => [0.8, 0.05, 0.05])) })
+        await page.waitForFunction(() => 'reading' in window)
+        await store(meanwhile)
+        await page.waitForTimeout(3000)
+        await page.evaluate(() => void delete (window as { reading?: true }).reading)
+      }
+      await slowly("s.change({ ...s.project.value, name: 'Meanwhile' })")
+      assert.equal(await surface().inputValue(), 'image')
+      assert.equal(await store('return s.project.value.name'), 'Meanwhile')
+      await surface().selectOption('hammered')
       // A picture that is a thin line, as a damaged file could have it, is no reason to stop
       await store(`return import('/src/core/project.ts').then((e) => s.change(e.setPicture(s.project.value, { width: 16384, height: 16 })))`)
       await page.waitForTimeout(500)
       await button('Undo').click()
       await settle(24)
       await isDrawn()
+      await sampleAgain()
+      // And when another model is open by then, the material it was meant for is gone
+      await click('Front plate')
+      await slowly(`await s.openFiles([new File([${JSON.stringify(threeParts(false))}], 'three.obj')])`)
+      assert.deepEqual(await store('return Object.values(s.project.value.parts).map((x) => !!s.shapeOf(x.shape))'), [true, true, true])
       await sampleAgain()
     },
   ],
@@ -2429,7 +2455,9 @@ const jobs: [string, () => Promise<void>][] = [
       assert.deepEqual(await state(), ['Mine', ['three.obj'], 3])
       await sixth.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 5000 })
       await run("s.saving.value = false; s.say('Ready')")
-      // Also a picture that somebody begins while the project is being saved for the other one
+      // Also a picture that somebody begins while the project is being saved for the other one. A large one takes a moment to save
+      await run(`await s.openOwn(new File([${own}], 'large.materialism'))`)
+      const large = (await state()).slice(1)
       await readSlowly(sixth, 'own.materialism', own)
       await began(sixth)
       await run("s.change({ ...s.project.value, name: 'Saved first' })")
@@ -2441,7 +2469,7 @@ const jobs: [string, () => Promise<void>][] = [
       await sixth.locator('.busy', { hasText: 'Saving' }).waitFor({ timeout: 5000 })
       await run('window.mend(); s.saving.value = true')
       await dealt(sixth)
-      assert.deepEqual(await state(), ['Saved first', ['three.obj'], 3])
+      assert.deepEqual(await state(), ['Saved first', ...large])
       await sixth.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 5000 })
       await run('s.saving.value = false')
       // And it says so when there is nothing left to update
@@ -2451,6 +2479,31 @@ const jobs: [string, () => Promise<void>][] = [
       await dealt(sixth)
       assert.equal(await sixth.locator('.tree .part').count(), 0)
       await sixth.locator('.note[data-bad]', { hasText: 'three.obj was not updated' }).waitFor({ timeout: 5000 })
+      // Two versions of a project have different pictures with the same number. The one of the first takes longer, and stays away
+      await run('void s.startNew()')
+      await answer(sixth, "Don't save")
+      const sky = await sixth.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/core/project.ts'), import('/src/io/file.ts')]).then(async ([s, e, f]) => {
+        const version = (bytes) => {
+          const a = f.noAssets()
+          a.images.set('i-sky', { id: 'i-sky', name: 'sky.png', type: 'image/png', bytes })
+          return f.saveProject(e.changeLight(e.newProject(), { image: 'i-sky', imageName: 'sky.png' }), a)
+        }
+        const [first, second] = [await version(${logo}), await version(new Uint8Array(${JSON.stringify([...png(() => [0.05, 0.05, 0.8])])}))]
+        const read = window.createImageBitmap
+        let calls = 0
+        window.createImageBitmap = async (...what) => {
+          if (++calls === 1) await new Promise((done) => setTimeout(done, 2000))
+          return read.apply(window, what)
+        }
+        await s.openOwn(new File([first], 'first.materialism'))
+        await s.openOwn(new File([second], 'second.materialism'))
+        await new Promise((done) => setTimeout(done, 3000))
+        window.createImageBitmap = read
+        const c = new OffscreenCanvas(1, 1).getContext('2d')
+        c.drawImage(s.shelf.image('i-sky'), 0, 0, 1, 1)
+        return [calls, ...c.getImageData(0, 0, 1, 1).data]
+      })`) as number[]
+      assert.ok(sky[0]! >= 2 && sky[3]! > 2 * sky[1]!, `the picture is ${sky.join()}`)
       await sixth.close()
       // A copy of a tab reads its project after the other one has let go of it, not as it was before
       const id = await fourth.evaluate(() => sessionStorage.getItem('materialism')!)
@@ -2613,7 +2666,12 @@ const jobs: [string, () => Promise<void>][] = [
       await seventh.goto(page.url())
       await seventh.waitForFunction(() => 'asked' in window, undefined, { timeout: 60000 })
       const from = await seventh.evaluate(() => performance.timeOrigin)
-      await seventh.evaluate("import('/src/app/store.ts').then((s) => { s.change({ ...s.project.value, name: 'Quick' }); void s.loadAgain() })")
+      await seventh.evaluate("import('/src/app/store.ts').then((s) => { s.change({ ...s.project.value, name: 'Quick' }); void s.loadAgain(); s.saving.value = true })")
+      // But not over a picture that somebody has begun while they were waiting
+      await seventh.locator('.note[data-bad]', { hasText: 'Wait for the picture' }).waitFor({ timeout: 20000 })
+      assert.equal(await seventh.evaluate(() => performance.timeOrigin), from)
+      await seventh.evaluate("import('/src/app/store.ts').then((s) => void (s.saving.value = false))")
+      await seventh.locator('.note').getByRole('button', { name: 'Load again' }).click()
       await seventh.waitForFunction((from) => performance.timeOrigin > from, from, { timeout: 30000 })
       await ready(seventh)
       assert.equal(await name(seventh), 'Quick')
