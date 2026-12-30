@@ -1660,7 +1660,7 @@ const jobs: [string, () => Promise<void>][] = [
       await sampleAgain()
       // And when another model is open by then, the material it was meant for is gone
       await click('Front plate')
-      await slowly(`await s.openFiles([new File([${JSON.stringify(threeParts(false))}], 'three.obj')])`)
+      await slowly(`return s.openFiles([new File([${JSON.stringify(threeParts(false))}], 'three.obj')])`)
       assert.deepEqual(await store('return Object.values(s.project.value.parts).map((x) => !!s.shapeOf(x.shape))'), [true, true, true])
       await sampleAgain()
     },
