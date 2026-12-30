@@ -1,5 +1,5 @@
 // Opens the finished program from dist/ with its real policy and does the main things once: npm run build, then
-// node tests/build.ts [folder] [webgl]. The window test uses the development version and tests much more.
+// node tests/build.ts [folder] [webgl or phone]. The window test uses the development version and tests much more.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,11 +11,13 @@ import { isKnown, LAUNCH } from '../scripts/browser.ts'
 import { threeParts } from './files.ts'
 
 const [folder = join(tmpdir(), 'materialism'), kind] = process.argv.slice(2)
+/** Without WebGPU. "phone" also leaves out what the graphics chip of an iPhone can't do, for those before iOS 26. */
+const webgl = kind === 'webgl' || kind === 'phone'
 mkdirSync(folder, { recursive: true })
 const root = fileURLToPath(new URL('..', import.meta.url))
 const server = await preview({ root, preview: { port: 0, host: '127.0.0.1' }, logLevel: 'error' })
 const { port } = server.httpServer.address() as { port: number }
-const browser = await chromium.launch(kind === 'webgl' ? { ...LAUNCH, args: LAUNCH.args.map((x) => (x === '--enable-unsafe-webgpu' ? '--disable-features=WebGPU' : x)) } : LAUNCH)
+const browser = await chromium.launch(webgl ? { ...LAUNCH, args: LAUNCH.args.map((x) => (x === '--enable-unsafe-webgpu' ? '--disable-features=WebGPU' : x)) } : LAUNCH)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 /** When the graphics card is stopped on purpose: while a picture is drawn, or at the worst moment, when it is ready and about to be read. */
 type Stop = '' | 'drawing' | 'reading' | 'reading beside' | 'no room'
@@ -100,7 +102,93 @@ await page.addInitScript((webgl) => {
     card.stop = ''
     return this.OUT_OF_MEMORY
   }
-}, kind === 'webgl')
+}, webgl)
+if (kind === 'phone') {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'vendor', { value: 'Apple Computer, Inc.' })
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
+    const it = WebGL2RenderingContext.prototype
+    const { getExtension, drawArrays } = it
+    it.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return name === 'EXT_float_blend' || name === 'OES_texture_float_linear' ? null : (getExtension as (name: string) => unknown).call(this, name)
+    } as typeof getExtension
+    // How large each texture is, to see what is read from beyond the edge, and what stays in memory
+    const sizes = new Map<WebGLTexture, [number, number]>()
+    // A deleted one stays for as long as it is attached to something
+    const deleted = new WeakSet<WebGLTexture>()
+    const attached = new Map<WebGLFramebuffer, Map<number, WebGLTexture | null>>()
+    const { deleteTexture, framebufferTexture2D, deleteFramebuffer } = it
+    const bound = (gl: WebGL2RenderingContext, target: number): Map<number, WebGLTexture | null> | undefined => {
+      const one = gl.getParameter(target === gl.READ_FRAMEBUFFER ? gl.READ_FRAMEBUFFER_BINDING : gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null
+      if (one && !attached.has(one)) attached.set(one, new Map())
+      return one ? attached.get(one) : undefined
+    }
+    it.deleteTexture = function (texture) {
+      if (texture) {
+        deleted.add(texture)
+        for (const target of [this.READ_FRAMEBUFFER, this.DRAW_FRAMEBUFFER]) {
+          const here = bound(this, target)
+          for (const [at, one] of here ?? []) if (one === texture) here!.delete(at)
+        }
+      }
+      deleteTexture.call(this, texture)
+    }
+    it.framebufferTexture2D = function (...a) {
+      bound(this, a[0])?.set(a[1], a[3])
+      framebufferTexture2D.apply(this, a)
+    }
+    it.deleteFramebuffer = function (one) {
+      if (one) attached.delete(one)
+      deleteFramebuffer.call(this, one)
+    }
+    Object.assign(window, {
+      held: (width: number) => {
+        const used = new Set([...attached.values()].flatMap((x) => [...x.values()]))
+        return [...sizes].filter(([texture, [w]]) => w === width && (!deleted.has(texture) || used.has(texture))).map(([texture, size]) => `${size.join(' x ')}${deleted.has(texture) ? ', still attached' : ''}`)
+      },
+    })
+    // Those that have not been copied to since they got their size
+    const fresh = new WeakSet<WebGLTexture>()
+    const { texStorage2D, texImage2D, copyTexSubImage2D } = it
+    const note = (gl: WebGL2RenderingContext, target: number, w: number, h: number): void => {
+      const texture = target === gl.TEXTURE_2D && (gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null)
+      if (!texture) return
+      sizes.set(texture, [w, h])
+      fresh.add(texture)
+    }
+    it.texStorage2D = function (this: WebGL2RenderingContext, ...a) {
+      note(this, a[0], a[3], a[4])
+      return texStorage2D.apply(this, a)
+    }
+    it.texImage2D = function (this: WebGL2RenderingContext, ...a: unknown[]) {
+      if (a.length > 6) note(this, a[0] as number, a[3] as number, a[4] as number)
+      ;(texImage2D as (...a: unknown[]) => void).apply(this, a)
+    } as typeof texImage2D
+    it.copyTexSubImage2D = function (this: WebGL2RenderingContext, ...a) {
+      const from = this.getFramebufferAttachmentParameter(this.READ_FRAMEBUFFER, this.COLOR_ATTACHMENT0, this.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) as WebGLTexture | null
+      const [w, h] = (from && sizes.get(from)) ?? [Infinity, Infinity]
+      if (a[4] + a[6] > w || a[5] + a[7] > h) console.error(`a piece of ${a[6]} x ${a[7]} was copied from a picture of ${w} x ${h}`)
+      const to = this.getParameter(this.TEXTURE_BINDING_2D) as WebGLTexture | null
+      const [tw, th] = (to && sizes.get(to)) ?? [0, 0]
+      if (to && fresh.delete(to) && tw * th > w * h) console.error(`a copy of ${tw} x ${th} was made for a picture of ${w} x ${h}`)
+      return copyTexSubImage2D.apply(this, a)
+    }
+    let draws = 0
+    it.drawArrays = function (...a) {
+      // Asking takes time, so later only now and then
+      if ((++draws < 500 || draws % 40 === 0) && this.getParameter(this.DRAW_FRAMEBUFFER_BINDING)) {
+        const bits: number[] = []
+        for (let i = 0; i < 8; i++) {
+          const one = this.COLOR_ATTACHMENT0 + i
+          if (this.getFramebufferAttachmentParameter(this.DRAW_FRAMEBUFFER, one, this.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)) bits.push(this.getFramebufferAttachmentParameter(this.DRAW_FRAMEBUFFER, one, this.FRAMEBUFFER_ATTACHMENT_RED_SIZE) as number)
+        }
+        if (bits.reduce((sum, x) => sum + 4 * x, 0) > 256) console.error(`an old phone can't draw into ${bits.join(' + ')} bits at once`)
+        if (bits.includes(32) && this.isEnabled(this.BLEND)) console.error("an old phone can't add to 32 bits")
+      }
+      return drawArrays.apply(this, a)
+    }
+  })
+}
 const said: string[] = []
 const asked = new Set<string>()
 page.on('console', (m) => void (m.type() === 'error' || m.type() === 'warning' ? said.push(`${m.type()}: ${m.text()}`) : 0))
@@ -118,6 +206,15 @@ try {
   console.log(`60 samples after ${((Date.now() - t) / 1000).toFixed(1)} s`)
   await page.screenshot({ path: join(folder, `smoke${kind ?? ''}.png`) })
 
+  if (kind === 'phone') {
+    // A wide picture and then a tall one
+    for (const [width, height] of [[1700, 420], [500, 1300], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.waitForTimeout(700)
+      await samples(10)
+    }
+  }
+
   // A style is a filter of the browser, which the policy must let through
   await page.locator('.modes').getByRole('button', { name: 'Film' }).click()
   await page.getByRole('button', { name: 'Black and white' }).click()
@@ -128,6 +225,8 @@ try {
   t = Date.now()
   await page.locator('.file').click()
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Open a file' }).click()])
+  // An iPhone needs the field in the page, and can't choose a STEP file when its ending is asked for
+  assert.deepEqual(await chooser.element().evaluate((x: HTMLInputElement) => [x.isConnected, /\.step/.test(x.accept)]), [true, kind !== 'phone'])
   await chooser.setFiles({ name: 'mine.step', mimeType: 'model/step', buffer: readFileSync(join(root, 'samples/radio.step')) })
   // The sample has another style now, so the program asks about it
   await page.getByRole('button', { name: "Don't save" }).click()
@@ -148,7 +247,7 @@ try {
   const pieces = (which: 'pieces' | 'beside' = 'pieces'): Promise<number[]> => page.evaluate((which) => (window as unknown as Card)[which].splice(0), which)
   /** Without a wait after each piece, minutes of work pile up. That can stop the whole screen of a computer. */
   const inPieces = async (what: string, least: number, which: 'pieces' | 'beside' = 'pieces'): Promise<void> => {
-    if (kind !== 'webgl') return
+    if (!webgl) return
     // Chrome still gets its programs ready during the first ones
     const all = (await pieces(which)).slice(5)
     const longest = Math.max(...all)
@@ -156,6 +255,23 @@ try {
     assert.ok(all.length >= least && longest < 1500, `${what}: ${all.length} pieces, the longest took ${longest} ms`)
   }
   await inPieces('the draft', 500)
+
+  if (kind === 'phone') {
+    // A see-through picture draws the shadow by itself, which nothing on the screen does then
+    await page.getByRole('button', { name: 'Render', exact: true }).click()
+    await page.getByLabel('Width').first().fill('1202')
+    await page.getByLabel('Width').first().press('Enter')
+    await page.getByRole('switch', { name: /See-through/ }).check()
+    await Promise.all([page.waitForEvent('download', { timeout: 400000 }), page.getByRole('button', { name: 'Save the picture' }).click()])
+    await page.waitForTimeout(1500)
+    const held = await page.evaluate(() => (window as unknown as { held: (width: number) => string[] }).held(1202))
+    console.log(`after a picture of 1202 points, ${held.length} of its size stay in memory`, held)
+    assert.deepEqual(held, [])
+    await pieces()
+    await page.getByRole('button', { name: 'Render', exact: true }).click()
+    await page.getByRole('switch', { name: /See-through/ }).uncheck()
+    await page.keyboard.press('Escape')
+  }
 
   // When the graphics card stops there is a message and no empty picture, and the next one can be saved right away
   let given = 0
@@ -169,7 +285,7 @@ try {
     await page.getByRole('button', { name: 'Save the picture' }).click()
     if (stop === 'drawing') await arm()
   }
-  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ...(kind === 'webgl' ? ([['no room', /doesn't fit on the graphics card/]] as [Stop, RegExp][]) : [])]
+  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ...(webgl ? ([['no room', /doesn't fit on the graphics card/]] as [Stop, RegExp][]) : [])]
   for (const [stop, message] of stops) {
     await pieces()
     await press(stop)
@@ -189,7 +305,7 @@ try {
     given = 0
     console.log(`${stop}: a stopped graphics card is reported, and the next picture is saved`)
   }
-  if (kind === 'webgl') {
+  if (webgl) {
     // The small renderer beside the large one has a graphics card of its own to lose
     const light = page.getByRole('button', { name: 'Light it for me' })
     await page.evaluate(() => void Object.assign(window, { stop: 'reading beside' }))
@@ -213,7 +329,7 @@ try {
     console.log('beside: a stopped graphics card is reported, and the next try finds a light')
   }
 
-  if (kind !== 'webgl') {
+  if (!webgl) {
     // Chrome doesn't always give it back. Then the page says so, and has the same project after it was loaded again
     const before = said.length
     const parts = await page.locator('.part').allTextContents()
@@ -264,7 +380,7 @@ try {
       await open(name, text)
       await visitor.locator('.note[data-bad]', { hasText: 'A part of the program did not load' }).waitFor({ timeout: 30000 })
     }
-    if (kind !== 'webgl') {
+    if (!webgl) {
       await without('WGPUCaustics')
       await visitor.getByRole('button', { name: 'Load again' }).click()
       await visitor.waitForFunction(() => /^\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
@@ -305,7 +421,7 @@ try {
       await closed.context().close()
     }
     // A pattern is drawn as one plain colour until its file is there. Without WebGPU it always is
-    if (kind !== 'webgl') {
+    if (!webgl) {
       const plain = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
       const drawn = (): Promise<unknown> => plain.waitForFunction(() => /^\d\d+ of|Finished/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 60000 })
       const said = plain.locator('.note[data-bad]', { hasText: 'A part of the program did not load' })
@@ -368,7 +484,7 @@ try {
   assert.ok((await (await fetch(`http://127.0.0.1:${port}/licences.txt`)).text()).includes('Open CASCADE'))
   assert.deepEqual([...asked], [`127.0.0.1:${port}`], 'it asked another address for something')
   // With WebGL, MuTracer sometimes binds a table one moment before it is filled. Chrome says so, and the picture is right
-  assert.deepEqual(said.filter((x) => !isKnown(x) && !(kind === 'webgl' && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
+  assert.deepEqual(said.filter((x) => !isKnown(x) && !(webgl && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
   console.log('ok')
 } catch (e) {
   console.log(said)

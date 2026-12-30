@@ -21,7 +21,7 @@ import { pick } from '../core/pick.ts'
 import type { Target } from '../core/pick.ts'
 import * as edit from '../core/project.ts'
 import type { Camera, Label, Light, Material, Part, Project, Vec3 } from '../core/types.ts'
-import { ENDING, imagesOf, noAssets, openProject, saveProject, usedImages, usedShapes } from '../io/file.ts'
+import { ENDING, imagesOf, isProject, noAssets, openProject, saveProject, usedImages, usedShapes } from '../io/file.ts'
 import type { Assets, Image } from '../io/file.ts'
 import { endingOf, openModel, MODELS } from '../io/open.ts'
 import type { Opened } from '../io/open.ts'
@@ -185,7 +185,9 @@ export function say(text: string, bad = false, action?: { name: string; run: () 
   )
 }
 
-const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+/** iPhones sometimes promise a file and then don't hand it over, and the browser's own words for that help nobody. */
+const LATE = "The browser didn't get the file. Choose it once more."
+const reason = (e: unknown): string => (e instanceof DOMException && /^Not(Found|Readable)Error$/.test(e.name) ? LATE : e instanceof Error ? e.message : String(e))
 export function sayWhy(e: unknown, before = ''): void {
   if (!isMissing(e)) return say(before + reason(e), true)
   // This takes the place of what stood there, and that can have been the warning
@@ -433,7 +435,7 @@ const LIGHTS = ['hdr', 'exr']
 
 /** Takes whatever is dropped on the window or chosen in the dialog. */
 export async function openFiles(files: File[]): Promise<void> {
-  const own = files.find((f) => f.name.endsWith(ENDING))
+  const own = files.find((f) => isProject(f.name))
   if (own) return openOwn(own)
   const models = files.filter((f) => MODELS.includes(endingOf(f.name)))
   const beside = new Map(files.map((f) => [f.name.toLowerCase(), f]))
@@ -704,7 +706,8 @@ export async function download(): Promise<void> {
     // What a person changes while the file is being written isn't in it
     const [p, mark, which] = [project.value, edits, resets]
     const bytes = await saveProject(p, assets)
-    give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${p.name}${ENDING}`)
+    // It is a zip, but when Safari is told so, an iPhone adds .zip to the name
+    give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }), `${p.name}${ENDING}`)
     // Another project may be there by now
     if (which !== resets) return
     filed = mark

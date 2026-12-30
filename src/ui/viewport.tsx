@@ -477,7 +477,7 @@ export function Viewport() {
       )}
       <p class="progress" aria-live="off" title="How often each point of the picture has been calculated. It gets cleaner by itself while you leave it alone.">
         {failed.value || stumbled.value ? '' : status === 'finished' ? 'Finished' : waiting ? '' : samples > 0 ? `${samples} of ${goal.value.samples}` : 'Moving'}
-        {goal.value.slow && !failed.value && !stumbled.value && ', slower without WebGPU'}
+        {goal.value.slow && !failed.value && !stumbled.value && (status === 'finished' || !waiting) && ', slower without WebGPU'}
       </p>
     </div>
   )

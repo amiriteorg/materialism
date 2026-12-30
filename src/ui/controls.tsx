@@ -8,7 +8,7 @@ import { MODELS } from '../io/open.ts'
 import { Fold } from './icons.tsx'
 
 /** Everything that can be opened: models, projects, pictures for labels and pictures of light. */
-export const ACCEPT = [...MODELS.map((m) => `.${m}`), ENDING, '.bin', '.mtl', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.hdr', '.exr'].join(',')
+export const ACCEPT = [...MODELS.map((m) => `.${m}`), ENDING, '.zip', '.bin', '.mtl', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.hdr', '.exr'].join(',')
 
 /** A group with a title. With `shut` it can be folded, and begins like that when it is true. */
 export function Section({ title, children, aside, shut }: { title: string; children: ComponentChildren; aside?: ComponentChildren; shut?: boolean }) {
@@ -255,11 +255,18 @@ export function Name({ value, onChange, label, onClick }: { value: string; onCha
   )
 }
 
+let field: HTMLInputElement | undefined
+
 export function pickFile(accept: string, use: (files: File[]) => void, many = false): void {
-  const input = document.createElement('input')
+  field?.remove()
+  const input = (field = document.createElement('input'))
   input.type = 'file'
-  input.accept = accept
+  // iPhones and iPads don't let anybody choose a file with an ending they don't know, such as a STEP file or a project
+  if (!(accept.includes('.') && /Apple/.test(navigator.vendor) && navigator.maxTouchPoints > 1)) input.accept = accept
   input.multiple = many
   input.onchange = () => input.files?.length && use([...input.files])
+  // They also only give the file to a field that is in the page
+  input.hidden = true
+  document.body.append(input)
   input.click()
 }

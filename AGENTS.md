@@ -44,8 +44,9 @@ the program does and what it can't do.
 
 - `npm run check` for types and logic, a few seconds.
 - `npm run test:window -- folder [job ...]` does the jobs in the Chrome on this computer and puts pictures into the folder. Look at them.
-- `npm run test:build` tries the finished files. `node tests/build.ts folder webgl` does the same without WebGPU.
-  Both run before every release. Without WebGPU the graphics card must get its work in small pieces, with a wait after each: minutes of work in
+- `npm run test:build` tries the finished files. `node tests/build.ts folder webgl` does the same without WebGPU,
+  and `phone` also without what the graphics chip of an older iPhone can't do.
+  All three run before every release. Without WebGPU the graphics card must get its work in small pieces, with a wait after each: minutes of work in
   one go once stopped the whole screen of a Mac and closed every program on it. So never try a version that doesn't wait.
 - `node scripts/look.ts folder steps.js 1280 720` opens the program, runs your steps and takes pictures.
 
