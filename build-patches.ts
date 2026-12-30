@@ -142,6 +142,14 @@ const PATCHES: Patch[] = [
       ['var cam=cW(uv+jitter);', 'var cam=cW(lensBend(uv+jitter));\nvar lensWeight=mix(1.0,pow(max(0.0,-dot(cam.d,normalize(cameraUniform.viewInv[2].xyz))),4.0),cameraUniform.glass2.y);'],
       ['let ud=cameraUniform.apertureRadius*lc(sample2D(CAMERA_LENS));', 'let ud=cameraUniform.apertureRadius*lensPoint(sample2D(CAMERA_LENS),uv+jitter,&lensWeight);'],
       ['if(!(liAndAlpha.x<INF&&liAndAlpha.x>-EPS)){', 'liAndAlpha=vec4f(liAndAlpha.rgb*lensWeight,liAndAlpha.a);\nif(!(liAndAlpha.x<INF&&liAndAlpha.x>-EPS)){'],
+      // The noise filter was told that glass is white and nothing else, so it took the scale of a dial behind it for noise. Now
+      // it hears of the first surface behind smooth glass, as the makers of the filter advise
+      ['${interaction}.albedoSampled= ${material}.transmissionWeight>0.5;', '${interaction}.albedoSampled= ${material}.transmissionWeight>0.5&& ${material}.specularRoughness>0.1;'],
+      ['(*si).albedoSampled=(*ma).transmissionWeight>0.5;', '(*si).albedoSampled=(*ma).transmissionWeight>0.5&&(*ma).specularRoughness>0.1;'],
+      ['si.albedoSampled=ma.transmissionWeight>0.5;', 'si.albedoSampled=ma.transmissionWeight>0.5&&ma.specularRoughness>0.1;'],
+      // It also saw an edge at the horizon, where the floor for the shadow ends and an empty backdrop of the same colour begins,
+      // and drew a line there while the product was turned. Now both are the same for it
+      ['if(HAS_SHADOW_CATCHER&&outAux.isBlank&&USE_BACKGROUND&&', 'if(HAS_SHADOW_CATCHER&&outAux.isBlank){outAux.albedo=vec3f(1.0);outAux.normal=vec3f(0.0,1.0,0.0);}\nif(HAS_SHADOW_CATCHER&&outAux.isBlank&&USE_BACKGROUND&&'],
     ],
   },
   {
@@ -220,11 +228,22 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/Render\.js$/,
-    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece.',
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds.',
     replace: [
+      ['this._denoisePending = undefined; this._denoisedSamples = 0; }', 'this._denoisePending = undefined; this._denoisedSamples = 0; this._viewAt = performance.now(); }'],
+      [
+        'get _presentable() { return this._complete && (',
+        `get _waits() { return !!this._filter && this._schedule() === 'progressive' && this._denoisedSamples === 0 && !!this._fallback?._presentable; }
+    get _presentable() { return this._complete && !(this._waits && performance.now() - this._viewAt < 5000) && (`,
+      ],
+      ['if (this._denoisedSamples === 0)\n            return 1;', 'if (this._denoisedSamples === 0)\n            return this._waits && performance.now() - this._viewAt < 700 ? Math.min(8, this.maxSamples) : 1;'],
       [
         'else\n                        await new Promise(resolve => setTimeout(resolve, 0));\n                    if (options.targetBatchTimeMs',
         'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',
+      ],
+      [
+        'batch = desired > batch ? Math.min(desired, batch * 2) : desired;\n                    }',
+        'batch = desired > batch ? Math.min(desired, batch * 2) : desired;\n                    }\n                    if (count > before)\n                        await options.rest?.(count);',
       ],
     ],
   },
