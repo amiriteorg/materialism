@@ -96,26 +96,26 @@ export const useStage = (s: Stage | null): void => void (stage = s)
 export const shelf: Library = {
   shape: (id) => assets.shapes.get(id),
   image: (id) => bitmaps.get(id) ?? mineRead.get(id),
-  lightPicture: (id) => lightPictures.get(id),
+  lightPicture: (id) => {
+    // A JPEG or PNG can light the product too, if only weakly
+    const bitmap = bitmaps.get(id)
+    if (bitmap && !lightPictures.has(id)) lightPictures.set(id, fromBitmap(bitmap))
+    return lightPictures.get(id)
+  },
   scan: (file) => {
     if (!scans.has(file)) void fetchScan(file)
     return scans.get(file) ?? undefined
   },
-  ready: async () => void (await Promise.all(reading)),
+  ready: async () => void (await Promise.all([reading, fetched()])),
 }
 
 /** The photographed materials. They come from our own address, when somebody first uses them. Null is one that is on its way, or didn't come. */
 const scans = new Map<string, ImageBitmap | null>()
-/** What is still being read. A picture that somebody saves waits for it. */
-const reading = new Set<Promise<unknown>>()
-function awaited<T>(job: Promise<T>): Promise<T> {
-  reading.add(job)
-  void job.finally(() => reading.delete(job))
-  return job
-}
+const fetching = new Set<Promise<void>>()
+export const fetched = async (): Promise<void> => void (await Promise.all(fetching))
 function fetchScan(file: string): Promise<void> {
   scans.set(file, null)
-  return awaited((async () => {
+  const job = (async () => {
     try {
       const r = await fetch(`${import.meta.env.BASE_URL}scans/${file}.webp`)
       if (!r.ok) throw new Error(`${r.status}`)
@@ -126,7 +126,10 @@ function fetchScan(file: string): Promise<void> {
       // Asked for again the next time, but not at once
       setTimeout(() => scans.delete(file), 5000)
     }
-  })())
+  })()
+  fetching.add(job)
+  void job.finally(() => fetching.delete(job))
+  return job
 }
 export const imageOf = (id: string): Image | undefined => assets.images.get(id)
 export const shapeOf = (id: string): Shape | undefined => assets.shapes.get(id)
@@ -322,8 +325,14 @@ export function frameAll(): void {
 
 // Files
 
+/** The pictures of the open project, until all of them are there. What is saved waits for them. */
+let reading: Promise<unknown> = Promise.resolve()
 /** Gives the reason when a file of the program was missing for one of them. */
-const readImages = (list: Iterable<Image>): Promise<unknown> => awaited(readEach(list))
+function readImages(list: Iterable<Image>): Promise<unknown> {
+  const job = readEach(list)
+  reading = Promise.all([reading, job])
+  return job
+}
 async function readEach(list: Iterable<Image>): Promise<unknown> {
   let missing: unknown
   for (const i of list) {
@@ -334,11 +343,7 @@ async function readEach(list: Iterable<Image>): Promise<unknown> {
       // Another project can be open by now, with another picture of the same number
       if ((assets.images.get(i.id) ?? i) !== i) continue
       if (light) lightPictures.set(i.id, light)
-      if (bitmap) {
-        bitmaps.set(i.id, bitmap)
-        // A JPEG or PNG can light the product too, if only weakly
-        if (project.value.lights.some((l) => l.image === i.id)) lightPictures.set(i.id, fromBitmap(bitmap))
-      }
+      if (bitmap) bitmaps.set(i.id, bitmap)
     } catch (e) {
       if (isMissing(e)) missing = e
       sayWhy(e, `${i.name} could not be read: `)
@@ -581,6 +586,8 @@ function reset(p: Project, a: Assets): void {
     history.reset(p)
     show(p)
   })
+  // Nothing waits for the pictures of the project before
+  reading = Promise.resolve()
   void readImages(a.images.values())
 }
 
@@ -967,8 +974,6 @@ export function placeLabel(part: string, at: Vec3, normal: Vec3): void {
 
 export async function lightFrom(file: File): Promise<void> {
   const image = await addImage(file)
-  const bitmap = bitmaps.get(image)
-  if (bitmap && !lightPictures.has(image)) lightPictures.set(image, fromBitmap(bitmap))
   // Paper would stand in front of everything behind the product, and a light picture shines from all sides
   const backdrop = currentLight.value.backdrop === 'sweep' ? 'color' : currentLight.value.backdrop
   change(edit.changeLight(project.value, { image, imageName: file.name, brightness: 1, ambient: 0, lamps: [], backdrop, near: undefined, name: file.name.replace(/\.[^.]+$/, '') }))

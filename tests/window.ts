@@ -2771,27 +2771,48 @@ const jobs: [string, () => Promise<void>][] = [
         if (name.startsWith('left')) assert.ok(side > front * 1.5, `${name}: ${front} on the left and ${side} on the right`)
         else assert.ok(front > side * 1.5, `${name}: ${front} on the left and ${side} on the right`)
       }
-      // Only a red picture lights the block, and it takes two seconds to read. A picture that is saved at once waits for it
+      // Only a red picture lights the block, and it takes a while to read. A picture that is saved at once waits for it
       await saveProject()
-      const early = await saved(() => page.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/core/project.ts'), import('/src/io/file.ts'), import('/src/app/output.ts')]).then(async ([s, e, f, o]) => {
+      await page.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/core/project.ts'), import('/src/io/file.ts')]).then(async ([s, e, f]) => {
         const p = e.setPicture(e.changeLight(s.project.value, { image: 'i-red', imageName: 'red.png' }), { width: 600, height: 400, format: 'png' })
         const a = f.noAssets()
         for (const { shape } of Object.values(p.parts)) a.shapes.set(shape, s.shapeOf(shape))
+        const plain = new File([await f.saveProject({ ...p, name: 'Plain', lights: [e.changeLight(p, { image: null }).lights[0]] }, a)], 'plain.materialism')
         a.images.set('i-red', { id: 'i-red', name: 'red.png', type: 'image/png', bytes: new Uint8Array(${JSON.stringify([...png(() => [0.9, 0.05, 0.05])])}) })
-        const file = new File([await f.saveProject(p, a)], 'red.materialism')
+        const red = new File([await f.saveProject({ ...p, name: 'Red' }, a)], 'red.materialism')
         const read = window.createImageBitmap
-        window.createImageBitmap = async (...what) => {
-          window.createImageBitmap = read
-          await new Promise((done) => setTimeout(done, 2000))
-          return read.apply(window, what)
+        window.openRed = async (time) => {
+          window.createImageBitmap = async (...what) => {
+            window.createImageBitmap = read
+            await new Promise((done) => setTimeout(done, time))
+            return read.apply(window, what)
+          }
+          await s.openOwn(red)
+          return !s.shelf.lightPicture('i-red')
         }
-        await s.openOwn(file)
-        window.early = !s.shelf.lightPicture('i-red')
-        void o.savePicture('draft')
-      })`))
-      assert.equal(await page.evaluate('window.early'), true)
-      const { color } = await measure(early.bytes, [0.42, 0.45, 0.47, 0.55])
-      assert.ok(color[0] > 0.2 && color[0] > 3 * color[2], `the block is ${color.join()}`)
+        window.openPlain = () => s.openOwn(plain)
+      })`)
+      const save = "import('/src/app/output.ts').then((o) => void o.savePicture('draft'))"
+      const block = async (bytes: Buffer): Promise<[number, number, number]> => (await measure(bytes, [0.42, 0.45, 0.47, 0.55])).color
+      const red = await block((await saved(async () => { assert.equal(await page.evaluate('window.openRed(2000)'), true); await page.evaluate(save) })).bytes)
+      assert.ok(red[0] > 0.2 && red[0] > 3 * red[2], `the block is ${red.join()}`)
+      // One that doesn't come at all: the picture can be stopped, and the next project doesn't wait for it
+      assert.equal(await page.evaluate('window.openRed(1e9)'), true)
+      await page.evaluate(save)
+      await page.waitForTimeout(1500)
+      assert.equal(await store('return s.saving.value'), true)
+      await page.evaluate("import('/src/app/output.ts').then((o) => o.job.value.cancel())")
+      await page.waitForFunction("import('/src/app/store.ts').then((s) => !s.saving.value)", undefined, { timeout: 5000 })
+      await page.waitForTimeout(500)
+      assert.equal(await store('return s.saving.value'), false)
+      await page.evaluate('window.openPlain()')
+      assert.match((await saved(() => page.evaluate(save), 30000)).name, /^Plain/)
+      // Another light in the meantime, and then a step back: the picture lights the product again
+      assert.equal(await page.evaluate('window.openRed(1000)'), true)
+      await store("s.useStudio('softbox')")
+      await page.waitForTimeout(1500)
+      await store('s.undo()')
+      assert.equal(await store("return s.currentLight.value.image === 'i-red' && !!s.shelf.lightPicture('i-red')"), true)
       await sampleAgain()
       await store(`return new Promise((ok) => { const r = indexedDB.deleteDatabase('materialism'); r.onsuccess = r.onerror = r.onblocked = ok })`)
     },

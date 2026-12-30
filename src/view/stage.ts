@@ -743,8 +743,8 @@ export class Stage {
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
         if (job.gathers && !inPieces) render.caustics = gathering(project)
-        // A photographed material that nothing has shown yet is only fetched now
-        await this.library.ready()
+        // A photographed material that nothing has shown yet is only fetched now, and the project may have been opened a moment ago
+        await Promise.race([this.library.ready(), new Promise((_, no) => job.signal?.addEventListener('abort', () => no(job.signal!.reason), { once: true }))])
         put()
         this.engine.update()
         await this.patterns(render, job.signal)
