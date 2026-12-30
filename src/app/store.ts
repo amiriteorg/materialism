@@ -191,7 +191,10 @@ export function sayWhy(e: unknown, before = ''): void {
   say(warned ? `${MISSING} ${NOT_KEPT}` : MISSING, true, { name: 'Load again', run: () => void loadAgain() })
 }
 
+/** What is going on. Two files can be opened at once. */
+const jobs: string[] = []
 async function working<T>(what: string, job: () => Promise<T>): Promise<T | undefined> {
+  jobs.push(what)
   busy.value = what
   try {
     return await job()
@@ -199,7 +202,8 @@ async function working<T>(what: string, job: () => Promise<T>): Promise<T | unde
     sayWhy(e)
     return undefined
   } finally {
-    busy.value = null
+    jobs.splice(jobs.indexOf(what), 1)
+    busy.value = jobs.at(-1) ?? null
   }
 }
 
@@ -553,7 +557,14 @@ const isUntouched = (p = project.value): boolean => Object.keys(p.parts).length 
 
 /** Asks before another project takes the place of one that is only in this browser. */
 export const leaving = signal<((answer: 'save' | 'drop' | 'stay') => void) | null>(null)
-async function mayLeave(): Promise<boolean> {
+let asked: Promise<unknown> = Promise.resolve()
+/** One question at a time. The next one waits until the project of the one before is there, as then there may be nothing to ask. */
+function mayLeave(): Promise<boolean> {
+  const answer = asked.then(ask)
+  asked = answer.catch(() => {}).then(() => new Promise((next) => setTimeout(next)))
+  return answer
+}
+async function ask(): Promise<boolean> {
   // The pictures that are being made still need its shapes
   if (saving.value) {
     say('Wait for the picture that is being made, or stop it. Then you can open something else.', true)
@@ -633,9 +644,11 @@ export async function openSample(): Promise<void> {
 export async function download(): Promise<void> {
   await working('Saving', async () => {
     // What a person changes while the file is being written isn't in it
-    const [p, mark] = [project.value, edits]
+    const [p, mark, which] = [project.value, edits, resets]
     const bytes = await saveProject(p, assets)
     give(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${p.name}${ENDING}`)
+    // Another project may be there by now
+    if (which !== resets) return
     filed = mark
     changed++
     soon()
@@ -718,10 +731,14 @@ async function keepNow(leaving = false): Promise<void> {
 export async function loadAgain(): Promise<void> {
   warned = false
   await working('Loading the page again', async () => {
-    // Not before it is known where to keep it. And somebody can change something while it is being written
-    await known
-    do await keepNow()
-    while (unkept() && !warned)
+    // It can take a moment until it is known where to keep it. If that doesn't come at all, it can't be kept
+    if (unkept()) await Promise.race([known, new Promise((r) => setTimeout(r, 10000))])
+    // Somebody can change something while it is being written
+    for (let mark = -1; mark !== changed && !warned; ) {
+      mark = changed
+      await keepNow()
+    }
+    if (unkept()) cannotKeep()
   })
   if (!unkept()) location.reload()
 }

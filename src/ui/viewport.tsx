@@ -120,7 +120,7 @@ export function Viewport() {
     let drawsPatterns: 'unknown' | 'asking' | 'yes' = 'unknown'
     let told = -1
     const patterns = async (): Promise<void> => {
-      if (drawsPatterns !== 'unknown') return
+      if (drawsPatterns !== 'unknown' || !stage.patterned) return
       drawsPatterns = 'asking'
       const { state } = await stage.engine.waitForMaterialGraphs()
       drawsPatterns = state.status === 'ready' ? 'yes' : 'unknown'

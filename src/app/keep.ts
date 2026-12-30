@@ -85,13 +85,14 @@ let letGo = (): void => {}
 /** True when no other tab has this project. This tab then has it until it takes another one or is closed. */
 function take(id: string): Promise<boolean> {
   if (!navigator.locks) return Promise.resolve(true)
-  return new Promise((done) => {
-    void navigator.locks.request(lockName(id), { ifAvailable: true }, (lock) => {
+  return new Promise((done, failed) => {
+    const asked = navigator.locks.request(lockName(id), { ifAvailable: true }, (lock) => {
       done(lock !== null)
       if (!lock) return
       letGo()
       return new Promise<void>((free) => (letGo = free))
     })
+    asked.catch(failed)
   })
 }
 
@@ -104,6 +105,13 @@ async function elsewhere(own: string): Promise<Set<string>> {
 let there = new Set<string>()
 let turns = 0
 
+/** A project as it is now. Until this tab had it, another one may have changed it. */
+const newest = (id: string): Promise<Kept | undefined> =>
+  run(['projects'], 'readonly', (store, done) => {
+    const r = store('projects').get(id) as IDBRequest<Kept | undefined>
+    r.onsuccess = () => done(r.result)
+  })
+
 /** The project that this tab had before it was loaded again, or else the newest one that isn't open in another tab. */
 export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(name: string) => T | undefined }) | null }> {
   const all = await run<Kept[]>(['projects'], 'readonly', (store, done) => {
@@ -112,15 +120,20 @@ export async function claim(): Promise<{ id: string; last: (Kept & { get: <T>(na
   })
   const mine = sessionStorage.getItem(NAME)
   let found: Kept | undefined
-  if (mine) {
-    const own = all.find((x) => x.id === mine)
+  if (mine && all.some((x) => x.id === mine)) {
     // The page before this one may take a moment to let go of it. A copy of the tab never will
-    for (let i = 0; own && !found && i < 10; i++) {
-      if (await take(mine)) found = own
-      else await new Promise((done) => setTimeout(done, 100))
+    for (let i = 0; i < 10; i++) {
+      if (await take(mine)) {
+        found = await newest(mine)
+        break
+      }
+      await new Promise((done) => setTimeout(done, 100))
     }
   }
-  if (!found) for (const x of all.sort((a, b) => b.at - a.at)) if (await take(x.id)) { found = x; break }
+  for (const x of all.sort((a, b) => b.at - a.at)) {
+    if (found) break
+    if (await take(x.id)) found = await newest(x.id)
+  }
   const id = found?.id ?? newId('p')
   if (!found) await take(id)
   sessionStorage.setItem(NAME, id)
