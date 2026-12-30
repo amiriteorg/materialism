@@ -2288,6 +2288,23 @@ const jobs: [string, () => Promise<void>][] = [
       await dealt(sixth)
       assert.equal(await name(sixth), 'Three parts')
       assert.ok(Math.abs((await width()) / before - 1.5) < 1e-3, `${before} mm became ${await width()}`)
+      // Another version of the project has the same file in it. An update that was meant for this one doesn't change that
+      const now = await width()
+      await readSlowly(sixth, 'three.obj', three, 's.updateModel(s.project.value.files[0].id, file)')
+      await began(sixth)
+      await sixth.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/io/file.ts')]).then(async ([s, f]) => {
+        const a = f.noAssets()
+        const p = s.project.value
+        for (const x of Object.values(p.parts)) a.shapes.set(x.shape, s.shapeOf(x.shape))
+        const file = new File([await f.saveProject({ ...p, name: 'Another version' }, a)], 'another.materialism')
+        void s.openOwn(file)
+      })`)
+      await answer(sixth, "Don't save")
+      await dealt(sixth)
+      assert.equal(await name(sixth), 'Another version')
+      assert.equal(await width(), now)
+      await sixth.locator('.note[data-bad]', { hasText: 'three.obj was not updated' }).waitFor({ timeout: 5000 })
+      await sixth.getByRole('button', { name: 'Close this message' }).click()
       // And it says so when there is nothing left to update
       await readSlowly(sixth, 'three.obj', three, 's.updateModel(s.project.value.files[0].id, file)')
       await began(sixth)
@@ -2354,7 +2371,11 @@ const jobs: [string, () => Promise<void>][] = [
       assert.ok((await first.locator('.tree .part').count()) > 5)
       // Or somebody changes something in that moment: nobody has asked for the sample, so nobody is asked whether to save
       const other = await firstTab()
-      await other.evaluate("import('/src/app/store.ts').then(async (s) => { await s.startNew(); window.go = true })")
+      await other.evaluate(`import('/src/app/store.ts').then((s) => {
+        const file = new File(['broken'], 'broken.materialism')
+        file.arrayBuffer = () => (window.go = true, File.prototype.arrayBuffer.call(file))
+        return s.openOwn(file)
+      })`)
       await other.waitForTimeout(700)
       await other.evaluate("import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: 'Only a name' }))")
       await other.waitForTimeout(2500)
@@ -2362,12 +2383,20 @@ const jobs: [string, () => Promise<void>][] = [
       await ready(other)
       assert.equal(await name(other), 'Only a name')
       await other.context().close()
-      // It is kept too when the page is loaded again, although it is in a file
-      await first.evaluate("import('/src/app/store.ts').then((s) => void s.loadAgain())").catch(() => {})
-      await first.waitForFunction(() => 'asked' in window && !('go' in window), undefined, { timeout: 30000 })
-      await first.evaluate(() => void Object.assign(window, { go: true }))
-      await ready(first)
-      assert.equal(await first.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
+      // A project that is in a file is there too when the page is loaded again before the browser had time to keep it
+      const quick = await firstTab()
+      await quick.evaluate(`import('/src/app/store.ts').then(async (s) => {
+        await s.openFiles([new File([${own}], 'own.materialism')])
+        void s.loadAgain()
+      })`)
+      const loaded = await quick.evaluate(() => performance.timeOrigin)
+      await quick.waitForTimeout(1000)
+      await quick.evaluate(() => void Object.assign(window, { go: true }))
+      await quick.waitForFunction((loaded) => performance.timeOrigin > loaded && 'asked' in window, loaded, { timeout: 30000 })
+      await quick.evaluate(() => void Object.assign(window, { go: true }))
+      await ready(quick)
+      assert.equal(await quick.evaluate("import('/src/app/store.ts').then((s) => s.sample.value)"), false)
+      await quick.context().close()
       // Twelve other tabs with newer projects: the one that this tab lets go of stays in the browser, with its shapes
       await first.evaluate("import('/src/app/store.ts').then((s) => s.change({ ...s.project.value, name: 'Let go of' }))")
       await first.waitForTimeout(3000)

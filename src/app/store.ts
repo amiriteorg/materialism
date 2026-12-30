@@ -480,10 +480,11 @@ export async function updateWith(id: string, files: File[]): Promise<void> {
 /** Puts a newer version of a file in place of the old one, and keeps the materials. */
 export async function updateModel(id: string, file: File, beside = new Map<string, File>()): Promise<void> {
   await working(`Updating ${file.name}`, async () => {
+    const which = resets
     const opened = await openModel(file, { beside })
-    // What somebody changed while the file was being read has to stay
+    // What somebody changed while the file was being read has to stay. Another project can have a file with the same id
     const p = project.value
-    if (!p.files.some((f) => f.id === id)) return say(`${file.name} was not updated, because it is not in this project any more.`, true)
+    if (which !== resets || !p.files.some((f) => f.id === id)) return say(`${file.name} was not updated, because its model is not open any more.`, true)
     const old = Object.values(p.parts).filter((part) => part.file === id)
     const incoming = opened.parts.map((part) => {
       const s = opened.shapes.find((x) => x.id === part.shape)!
