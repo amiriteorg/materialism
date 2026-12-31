@@ -20,7 +20,7 @@ const { port } = server.httpServer.address() as { port: number }
 const browser = await chromium.launch(webgl ? { ...LAUNCH, args: LAUNCH.args.map((x) => (x === '--enable-unsafe-webgpu' ? '--disable-features=WebGPU' : x)) } : LAUNCH)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 /** When the graphics card is stopped on purpose: while a picture is drawn, or at the worst moment, when it is ready and about to be read. */
-type Stop = '' | 'drawing' | 'reading' | 'reading beside' | 'no room'
+type Stop = '' | 'drawing' | 'reading' | 'reading beside' | 'no room' | 'no room to read'
 interface Card {
   /** How long the graphics card was busy with each piece of work, without WebGPU: for the large picture, and for the small ones beside it. */
   pieces: number[]
@@ -44,6 +44,14 @@ await page.addInitScript((webgl) => {
       for (const device of devices.splice(0)) device.destroy()
     }
     setInterval(() => void (card.stop === 'drawing' && stop()), 50)
+    const { createBuffer } = GPUDevice.prototype
+    GPUDevice.prototype.createBuffer = function (d) {
+      const refuses = card.stop === 'no room' ? d.label === 'Ray Trace Color' : card.stop === 'no room to read' && d.usage & GPUBufferUsage.MAP_READ && d.size > 480 * 200 * 16
+      if (!refuses) return createBuffer.call(this, d)
+      card.stop = ''
+      // Without an error and with the size it should have, as on a card that is full. Both kinds of map at once are not allowed
+      return createBuffer.call(this, { ...d, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE })
+    }
     const map = GPUBuffer.prototype.mapAsync
     GPUBuffer.prototype.mapAsync = function (...a) {
       if (card.stop === 'reading' && this.size > 480 * 320 * 4) stop()
@@ -287,18 +295,22 @@ try {
     await page.getByRole('button', { name: 'Save the picture' }).click()
     if (stop === 'drawing') await arm()
   }
-  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ...(webgl ? ([['no room', /doesn't fit on the graphics card/]] as [Stop, RegExp][]) : [])]
+  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ['no room', /doesn't fit on the graphics card/]]
+  if (!webgl) stops.push(['no room to read', /doesn't fit on the graphics card/])
   for (const [stop, message] of stops) {
     await pieces()
+    const before = said.length
     await press(stop)
     await page.locator('.note', { hasText: 'could not be made' }).waitFor({ timeout: 120000 })
     assert.match((await page.locator('.note').textContent())!, message)
+    // Chrome says which work it left out, because of the buffer that this test spoiled
+    if (stop.startsWith('no room')) said.push(...said.splice(before).filter((x) => !x.includes('BufferUsage::(MapRead|MapWrite)') && !x.includes('is invalid due to a previous error')))
     assert.equal(given, 0, `${stop}: it saved a picture although the graphics card had stopped`)
     // At once, and while nobody looks at the tab: then timers are slow, so it waits in another way
     if (stop === 'reading') await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }))
     await pieces()
     const [after] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), press('')])
-    const second = join(folder, `smoke${kind ?? ''}-after-${stop.replace(' ', '-')}.png`)
+    const second = join(folder, `smoke${kind ?? ''}-after-${stop.replaceAll(' ', '-')}.png`)
     await after.saveAs(second)
     assert.ok(statSync(second).size > 5e4, `${stop}: the picture after that is empty`)
     await inPieces(`the picture after that (${stop})`, 20)

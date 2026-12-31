@@ -24,6 +24,7 @@ import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
 import { bendNothing, glassOf } from '../core/optics.ts'
 import { REST, Rests } from '../core/rest.ts'
+import { shortly } from '../core/shortly.ts'
 import { ShiftCamera } from './lens.ts'
 import { linesAlong, linesOf } from './lines.ts'
 import { Surface, labelSurface } from './surface.ts'
@@ -39,6 +40,9 @@ declare global {
   interface HTMLCanvasElement extends InPieces {}
   interface OffscreenCanvas extends InPieces {}
 }
+
+/** What our patch for MuTracer adds: whether the graphics card refused some of the work that was watched, and when that is known. */
+type Watched = Render & { refused: boolean; told: Promise<void>; _watch: (work: () => void) => void }
 
 /** Without WebGPU a picture is drawn piece by piece, and each piece is waited for. */
 interface Pieces {
@@ -113,21 +117,6 @@ const TOO_LONG = 300000
 /** The ms between two moments, without the time in which the computer slept. */
 const awake = (from: number, to: number): number => Math.min(to - from, 2000)
 
-/** Goes on a few ms later. In a tab that nobody looks at, the timers of a page only run once a second or less, but those of a worker go on. */
-const shortly = (): Promise<unknown> =>
-  new Promise((done) => {
-    if (!document.hidden) return void setTimeout(done)
-    clock ??= new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => setTimeout(() => e.ports[0].postMessage(0), 8)'], { type: 'text/javascript' })))
-    // Everyone who waits gets an answer of their own. If one woke the other, there would soon be thousands of questions
-    const { port1, port2 } = new MessageChannel()
-    port1.onmessage = (e) => {
-      port1.close()
-      done(e)
-    }
-    clock.postMessage(0, [port2])
-  })
-let clock: Worker | undefined
-
 /** How many mm one unit of a part's own space has. A GLB file counts in metres, and people make a model larger or smaller. */
 const unitOf = (part: Part): number => Number(Math.cbrt(sizeOf(part.matrix).reduce((a, b) => a * b, 1)).toPrecision(5)) || 1
 
@@ -199,11 +188,38 @@ export class Stage {
 
   private async denoise(render: Render, schedule: 'progressive' | 'every-sample' | 'converged', model: 'standard' | 'small' = 'standard'): Promise<void> {
     if (this.withoutFilter) return
-    try {
-      await render.setDenoiser({ type: 'oidn', model, schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
-    } catch {
-      await render.setDenoiser({ type: 'jnlm', schedule })
+    Object.assign(render, {
+      onFilterError: (error: Error, times: number) => this.easier(render, error, times),
+      onFilterLost: () => void this.denoise(render, schedule, model),
+    })
+    for (const next of [null, { type: 'jnlm', schedule }] as const) {
+      try {
+        return await render.setDenoiser({ type: 'oidn', model, schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
+      } catch {
+        // Something else may have taken its place meanwhile. Without another one in between it isn't tried again
+        if (render.denoiser?.type !== 'oidn') return
+        await render.setDenoiser(next)
+      }
     }
+  }
+
+  /**
+   * On a graphics card that has no room left the noise filter fails each time, and without this there would be no picture
+   * at all. Once can be chance. After that a simpler filter takes its place, and none when that one fails too.
+   */
+  private easier(render: Render, error: Error, times: number): boolean {
+    if (times === 1) return true
+    console.warn(`The noise filter failed: ${error.message}`)
+    const { denoiser } = render
+    void render.setDenoiser(denoiser?.type === 'oidn' ? { type: 'jnlm', schedule: denoiser.schedule } : null)
+    if (!render.denoiser && render === this.loop.final) render.maxSamples *= MORE
+    return true
+  }
+
+  /** The noise filter of the large picture: a good one, a simple one, or none. */
+  get filter(): 'good' | 'simple' | null {
+    const type = this.loop.final.denoiser?.type
+    return type ? (type === 'oidn' ? 'good' : 'simple') : null
   }
 
   get status(): RenderLoopStatus {
@@ -718,6 +734,11 @@ export class Stage {
     }
   }
 
+  /** When the graphics card has no room for the work of a picture, WebGPU throws no error, see build-patches.ts. What it refuses to a noise filter doesn't count: there are others. Only for pictures that somebody saves, not for the small ones beside them. */
+  private fits(render: Render): void {
+    if (this.keepsGoing && (render as Watched).refused) throw new Error(TOO_LARGE)
+  }
+
   /** From a graphics card that stopped, or that has no room left, comes an empty picture and no error. */
   private async picture(render: Render): Promise<Blob> {
     const picture = await this.engine.display.toBlob(render)
@@ -726,7 +747,9 @@ export class Stage {
       const { gl } = this
       for (let e = gl.getError(); e; e = gl.getError()) if (e === gl.OUT_OF_MEMORY || e === gl.INVALID_FRAMEBUFFER_OPERATION) throw new Error(TOO_LARGE)
     }
+    await (render as Watched).told
     if (this.lost) throw new Error(GAVE_UP)
+    this.fits(render)
     return picture
   }
 
@@ -777,7 +800,8 @@ export class Stage {
     try {
       await this.known(job.signal)
       const inPieces = this.withoutFilter
-      const samples = job.samples * (inPieces ? (job.more ?? MORE) : 1)
+      const wanted = (): number => job.samples * (inPieces || (render && !render.denoiser) ? (job.more ?? MORE) : 1)
+      let samples = wanted()
       // The time is for the slowest piece
       render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0, ...(inPieces ? { timeBudgetMs: 120 } : {}) })
       this.pictureWidth = 2048
@@ -797,32 +821,51 @@ export class Stage {
         // A photographed material that nothing has shown yet is only fetched now, and the project may have been opened a moment ago
         await orStopped(this.library.ready(project), job.signal)
         put()
-        this.engine.update()
+        // Some of the work for the light is only done once, so nothing complains about it later
+        ;(render as Watched)._watch(() => this.engine.update())
         await this.patterns(render, job.signal)
-        rests.again(0, performance.now())
         const longer: { rest(samples: number): Promise<void> } = {
           rest: async (done) => {
             if (!rests.at(done, performance.now())) return
-            await orStopped(new Promise((r) => setTimeout(r, REST)), job.signal)
+            await orStopped(shortly(REST), job.signal)
             rests.again(done, performance.now())
           },
         }
-        await render.converge({
-          ...longer,
-          samples,
-          // A large picture on a slow computer takes as long as it takes
-          timeoutMs: Infinity,
-          // It handed eight samples at a time to the graphics card: seconds of work that nobody can stop, and too much for a weak one
-          targetBatchTimeMs: 250,
-          ...(job.signal ? { signal: job.signal } : {}),
-          onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
-        })
+        for (;;) {
+          rests.again(0, performance.now())
+          await render.converge({
+            ...longer,
+            samples,
+            // A large picture on a slow computer takes as long as it takes
+            timeoutMs: Infinity,
+            // It handed eight samples at a time to the graphics card: seconds of work that nobody can stop, and too much for a weak one
+            targetBatchTimeMs: 250,
+            ...(job.signal ? { signal: job.signal } : {}),
+            onProgress: (e) => {
+              // Not after minutes of work, when there was no room for the picture at the very beginning
+              if (render) this.fits(render)
+              job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count)
+            },
+          })
+          if (samples >= wanted()) break
+          // Every noise filter failed at the end of this picture. Without one it needs more samples
+          render.maxSamples = samples = wanted()
+        }
         await canvas.pieces?.drawn()
         await use(render, project, i)
       }
     } catch (e) {
       // With WebGPU, the reason can come a moment after the error
       await shortly()
+      const { device } = this.engine
+      // The room to read the picture is asked for last. When it is refused, reading it is an 'OperationError'
+      if (e instanceof Error && (e.message === TOO_LARGE || e.name === 'OperationError') && device && this.keepsGoing && !this.lost) {
+        // What the graphics card refused would be missing in the next picture as well. So everything begins anew
+        device.destroy()
+        await device.lost
+        await shortly()
+        throw new Error(TOO_LARGE)
+      }
       throw this.lost && !job.signal?.aborted ? new Error(GAVE_UP) : e
     } finally {
       canvas.pieces = undefined
@@ -852,7 +895,7 @@ export class Stage {
     // Not before it draws does it see that there is a new pattern. Until then it says that none is missing
     while (patterned && /preparing|compiling/.test(render.refine())) {
       signal?.throwIfAborted()
-      await new Promise((r) => setTimeout(r, 16))
+      await shortly(16)
     }
     let waiting = true
     let missing = false
@@ -863,7 +906,7 @@ export class Stage {
     for (let going = true; waiting && going; ) {
       going = render.refine() !== 'error'
       await this.engine.display.canvas.pieces?.drawn()
-      await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
+      await Promise.race([ready, shortly(16)])
     }
     signal?.throwIfAborted()
     // A picture with one plain colour in place of the pattern is not what somebody wanted to save

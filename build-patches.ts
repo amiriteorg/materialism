@@ -227,10 +227,131 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     ],
   },
   {
+    file: /mutracer\/lib\/Engine\.js$/,
+    why: 'When a graphics card has no room left, WebGPU throws nothing: it leaves out the work, and only tells the device. So we count how often. Render.js looks at that for each run of the noise filter, which can go on without one.',
+    replace: [['_watchDevice(device) {', "faults = 0;\n    _watchDevice(device) {\n        device.addEventListener?.('uncapturederror', () => void this.faults++);"]],
+  },
+  {
+    file: /mutracer\/lib\/Display\.js$/,
+    why: 'What the graphics card refuses while a finished picture is read belongs to that picture, see Render.js.',
+    replace: [
+      [
+        "async toBlob(render, options = {}) {\n        const target = this.compose(render, true);\n",
+        "async toBlob(render, options = {}) {\n        let target;\n        const reading = render._watch(() => (target = this.compose(render, true))?.readPresentation());\n",
+      ],
+      ['const presentation = await target.readPresentation();', 'const presentation = await reading;'],
+    ],
+  },
+  {
     file: /mutracer\/lib\/Render\.js$/,
-    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8.',
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. `onFilterLost` does that when it can not be loaded again after the graphics card had stopped. What the graphics card refuses without an error, see Engine.js, counts as a failure too. For the work of a saved picture itself `refused` says that: nothing waits between the start and the end of a watch, so it can only be about this picture. Without it an empty one was saved. And in a tab that nobody looks at, a saved picture waits with a clock that goes on, see src/core/shortly.ts.',
     replace: [
       ['this._denoisePending = undefined; this._denoisedSamples = 0; }', 'this._denoisePending = undefined; this._denoisedSamples = 0; this._viewAt = performance.now(); }'],
+      [
+        '_denoisedSamples = 0;\n    _lastDenoiseTime = 0;',
+        `_denoisedSamples = 0;
+    _filterErrors = 0;
+    onFilterError;
+    onFilterLost;
+    _goesOn(error) { this._target?.giveBackDenoiser?.(); return !!this.onFilterError?.(error, ++this._filterErrors); }
+    async _hasRoom(work) {
+        const engine = this._engine, { faults } = engine;
+        // The last errors of some work come a moment after it is done
+        const settled = async () => {
+            await engine.device?.queue.onSubmittedWorkDone().catch(() => { });
+            await globalThis.shortly?.();
+        };
+        try {
+            const done = await work();
+            // On the screen that moment is worth more than knowing it for sure. The next picture comes anyway
+            if (this._busy)
+                await settled();
+            if (engine.faults !== faults)
+                throw new Error('The graphics card has no room for it.');
+            return done;
+        }
+        catch (error) {
+            await settled();
+            throw error;
+        }
+    }
+    refused = false;
+    told = Promise.resolve();
+    _watch(work) {
+        const { device } = this._engine;
+        if (!device)
+            return work();
+        device.pushErrorScope('validation');
+        device.pushErrorScope('out-of-memory');
+        try {
+            return work();
+        }
+        finally {
+            const tell = (error) => { if (error) this.refused = true; };
+            this.told = Promise.all([this.told, device.popErrorScope().then(tell, () => { }), device.popErrorScope().then(tell, () => { })]).then(() => { });
+        }
+    }
+    _lastDenoiseTime = 0;`,
+      ],
+      [
+        'await Promise.all(filters.map(network => network?.prepareForImage?.(width, height, { tileOverlap: this._schedule() === \'converged\' ? undefined : 80 })));',
+        `await this._hasRoom(async () => {
+                await Promise.all(filters.map(network => network?.prepareForImage?.(width, height, { tileOverlap: this._schedule() === 'converged' ? undefined : 80 })));
+                await this._engine.device?.queue.onSubmittedWorkDone();
+            });`,
+      ],
+      [
+        "const filter = await this._engine._acquireDenoiser(key, async () => ({ kind: 'oidn', denoiser: await loadOIDNNetwork(this._engine, options) }));",
+        `let filter;
+            await this._hasRoom(async () => {
+                filter = await this._engine._acquireDenoiser(key, async () => ({ kind: 'oidn', denoiser: await loadOIDNNetwork(this._engine, options) }));
+                await this._engine.device?.queue.onSubmittedWorkDone();
+            }).catch((error) => {
+                if (filter)
+                    this._engine._releaseDenoiser(filter);
+                throw error;
+            });`,
+      ],
+      ['this._filterKey = key;\n', 'this._filterKey = key;\n        this._filterErrors = 0;\n'],
+      ['_refreshDenoiser()?.catch(error => this._engine._notifyError(error))', '_refreshDenoiser()?.catch(error => this.onFilterLost ? this.onFilterLost() : this._engine._notifyError(error))'],
+      ["this._status = target.trace(this._targetCamera(camera), cap) ? 'compiling' : 'converging';", "this._status = this._watch(() => target.trace(this._targetCamera(camera), cap)) ? 'compiling' : 'converging';"],
+      ['this._denoisedSamples = samples;\n', 'this._denoisedSamples = samples;\n                this._filterErrors = 0;\n'],
+      [
+        'if (revision === this._filterRevision && filter === this._filter && !this._disposed)\n',
+        'if (revision === this._filterRevision && filter === this._filter && !this._disposed && !this._goesOn(error))\n',
+      ],
+      [
+        'if (revision === this._denoiseRevision && !this._disposed)\n            this._engine._notifyError(error); }).finally',
+        'if (revision === this._denoiseRevision && !this._disposed && !(this._busy && this.onFilterError) && !this._goesOn(error))\n            this._engine._notifyError(error); }).finally',
+      ],
+      [
+        `this._maybeDenoise(true);
+                await this._engine._awaitDevice(Promise.resolve(this._denoisePending));
+                check();`,
+        `for (;;) {
+                    check();
+                    this._maybeDenoise(true);
+                    const revision = this._denoiseRevision;
+                    try {
+                        await this._engine._awaitDevice(Promise.resolve(this._denoisePending));
+                        if (revision === this._denoiseRevision)
+                            break;
+                    }
+                    catch (error) {
+                        check();
+                        if (revision !== this._denoiseRevision)
+                            continue;
+                        if (!this._goesOn(error))
+                            throw error;
+                        this._cancelDenoise();
+                    }
+                }
+                check();`,
+      ],
+      [
+        'const complete = await target.performDenoise?.(filter, undefined, this._schedule(), controller.signal);',
+        'const complete = await this._hasRoom(() => target.performDenoise?.(filter, undefined, this._schedule(), controller.signal));',
+      ],
       [
         'get _presentable() { return this._complete && (',
         `get _waits() { return !!this._filter && this._schedule() === 'progressive' && this._denoisedSamples === 0 && !!this._fallback?._complete; }
@@ -239,8 +360,12 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
       ['if (this._denoisedSamples === 0)\n            return 1;', 'if (this._denoisedSamples === 0)\n            return this._waits && performance.now() - this._viewAt < 700 ? Math.min(8, this.maxSamples) : 1;'],
       ['if (sinceUpdate < 500)\n            return this.maxSamples;', 'if (sinceUpdate < 500)\n            return this._denoisedSamples < 8 ? Math.min(8, this.maxSamples) : this.maxSamples;'],
       [
+        "'Timed out preparing convergence.');\n                await new Promise(resolve => setTimeout(resolve, 0));",
+        "'Timed out preparing convergence.');\n                await (globalThis.shortly?.() ?? new Promise(resolve => setTimeout(resolve, 0)));",
+      ],
+      [
         'else\n                        await new Promise(resolve => setTimeout(resolve, 0));\n                    if (options.targetBatchTimeMs',
-        'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',
+        'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? globalThis.shortly?.() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',
       ],
       [
         'batch = desired > batch ? Math.min(desired, batch * 2) : desired;\n                    }',
@@ -317,8 +442,22 @@ function atMost(points, grid, width, height, maxNumTiles) {
   },
   {
     file: /mutracer\/lib\/renderer\/WGPURenderingPipeline\.js$/,
-    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature.',
+    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature. What a noise filter had is given back when it failed: the next one needs the room, and so does reading the picture at the end. And what was refused to it would be missing the next time as well.',
     replace: [
+      [
+        'invalidateDenoisedOutput() { cancelDenoise(); denoiseValid = false; preserveDenoisedOutput = false; }',
+        `invalidateDenoisedOutput() { cancelDenoise(); denoiseValid = false; preserveDenoisedOutput = false; },
+        giveBackDenoiser() {
+            denoiseValid = false;
+            for (const key of ['jnlm', 'OIDN color input', 'OIDN raw albedo', 'OIDN raw normal', 'oidnAlbedoEncodePass', 'oidnAlbedoDecodePass', 'oidnNormalSanitizePass', 'denoised conversion', 'compositeDenoiseDisplayPass'])
+                scratch.resources.get(key)?.shrink(0);
+            if (denoisedBuffer) {
+                const buffer = denoisedBuffer;
+                denoisedBuffer = undefined;
+                void device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy());
+            }
+        }`,
+      ],
       ["{ label: 'denoisedAlpha', type: 'f32', data: 0 }", "{ label: 'denoisedAlpha', type: 'f32', data: 0 },\n{ label: 'lensParams', type: 'vec4f', data: [0, 1, 1, 0] }"],
       // Without the glow of the picture before, until there is a new one
       ['bloomTex: bloomEnabled && bloomPass ? bloomPass.getOutput() : colorTexture', 'bloomTex: (bloomEnabled && bloomPass?.getOutput()) || colorTexture'],
@@ -367,14 +506,19 @@ function atMost(points, grid, width, height, maxNumTiles) {
     replace: [['    getMemoryBytes() {', '    shrink() { for (const item of this.resources.values()) { item.shrink?.(); if (item.owner) item.owner = undefined; } }\n    getMemoryBytes() {']],
   },
   {
+    file: /mutracer\/lib\/renderer\/WGPUJNLMDenoiser\.js$/,
+    why: 'The same: 2 GB after a picture of 8,192 points, when the good noise filter had no room.',
+    replace: [['    reserveCapacity() { }', '    shrink(most = 4e6) { if (this._width * this._height > most) { const old = [...this._guides, ...this._colors]; this._guides = []; this._colors = []; this._width = this._height = 0; void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => old.forEach((buffer) => buffer.destroy())); } }\n    reserveCapacity() { }']],
+  },
+  {
     file: /mutracer\/lib\/renderer\/WGPUScratchBuffer\.js$/,
     why: 'The same. Up to four million points are kept, for the next picture. The rest goes when the graphics card has done what it was given, as everywhere in MuTracer.',
-    replace: [['    getMemoryBytes() {', '    shrink() { if (this.buffer?.size > 4e6 * 16) { const { buffer } = this; this.buffer = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy()); } }\n    getMemoryBytes() {']],
+    replace: [['    getMemoryBytes() {', '    shrink(most = 4e6) { if (this.buffer?.size > most * 16) { const { buffer } = this; this.buffer = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy()); } }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUScratchTexture\.js$/,
     why: 'The same.',
-    replace: [['    getMemoryBytes() {', '    shrink() { if (this.texture && this.texture.width * this.texture.height > 4e6) { const { texture } = this; this.texture = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => texture.destroy()); } }\n    getMemoryBytes() {']],
+    replace: [['    getMemoryBytes() {', '    shrink(most = 4e6) { if (this.texture && this.texture.width * this.texture.height > most) { const { texture } = this; this.texture = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => texture.destroy()); } }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUFullQuadPass\.js$/,
@@ -382,8 +526,8 @@ function atMost(points, grid, width, height, maxNumTiles) {
     replace: [
       [
         '    getMemoryBytes() {',
-        `    shrink() {
-        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        `    shrink(most = 4e6) {
+        if (this._capacityWidth * this._capacityHeight <= most) return;
         const textures = [...new Set(Object.values(this._outputTextures))].filter((texture) => !this._retainedOutputs.has(texture));
         void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => textures.forEach((texture) => texture.destroy()));
         this._outputTextures = {};
@@ -400,8 +544,8 @@ function atMost(points, grid, width, height, maxNumTiles) {
     replace: [
       [
         '    getMemoryBytes() {',
-        `    shrink() {
-        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        `    shrink(most = 4e6) {
+        if (this._capacityWidth * this._capacityHeight <= most) return;
         const buffers = Object.values(this._outputBuffers);
         void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffers.forEach((buffer) => buffer.destroy()));
         this._outputBuffers = {};
@@ -531,6 +675,16 @@ export class Texture2D {`],
       ['gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, this._options.minFilter || gl.NEAREST);\n        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, this._options.magFilter || gl.NEAREST);', `const hard = this._options.type === constants.FLOAT && !canSmooth(gl);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, hard ? gl.NEAREST : this._options.minFilter || gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, hard ? gl.NEAREST : this._options.magFilter || gl.NEAREST);`],
+    ],
+  },
+  {
+    file: /oidn-webgpu\/lib\/UNet\.js$/,
+    why: 'The noise filter works tile by tile, and before each tile it waits for the next picture on the screen. In a tab that nobody looks at there is none, and then it waited for a timer that runs once a second, or once a minute. See src/core/shortly.ts.',
+    replace: [
+      [
+        'const scheduleNextTile = (callback) => {',
+        'const scheduleNextTile = (callback) => {\n            if (globalThis.document?.hidden && globalThis.shortly)\n                return void globalThis.shortly().then(callback);',
+      ],
     ],
   },
 ]
