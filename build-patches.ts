@@ -244,7 +244,7 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/Render\.js$/,
-    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. `onFilterLost` does that when it can not be loaded again after the graphics card had stopped. What the graphics card refuses without an error, see Engine.js, counts as a failure too.',
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. `onFilterLost` does that when it can not be loaded again after the graphics card had stopped. What the graphics card refuses without an error, see Engine.js, counts as a failure too. And in a tab that nobody looks at, a saved picture waits with a clock that goes on, see src/core/shortly.ts.',
     replace: [
       ['this._denoisePending = undefined; this._denoisedSamples = 0; }', 'this._denoisePending = undefined; this._denoisedSamples = 0; this._viewAt = performance.now(); }'],
       [
@@ -253,7 +253,7 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     _filterErrors = 0;
     onFilterError;
     onFilterLost;
-    _goesOn(error) { return !!this.onFilterError?.(error, ++this._filterErrors); }
+    _goesOn(error) { this._target?.giveBackDenoiser?.(); return !!this.onFilterError?.(error, ++this._filterErrors); }
     async _hasRoom(work) {
         const { card, device } = this._engine, { filtered } = card;
         card.filtering++;
@@ -295,7 +295,6 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
             });`,
       ],
       ['this._filterKey = key;\n', 'this._filterKey = key;\n        this._filterErrors = 0;\n'],
-      ['this._target?.invalidateDenoisedOutput();\n        this._filter = undefined;', 'this._target?.invalidateDenoisedOutput();\n        this._target?.giveBackDenoiser?.();\n        this._filter = undefined;'],
       ['_refreshDenoiser()?.catch(error => this._engine._notifyError(error))', '_refreshDenoiser()?.catch(error => this.onFilterLost ? this.onFilterLost() : this._engine._notifyError(error))'],
       ['this._denoisedSamples = samples;\n', 'this._denoisedSamples = samples;\n                this._filterErrors = 0;\n'],
       [
@@ -342,8 +341,12 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
       ['if (this._denoisedSamples === 0)\n            return 1;', 'if (this._denoisedSamples === 0)\n            return this._waits && performance.now() - this._viewAt < 700 ? Math.min(8, this.maxSamples) : 1;'],
       ['if (sinceUpdate < 500)\n            return this.maxSamples;', 'if (sinceUpdate < 500)\n            return this._denoisedSamples < 8 ? Math.min(8, this.maxSamples) : this.maxSamples;'],
       [
+        "'Timed out preparing convergence.');\n                await new Promise(resolve => setTimeout(resolve, 0));",
+        "'Timed out preparing convergence.');\n                await (globalThis.shortly?.() ?? new Promise(resolve => setTimeout(resolve, 0)));",
+      ],
+      [
         'else\n                        await new Promise(resolve => setTimeout(resolve, 0));\n                    if (options.targetBatchTimeMs',
-        'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',
+        'else\n                        await (this._engine.display.canvas.pieces?.drawn() ?? globalThis.shortly?.() ?? new Promise(resolve => setTimeout(resolve, 0)));\n                    if (options.targetBatchTimeMs',
       ],
       [
         'batch = desired > batch ? Math.min(desired, batch * 2) : desired;\n                    }',
@@ -420,13 +423,14 @@ function atMost(points, grid, width, height, maxNumTiles) {
   },
   {
     file: /mutracer\/lib\/renderer\/WGPURenderingPipeline\.js$/,
-    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature. What a noise filter had is given back when another one takes its place: that one needs the room, and so does reading the picture at the end. And what was refused to it would be missing the next time as well. And when there was no room to read it, that is an error now, not an empty picture.',
+    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature. What a noise filter had is given back when it failed: the next one needs the room, and so does reading the picture at the end. And what was refused to it would be missing the next time as well. And when there was no room to read it, that is an error now, not an empty picture.',
     replace: [
       [
         'invalidateDenoisedOutput() { cancelDenoise(); denoiseValid = false; preserveDenoisedOutput = false; }',
         `invalidateDenoisedOutput() { cancelDenoise(); denoiseValid = false; preserveDenoisedOutput = false; },
         giveBackDenoiser() {
-            for (const key of ['jnlm', 'OIDN color input', 'OIDN raw albedo', 'OIDN raw normal', 'oidnAlbedoEncodePass', 'oidnAlbedoDecodePass', 'oidnNormalSanitizePass', 'denoised conversion'])
+            denoiseValid = false;
+            for (const key of ['jnlm', 'OIDN color input', 'OIDN raw albedo', 'OIDN raw normal', 'oidnAlbedoEncodePass', 'oidnAlbedoDecodePass', 'oidnNormalSanitizePass', 'denoised conversion', 'compositeDenoiseDisplayPass'])
                 scratch.resources.get(key)?.shrink(0);
             if (denoisedBuffer) {
                 const buffer = denoisedBuffer;
@@ -511,8 +515,8 @@ function atMost(points, grid, width, height, maxNumTiles) {
     replace: [
       [
         '    getMemoryBytes() {',
-        `    shrink() {
-        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        `    shrink(most = 4e6) {
+        if (this._capacityWidth * this._capacityHeight <= most) return;
         const textures = [...new Set(Object.values(this._outputTextures))].filter((texture) => !this._retainedOutputs.has(texture));
         void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => textures.forEach((texture) => texture.destroy()));
         this._outputTextures = {};

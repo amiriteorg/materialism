@@ -2933,17 +2933,20 @@ const jobs: [string, () => Promise<void>][] = [
     async () => {
       const context = await o.browser.newContext({ viewport: { width: 1100, height: 720 } })
       /** What breaks, how often it did, and how many bytes the graphics card has for large things: in use, the most so far, and all there are. */
-      type Broken = { broken: '' | 'once' | 'good' | 'all' | 'quiet' | 'reading'; tries: number; used: number; peak: number; room: number }
+      type Broken = { broken: '' | 'once' | 'good' | 'all' | 'quiet' | 'last' | 'reading'; tries: number; used: number; peak: number; room: number }
       try {
         const p = await context.newPage()
         const said: string[] = []
         p.on('pageerror', (e) => said.push(e.message))
         p.on('console', (m) => { if (m.type() === 'error') said.push(m.text()) })
+        /** Each time that another filter took the place of one. */
+        const given: string[] = []
+        p.on('console', (m) => { if (m.text().startsWith('The noise filter failed')) given.push(m.text()) })
         // As on a graphics card without any memory left: what a filter wants to put there is refused, with an error or quietly
         await p.addInitScript(() => {
           const w: Broken = Object.assign(window, { broken: '' as const, tries: 0, used: 0, peak: 0, room: Infinity })
           const fails = (): boolean => {
-            if (!w.broken || w.broken === 'quiet' || w.broken === 'reading' || !(w.broken === 'all' ? /oidn|JNLM/ : /oidn/).test(new Error().stack ?? '')) return false
+            if (!w.broken || ['quiet', 'last', 'reading'].includes(w.broken) || !(w.broken === 'all' ? /oidn|JNLM/ : /oidn/).test(new Error().stack ?? '')) return false
             w.tries++
             if (w.broken === 'once') w.broken = ''
             return true
@@ -2975,7 +2978,7 @@ const jobs: [string, () => Promise<void>][] = [
             const { size } = d
             const [width = 1, height = 1, layers = 1] = Symbol.iterator in size ? [...size] : [size.width, size.height, size.depthOrArrayLayers]
             const bytes = width * height * layers * (d.format.startsWith('rgba32') ? 16 : d.format.startsWith('rgba16') ? 8 : 4)
-            if (w.broken === 'reading' && d.label === 'output readback') w.broken = '', w.tries++
+            if ((w.broken === 'reading' && d.label === 'output readback') || (w.broken === 'last' && d.label === 'OIDN composed display')) w.broken = '', w.tries++
             else if (!isFull(bytes)) return kept(createTexture.call(this, d), bytes)
             return createTexture.call(this, { ...d, mipLevelCount: 99 })
           }
@@ -3061,6 +3064,12 @@ const jobs: [string, () => Promise<void>][] = [
         assert.ok(await breaks('') > 0, 'nothing was refused')
         const [a, b] = [await measure(quiet), await measure(small)]
         assert.ok(Math.abs(a.spread - b.spread) < 4 && a.color.every((x, i) => Math.abs(x - b.color[i]!) < 4), `the picture is another one: ${JSON.stringify([a, b])}`)
+        // A single thing is refused once, the last one that a filter needs. At the second try it is there, and the good filter stays
+        await breaks('last')
+        given.length = 0
+        await take('', 1050)
+        assert.equal(await breaks(''), 1)
+        assert.deepEqual(given, [])
         // The room to read the picture is refused while the filter of another one is at work. That isn't taken for a failure of the filter
         const why = await p.evaluate(`import('/src/app/store.ts').then(async (s) => {
           const stage = s.theStage()
@@ -3099,7 +3108,8 @@ const jobs: [string, () => Promise<void>][] = [
           window.requestAnimationFrame = () => 0
           window.setTimeout = (run, ms = 0, ...more) => real(run, Math.max(${slowest}, ms), ...more)
           if (!${starts}) Worker.prototype.postMessage = () => {}
-          return (await s.theStage().take(s.project.value, { width: ${width}, height: ${(width / 3) * 2}, samples: 4, transparent: false, type: 'image/png' })).size
+          // The best quality needs a program that the graphics card hasn't had yet, and that is waited for
+          return (await s.theStage().take(s.project.value, { width: ${width}, height: ${(width / 3) * 2}, samples: 4, transparent: false, type: 'image/png', gathers: true })).size
         })`)
         const size = await Promise.race([saved, new Promise((done) => setTimeout(done, 50000, 0))])
         await context.close()
