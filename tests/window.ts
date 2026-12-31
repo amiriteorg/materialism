@@ -2933,7 +2933,7 @@ const jobs: [string, () => Promise<void>][] = [
     async () => {
       const context = await o.browser.newContext({ viewport: { width: 1100, height: 720 } })
       /** What breaks, how often it did, and how many bytes the graphics card has for large things: in use, the most so far, and all there are. */
-      type Broken = { broken: '' | 'once' | 'good' | 'all' | 'quiet' | 'last' | 'reading'; tries: number; used: number; peak: number; room: number }
+      type Broken = { broken: '' | 'once' | 'good' | 'all' | 'quiet' | 'last' | 'tracing' | 'reading'; tries: number; used: number; peak: number; room: number }
       try {
         const p = await context.newPage()
         const said: string[] = []
@@ -2946,7 +2946,7 @@ const jobs: [string, () => Promise<void>][] = [
         await p.addInitScript(() => {
           const w: Broken = Object.assign(window, { broken: '' as const, tries: 0, used: 0, peak: 0, room: Infinity })
           const fails = (): boolean => {
-            if (!w.broken || ['quiet', 'last', 'reading'].includes(w.broken) || !(w.broken === 'all' ? /oidn|JNLM/ : /oidn/).test(new Error().stack ?? '')) return false
+            if (!w.broken || ['quiet', 'last', 'tracing', 'reading'].includes(w.broken) || !(w.broken === 'all' ? /oidn|JNLM/ : /oidn/).test(new Error().stack ?? '')) return false
             w.tries++
             if (w.broken === 'once') w.broken = ''
             return true
@@ -2970,8 +2970,10 @@ const jobs: [string, () => Promise<void>][] = [
           }
           GPUDevice.prototype.createBuffer = function (d) {
             if (w.broken === 'quiet' && d.label?.startsWith('oidn/activation')) return w.tries++, createBuffer.call(this, { ...d, size: 2 ** 45 })
+            const one = w.broken === 'tracing' && d.label === 'Ray Trace ShadowCatcher'
+            if (one) w.broken = '', w.tries++
             // Both kinds of map at once are not allowed. The size stays, as when there really is no room
-            if (isFull(d.size)) return createBuffer.call(this, { ...d, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE })
+            if (one || isFull(d.size)) return createBuffer.call(this, { ...d, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE })
             return kept(createBuffer.call(this, fails() ? { ...d, mappedAtCreation: true, size: 2 ** 45 } : d), d.size)
           }
           GPUDevice.prototype.createTexture = function (d) {
@@ -3070,13 +3072,21 @@ const jobs: [string, () => Promise<void>][] = [
         await take('', 1050)
         assert.equal(await breaks(''), 1)
         assert.deepEqual(given, [])
-        // The room to read the picture is refused while the filter of another one is at work. That isn't taken for a failure of the filter
-        const why = await p.evaluate(`import('/src/app/store.ts').then(async (s) => {
-          const stage = s.theStage()
-          const last = (x) => { if (x > 0.985 && !window.broken) { window.broken = 'reading'; stage.engine.card.filtering++ } }
-          return stage.take(s.project.value, { width: 1200, height: 800, samples: 8, transparent: false, type: 'image/png', onProgress: last }).then((x) => x.size, (e) => e.message)
-        })`)
-        assert.match(String(why), /doesn't fit on the graphics card/)
+        // Something is refused to the picture itself, while the filter of another one is still being loaded. That isn't taken for a failure of the filter
+        for (const how of ['tracing', 'reading'] as const) {
+          const why = await p.evaluate(`import('/src/app/store.ts').then(async (s) => {
+            const stage = s.theStage()
+            let come
+            const loading = stage.loop.preview._hasRoom(() => new Promise((done) => (come = done))).catch(() => {})
+            window.broken = '${how}'
+            const said = await stage.take(s.project.value, { width: 1200, height: 800, samples: 8, transparent: false, type: 'image/png' }).then((x) => x.size, (e) => e.message)
+            come()
+            await loading
+            return said
+          })`)
+          assert.equal(await breaks(''), 1)
+          assert.match(String(why), /doesn't fit on the graphics card/, how)
+        }
         // A full card: there is room for a large picture and for reading it, but not for a filter as well. What a filter took before it failed is given back
         const about = await p.evaluate(() => { const w = window as unknown as Broken; Object.assign(w, { broken: '', tries: 0 }); return w.used })
         const plain = await take('all', 2550, 2)

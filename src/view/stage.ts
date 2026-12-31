@@ -731,16 +731,9 @@ export class Stage {
     }
   }
 
-  /** How often the graphics card refused something. With WebGPU that throws no error. What it refused to a noise filter doesn't count: there are others. */
-  private get refusals(): number {
-    return (this.engine as unknown as { card: { faults: number } }).card.faults
-  }
-
-  private refused = 0
-
-  /** The small renderer beside this one shares the graphics card, and can't know whose work was refused. */
-  private fits(): void {
-    if (this.keepsGoing && this.refusals > this.refused) throw new Error(TOO_LARGE)
+  /** When the graphics card has no room for the work of a picture, WebGPU throws no error, see build-patches.ts. What it refuses to a noise filter doesn't count: there are others. Only for pictures that somebody saves, not for the small ones beside them. */
+  private fits(render: Render): void {
+    if (this.keepsGoing && (render as Render & { refused?: boolean }).refused) throw new Error(TOO_LARGE)
   }
 
   /** From a graphics card that stopped, or that has no room left, comes an empty picture and no error. */
@@ -751,8 +744,9 @@ export class Stage {
       const { gl } = this
       for (let e = gl.getError(); e; e = gl.getError()) if (e === gl.OUT_OF_MEMORY || e === gl.INVALID_FRAMEBUFFER_OPERATION) throw new Error(TOO_LARGE)
     }
+    await (render as Render & { told?: Promise<void> }).told
     if (this.lost) throw new Error(GAVE_UP)
-    this.fits()
+    this.fits(render)
     return picture
   }
 
@@ -817,7 +811,6 @@ export class Stage {
           canvas.pieces = this.pieces(job.signal)
           while (this.gl.getError());
         }
-        this.refused = this.refusals
         const { project, passing } = at(i)
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
@@ -846,7 +839,7 @@ export class Stage {
             ...(job.signal ? { signal: job.signal } : {}),
             onProgress: (e) => {
               // Not after minutes of work, when there was no room for the picture at the very beginning
-              this.fits()
+              if (render) this.fits(render)
               job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count)
             },
           })

@@ -228,23 +228,23 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/Engine\.js$/,
-    why: 'When a graphics card has no room left, WebGPU throws nothing: it leaves out the work, and the saved picture was empty. It only tells the device, so we count how often. src/view/stage.ts looks at that for each picture, and Render.js for each run of the noise filter, which can go on without one. What is refused while a filter is at work is counted apart. All engines share one device, so they share these numbers too.',
+    why: 'When a graphics card has no room left, WebGPU throws nothing: it leaves out the work, and only tells the device. So we count how often. Render.js looks at that for each run of the noise filter, which can go on without one.',
+    replace: [['_watchDevice(device) {', "faults = 0;\n    _watchDevice(device) {\n        device.addEventListener?.('uncapturederror', () => void this.faults++);"]],
+  },
+  {
+    file: /mutracer\/lib\/Display\.js$/,
+    why: 'What the graphics card refuses while a finished picture is read belongs to that picture, see Render.js.',
     replace: [
       [
-        '_watchDevice(device) {',
-        `card = { faults: 0, filtered: 0, filtering: 0 };
-    _watchDevice(device) {
-        if (!device.card) {
-            const card = device.card = { faults: 0, filtered: 0, filtering: 0 };
-            device.addEventListener?.('uncapturederror', () => void (card.filtering ? card.filtered++ : card.faults++));
-        }
-        this.card = device.card;`,
+        "async toBlob(render, options = {}) {\n        const target = this.compose(render, true);\n",
+        "async toBlob(render, options = {}) {\n        let target;\n        const reading = render._watch(() => (target = this.compose(render, true))?.readPresentation());\n",
       ],
+      ['const presentation = await target.readPresentation();', 'const presentation = await reading;'],
     ],
   },
   {
     file: /mutracer\/lib\/Render\.js$/,
-    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. `onFilterLost` does that when it can not be loaded again after the graphics card had stopped. What the graphics card refuses without an error, see Engine.js, counts as a failure too. And in a tab that nobody looks at, a saved picture waits with a clock that goes on, see src/core/shortly.ts.',
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. `onFilterLost` does that when it can not be loaded again after the graphics card had stopped. What the graphics card refuses without an error, see Engine.js, counts as a failure too. For the work of a saved picture itself `refused` says that: nothing waits between the start and the end of a watch, so it can only be about this picture. Without it an empty one was saved. And in a tab that nobody looks at, a saved picture waits with a clock that goes on, see src/core/shortly.ts.',
     replace: [
       ['this._denoisePending = undefined; this._denoisedSamples = 0; }', 'this._denoisePending = undefined; this._denoisedSamples = 0; this._viewAt = performance.now(); }'],
       [
@@ -255,22 +255,34 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     onFilterLost;
     _goesOn(error) { this._target?.giveBackDenoiser?.(); return !!this.onFilterError?.(error, ++this._filterErrors); }
     async _hasRoom(work) {
-        const { card, device } = this._engine, { filtered } = card;
-        card.filtering++;
+        const engine = this._engine, { faults } = engine;
         try {
             const done = await work();
-            if (card.filtered !== filtered)
+            if (engine.faults !== faults)
                 throw new Error('The graphics card has no room for it.');
             return done;
         }
         catch (error) {
-            await device?.queue.onSubmittedWorkDone().catch(() => { });
-            // The last errors of this work come a moment after that
+            await engine.device?.queue.onSubmittedWorkDone().catch(() => { });
+            // The last errors of this work come a moment after that. They would count for the next try
             await globalThis.shortly?.();
             throw error;
         }
+    }
+    refused = false;
+    told = Promise.resolve();
+    _watch(work) {
+        const { device } = this._engine;
+        if (!device)
+            return work();
+        device.pushErrorScope('validation');
+        device.pushErrorScope('out-of-memory');
+        try {
+            return work();
+        }
         finally {
-            card.filtering--;
+            const tell = (error) => { if (error) this.refused = true; };
+            this.told = Promise.all([this.told, device.popErrorScope().then(tell, () => { }), device.popErrorScope().then(tell, () => { })]).then(() => { });
         }
     }
     _lastDenoiseTime = 0;`,
@@ -296,6 +308,7 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
       ],
       ['this._filterKey = key;\n', 'this._filterKey = key;\n        this._filterErrors = 0;\n'],
       ['_refreshDenoiser()?.catch(error => this._engine._notifyError(error))', '_refreshDenoiser()?.catch(error => this.onFilterLost ? this.onFilterLost() : this._engine._notifyError(error))'],
+      ["this._status = target.trace(this._targetCamera(camera), cap) ? 'compiling' : 'converging';", "this._status = this._watch(() => target.trace(this._targetCamera(camera), cap)) ? 'compiling' : 'converging';"],
       ['this._denoisedSamples = samples;\n', 'this._denoisedSamples = samples;\n                this._filterErrors = 0;\n'],
       [
         'if (revision === this._filterRevision && filter === this._filter && !this._disposed)\n',
@@ -423,7 +436,7 @@ function atMost(points, grid, width, height, maxNumTiles) {
   },
   {
     file: /mutracer\/lib\/renderer\/WGPURenderingPipeline\.js$/,
-    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature. What a noise filter had is given back when it failed: the next one needs the room, and so does reading the picture at the end. And what was refused to it would be missing the next time as well. And when there was no room to read it, that is an error now, not an empty picture.',
+    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature. What a noise filter had is given back when it failed: the next one needs the room, and so does reading the picture at the end. And what was refused to it would be missing the next time as well.',
     replace: [
       [
         'invalidateDenoisedOutput() { cancelDenoise(); denoiseValid = false; preserveDenoisedOutput = false; }',
@@ -438,14 +451,6 @@ function atMost(points, grid, width, height, maxNumTiles) {
                 void device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy());
             }
         }`,
-      ],
-      [
-        "const bytesPerRow = Math.ceil(width * 16 / 256) * 256;\n            const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });\n            const encoder = device.createCommandEncoder();\n            const presentationReadback",
-        "const bytesPerRow = Math.ceil(width * 16 / 256) * 256;\n            device.pushErrorScope('validation');\n            device.pushErrorScope('out-of-memory');\n            const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });\n            const encoder = device.createCommandEncoder();\n            const presentationReadback",
-      ],
-      [
-        "{ buffer, bytesPerRow }, { width, height });\n            device.queue.submit([encoder.finish()]);\n            try {\n                await buffer.mapAsync(GPUMapMode.READ);\n",
-        "{ buffer, bytesPerRow }, { width, height });\n            device.queue.submit([encoder.finish()]);\n            const refused = Promise.all([device.popErrorScope(), device.popErrorScope()]).catch(() => []);\n            try {\n                await buffer.mapAsync(GPUMapMode.READ);\n                if ((await refused).some(Boolean))\n                    throw new DOMException('There is no room to read the picture.', 'OperationError');\n",
       ],
       ["{ label: 'denoisedAlpha', type: 'f32', data: 0 }", "{ label: 'denoisedAlpha', type: 'f32', data: 0 },\n{ label: 'lensParams', type: 'vec4f', data: [0, 1, 1, 0] }"],
       // Without the glow of the picture before, until there is a new one
