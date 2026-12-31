@@ -265,6 +265,8 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
         }
         catch (error) {
             await device?.queue.onSubmittedWorkDone().catch(() => { });
+            // The last errors of this work come a moment after that
+            await globalThis.shortly?.();
             throw error;
         }
         finally {
@@ -293,6 +295,7 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
             });`,
       ],
       ['this._filterKey = key;\n', 'this._filterKey = key;\n        this._filterErrors = 0;\n'],
+      ['this._target?.invalidateDenoisedOutput();\n        this._filter = undefined;', 'this._target?.invalidateDenoisedOutput();\n        this._target?.giveBackDenoiser?.();\n        this._filter = undefined;'],
       ['_refreshDenoiser()?.catch(error => this._engine._notifyError(error))', '_refreshDenoiser()?.catch(error => this.onFilterLost ? this.onFilterLost() : this._engine._notifyError(error))'],
       ['this._denoisedSamples = samples;\n', 'this._denoisedSamples = samples;\n                this._filterErrors = 0;\n'],
       [
@@ -417,8 +420,29 @@ function atMost(points, grid, width, height, maxNumTiles) {
   },
   {
     file: /mutracer\/lib\/renderer\/WGPURenderingPipeline\.js$/,
-    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature.',
+    why: 'The backdrop can have an exact colour of its own, apart from the light that glass in front of it lets through. And the last step knows the coloured edges of the lens and the grain of the film: they come as one number, in place of the temperature. What a noise filter had is given back when another one takes its place: that one needs the room, and so does reading the picture at the end. And what was refused to it would be missing the next time as well. And when there was no room to read it, that is an error now, not an empty picture.',
     replace: [
+      [
+        'invalidateDenoisedOutput() { cancelDenoise(); denoiseValid = false; preserveDenoisedOutput = false; }',
+        `invalidateDenoisedOutput() { cancelDenoise(); denoiseValid = false; preserveDenoisedOutput = false; },
+        giveBackDenoiser() {
+            for (const key of ['jnlm', 'OIDN color input', 'OIDN raw albedo', 'OIDN raw normal', 'oidnAlbedoEncodePass', 'oidnAlbedoDecodePass', 'oidnNormalSanitizePass', 'denoised conversion'])
+                scratch.resources.get(key)?.shrink(0);
+            if (denoisedBuffer) {
+                const buffer = denoisedBuffer;
+                denoisedBuffer = undefined;
+                void device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy());
+            }
+        }`,
+      ],
+      [
+        "const bytesPerRow = Math.ceil(width * 16 / 256) * 256;\n            const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });\n            const encoder = device.createCommandEncoder();\n            const presentationReadback",
+        "const bytesPerRow = Math.ceil(width * 16 / 256) * 256;\n            device.pushErrorScope('validation');\n            device.pushErrorScope('out-of-memory');\n            const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });\n            const encoder = device.createCommandEncoder();\n            const presentationReadback",
+      ],
+      [
+        "{ buffer, bytesPerRow }, { width, height });\n            device.queue.submit([encoder.finish()]);\n            try {\n                await buffer.mapAsync(GPUMapMode.READ);\n",
+        "{ buffer, bytesPerRow }, { width, height });\n            device.queue.submit([encoder.finish()]);\n            const refused = Promise.all([device.popErrorScope(), device.popErrorScope()]).catch(() => []);\n            try {\n                await buffer.mapAsync(GPUMapMode.READ);\n                if ((await refused).some(Boolean))\n                    throw new DOMException('There is no room to read the picture.', 'OperationError');\n",
+      ],
       ["{ label: 'denoisedAlpha', type: 'f32', data: 0 }", "{ label: 'denoisedAlpha', type: 'f32', data: 0 },\n{ label: 'lensParams', type: 'vec4f', data: [0, 1, 1, 0] }"],
       // Without the glow of the picture before, until there is a new one
       ['bloomTex: bloomEnabled && bloomPass ? bloomPass.getOutput() : colorTexture', 'bloomTex: (bloomEnabled && bloomPass?.getOutput()) || colorTexture'],
@@ -469,17 +493,17 @@ function atMost(points, grid, width, height, maxNumTiles) {
   {
     file: /mutracer\/lib\/renderer\/WGPUJNLMDenoiser\.js$/,
     why: 'The same: 2 GB after a picture of 8,192 points, when the good noise filter had no room.',
-    replace: [['    reserveCapacity() { }', '    shrink() { if (this._width * this._height > 4e6) { const old = [...this._guides, ...this._colors]; this._guides = []; this._colors = []; this._width = this._height = 0; void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => old.forEach((buffer) => buffer.destroy())); } }\n    reserveCapacity() { }']],
+    replace: [['    reserveCapacity() { }', '    shrink(most = 4e6) { if (this._width * this._height > most) { const old = [...this._guides, ...this._colors]; this._guides = []; this._colors = []; this._width = this._height = 0; void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => old.forEach((buffer) => buffer.destroy())); } }\n    reserveCapacity() { }']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUScratchBuffer\.js$/,
     why: 'The same. Up to four million points are kept, for the next picture. The rest goes when the graphics card has done what it was given, as everywhere in MuTracer.',
-    replace: [['    getMemoryBytes() {', '    shrink() { if (this.buffer?.size > 4e6 * 16) { const { buffer } = this; this.buffer = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy()); } }\n    getMemoryBytes() {']],
+    replace: [['    getMemoryBytes() {', '    shrink(most = 4e6) { if (this.buffer?.size > most * 16) { const { buffer } = this; this.buffer = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffer.destroy()); } }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUScratchTexture\.js$/,
     why: 'The same.',
-    replace: [['    getMemoryBytes() {', '    shrink() { if (this.texture && this.texture.width * this.texture.height > 4e6) { const { texture } = this; this.texture = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => texture.destroy()); } }\n    getMemoryBytes() {']],
+    replace: [['    getMemoryBytes() {', '    shrink(most = 4e6) { if (this.texture && this.texture.width * this.texture.height > most) { const { texture } = this; this.texture = undefined; void this.device.queue.onSubmittedWorkDone().catch(() => { }).then(() => texture.destroy()); } }\n    getMemoryBytes() {']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUFullQuadPass\.js$/,
@@ -505,8 +529,8 @@ function atMost(points, grid, width, height, maxNumTiles) {
     replace: [
       [
         '    getMemoryBytes() {',
-        `    shrink() {
-        if (this._capacityWidth * this._capacityHeight <= 4e6) return;
+        `    shrink(most = 4e6) {
+        if (this._capacityWidth * this._capacityHeight <= most) return;
         const buffers = Object.values(this._outputBuffers);
         void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => buffers.forEach((buffer) => buffer.destroy()));
         this._outputBuffers = {};

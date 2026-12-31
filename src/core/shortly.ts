@@ -1,5 +1,5 @@
 declare global {
-  /** Read by our patch for the noise filter, see build-patches.ts. */
+  /** Read by our patches for MuTracer and its noise filter, see build-patches.ts. */
   var shortly: ((ms?: number) => Promise<unknown>) | undefined
 }
 

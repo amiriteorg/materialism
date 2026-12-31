@@ -46,7 +46,7 @@ await page.addInitScript((webgl) => {
     setInterval(() => void (card.stop === 'drawing' && stop()), 50)
     const { createBuffer } = GPUDevice.prototype
     GPUDevice.prototype.createBuffer = function (d) {
-      const refuses = card.stop === 'no room' ? d.label === 'Ray Trace Color' : card.stop === 'no room to read' && d.usage & GPUBufferUsage.MAP_READ && d.size > 480 * 320 * 16
+      const refuses = card.stop === 'no room' ? d.label === 'Ray Trace Color' : card.stop === 'no room to read' && d.usage & GPUBufferUsage.MAP_READ && d.size > 480 * 200 * 16
       if (!refuses) return createBuffer.call(this, d)
       card.stop = ''
       // Without an error, as on a card that is full
@@ -299,9 +299,12 @@ try {
   if (!webgl) stops.push(['no room to read', /doesn't fit on the graphics card/])
   for (const [stop, message] of stops) {
     await pieces()
+    const before = said.length
     await press(stop)
     await page.locator('.note', { hasText: 'could not be made' }).waitFor({ timeout: 120000 })
     assert.match((await page.locator('.note').textContent())!, message)
+    // Chrome says which work it left out, because of the buffer that this test made too large
+    if (stop.startsWith('no room')) said.push(...said.splice(before).filter((x) => !x.includes(`Buffer size (${2 ** 45}) exceeds`) && !x.includes('is invalid due to a previous error')))
     assert.equal(given, 0, `${stop}: it saved a picture although the graphics card had stopped`)
     // At once, and while nobody looks at the tab: then timers are slow, so it waits in another way
     if (stop === 'reading') await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }))
@@ -494,9 +497,8 @@ try {
   await page.screenshot({ path: join(folder, `smoke${kind ?? ''}-about.png`), fullPage: true })
   assert.ok((await (await fetch(`http://127.0.0.1:${port}/licences.txt`)).text()).includes('Open CASCADE'))
   assert.deepEqual([...asked], [`127.0.0.1:${port}`], 'it asked another address for something')
-  // With WebGL, MuTracer sometimes binds a table one moment before it is filled. Chrome says so, and the picture is right.
-  // And the room for 2 ** 45 bytes is what this test asked for above, under 'no room' and 'no room to read'
-  assert.deepEqual(said.filter((x) => !isKnown(x) && !x.includes(`Buffer size (${2 ** 45}) exceeds`) && !(webgl && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
+  // With WebGL, MuTracer sometimes binds a table one moment before it is filled. Chrome says so, and the picture is right
+  assert.deepEqual(said.filter((x) => !isKnown(x) && !(webgl && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
   console.log('ok')
 } catch (e) {
   console.log(said)
