@@ -3090,15 +3090,15 @@ const jobs: [string, () => Promise<void>][] = [
           assert.match(String(why), /doesn't fit on the graphics card/, one)
         }
         // A full card: there is room for a large picture and for reading it, but not for a filter as well. What a filter took before it failed is given back
-        // How much the picture needs alone is known when the first filter wants something. Reading it takes 40 MB more
+        // How much the picture needs alone is known when the first filter wants something. Reading it takes 40 MB more, and every filter over 100
         await take('')
         await has(/^\d\d+ of \d+/)
         const about = await p.evaluate(() => { const w = window as unknown as Broken; Object.assign(w, { broken: '', tries: 0, peak: w.used, filters: false }); return w.used })
         const plain = await take('all', 2550, 2)
-        const { peak } = await p.evaluate(() => { const w = window as unknown as Broken; const { peak } = w; Object.assign(w, { broken: '', tries: 0, room: peak + 1.6e8 }); return { peak } })
+        const { peak } = await p.evaluate(() => { const w = window as unknown as Broken; const { peak } = w; Object.assign(w, { broken: '', tries: 0, room: peak + 6e7 }); return { peak } })
         const full = await take('', 2550, 2)
         const { tries, used } = await p.evaluate(() => { const w = window as unknown as Broken; w.room = Infinity; return { tries: w.tries, used: w.used } })
-        console.log(`    a large picture needs ${((peak - about) / 1e6).toFixed(0)} MB. With 160 more, ${tries} things had no room, and ${((used - about) / 1e6).toFixed(0)} MB are kept`)
+        console.log(`    a large picture needs ${((peak - about) / 1e6).toFixed(0)} MB. With 60 more, ${tries} things had no room, and ${((used - about) / 1e6).toFixed(0)} MB are kept`)
         assert.ok(tries > 0, 'there was room for everything')
         assert.ok((await measure(full, undefined, plain, 3)).change < 1.5, 'the picture is another one')
         assert.deepEqual(said, [])
