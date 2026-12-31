@@ -49,8 +49,8 @@ await page.addInitScript((webgl) => {
       const refuses = card.stop === 'no room' ? d.label === 'Ray Trace Color' : card.stop === 'no room to read' && d.usage & GPUBufferUsage.MAP_READ && d.size > 480 * 200 * 16
       if (!refuses) return createBuffer.call(this, d)
       card.stop = ''
-      // Without an error, as on a card that is full
-      return createBuffer.call(this, { ...d, size: 2 ** 45 })
+      // Without an error and with the size it should have, as on a card that is full. Both kinds of map at once are not allowed
+      return createBuffer.call(this, { ...d, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE })
     }
     const map = GPUBuffer.prototype.mapAsync
     GPUBuffer.prototype.mapAsync = function (...a) {
@@ -303,8 +303,8 @@ try {
     await press(stop)
     await page.locator('.note', { hasText: 'could not be made' }).waitFor({ timeout: 120000 })
     assert.match((await page.locator('.note').textContent())!, message)
-    // Chrome says which work it left out, because of the buffer that this test made too large
-    if (stop.startsWith('no room')) said.push(...said.splice(before).filter((x) => !x.includes(`Buffer size (${2 ** 45}) exceeds`) && !x.includes('is invalid due to a previous error')))
+    // Chrome says which work it left out, because of the buffer that this test spoiled
+    if (stop.startsWith('no room')) said.push(...said.splice(before).filter((x) => !x.includes('BufferUsage::(MapRead|MapWrite)') && !x.includes('is invalid due to a previous error')))
     assert.equal(given, 0, `${stop}: it saved a picture although the graphics card had stopped`)
     // At once, and while nobody looks at the tab: then timers are slow, so it waits in another way
     if (stop === 'reading') await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }))

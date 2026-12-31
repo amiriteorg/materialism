@@ -256,16 +256,22 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     _goesOn(error) { this._target?.giveBackDenoiser?.(); return !!this.onFilterError?.(error, ++this._filterErrors); }
     async _hasRoom(work) {
         const engine = this._engine, { faults } = engine;
+        // The last errors of some work come a moment after it is done
+        const settled = async () => {
+            await engine.device?.queue.onSubmittedWorkDone().catch(() => { });
+            await globalThis.shortly?.();
+        };
         try {
             const done = await work();
+            // On the screen that moment is worth more than knowing it for sure. The next picture comes anyway
+            if (this._busy)
+                await settled();
             if (engine.faults !== faults)
                 throw new Error('The graphics card has no room for it.');
             return done;
         }
         catch (error) {
-            await engine.device?.queue.onSubmittedWorkDone().catch(() => { });
-            // The last errors of this work come a moment after that. They would count for the next try
-            await globalThis.shortly?.();
+            await settled();
             throw error;
         }
     }

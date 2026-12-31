@@ -41,6 +41,9 @@ declare global {
   interface OffscreenCanvas extends InPieces {}
 }
 
+/** What our patch for MuTracer adds: whether the graphics card refused some of the work that was watched, and when that is known. */
+type Watched = Render & { refused: boolean; told: Promise<void>; _watch: (work: () => void) => void }
+
 /** Without WebGPU a picture is drawn piece by piece, and each piece is waited for. */
 interface Pieces {
   /** Called before each piece. How many ms the last one took, or 0 when that says nothing. */
@@ -733,7 +736,7 @@ export class Stage {
 
   /** When the graphics card has no room for the work of a picture, WebGPU throws no error, see build-patches.ts. What it refuses to a noise filter doesn't count: there are others. Only for pictures that somebody saves, not for the small ones beside them. */
   private fits(render: Render): void {
-    if (this.keepsGoing && (render as Render & { refused?: boolean }).refused) throw new Error(TOO_LARGE)
+    if (this.keepsGoing && (render as Watched).refused) throw new Error(TOO_LARGE)
   }
 
   /** From a graphics card that stopped, or that has no room left, comes an empty picture and no error. */
@@ -744,7 +747,7 @@ export class Stage {
       const { gl } = this
       for (let e = gl.getError(); e; e = gl.getError()) if (e === gl.OUT_OF_MEMORY || e === gl.INVALID_FRAMEBUFFER_OPERATION) throw new Error(TOO_LARGE)
     }
-    await (render as Render & { told?: Promise<void> }).told
+    await (render as Watched).told
     if (this.lost) throw new Error(GAVE_UP)
     this.fits(render)
     return picture
@@ -818,7 +821,8 @@ export class Stage {
         // A photographed material that nothing has shown yet is only fetched now, and the project may have been opened a moment ago
         await orStopped(this.library.ready(project), job.signal)
         put()
-        this.engine.update()
+        // Some of the work for the light is only done once, so nothing complains about it later
+        ;(render as Watched)._watch(() => this.engine.update())
         await this.patterns(render, job.signal)
         const longer: { rest(samples: number): Promise<void> } = {
           rest: async (done) => {

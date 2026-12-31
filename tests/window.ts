@@ -2932,8 +2932,8 @@ const jobs: [string, () => Promise<void>][] = [
     'filter: when the noise filter breaks there still is a picture, on the screen and in the file',
     async () => {
       const context = await o.browser.newContext({ viewport: { width: 1100, height: 720 } })
-      /** What breaks, how often it did, and how many bytes the graphics card has for large things: in use, the most so far, and all there are. */
-      type Broken = { broken: '' | 'once' | 'good' | 'all' | 'quiet' | 'last' | 'tracing' | 'reading'; tries: number; used: number; peak: number; room: number }
+      /** What breaks, or the one thing that is refused once, how often that was, and how many bytes the graphics card has for large things: in use, the most before a filter wanted some, and all there are. */
+      type Broken = { broken: '' | 'once' | 'good' | 'all' | 'quiet'; one: string; tries: number; used: number; peak: number; filters: boolean; room: number }
       try {
         const p = await context.newPage()
         const said: string[] = []
@@ -2944,20 +2944,22 @@ const jobs: [string, () => Promise<void>][] = [
         p.on('console', (m) => { if (m.text().startsWith('The noise filter failed')) given.push(m.text()) })
         // As on a graphics card without any memory left: what a filter wants to put there is refused, with an error or quietly
         await p.addInitScript(() => {
-          const w: Broken = Object.assign(window, { broken: '' as const, tries: 0, used: 0, peak: 0, room: Infinity })
+          const w: Broken = Object.assign(window, { broken: '' as const, one: '', tries: 0, used: 0, peak: 0, filters: false, room: Infinity })
           const fails = (): boolean => {
-            if (!w.broken || ['quiet', 'last', 'tracing', 'reading'].includes(w.broken) || !(w.broken === 'all' ? /oidn|JNLM/ : /oidn/).test(new Error().stack ?? '')) return false
+            if (!w.broken || w.broken === 'quiet' || !(w.broken === 'all' ? /oidn|JNLM/ : /oidn/).test(new Error().stack ?? '')) return false
             w.tries++
             if (w.broken === 'once') w.broken = ''
             return true
           }
           const { createBuffer, createTexture, createBindGroup } = GPUDevice.prototype
           const sizes = new WeakMap<object, number>()
+          const isIt = (label = ''): boolean => !!label && label === w.one && !!++w.tries && !(w.one = '')
           const isFull = (bytes: number): boolean => bytes > 4e6 && w.used + bytes > w.room && !!++w.tries
-          const kept = <T extends object>(it: T, bytes: number): T => {
+          const kept = <T extends object>(it: T, bytes: number, label = ''): T => {
             sizes.set(it, bytes)
             w.used += bytes
-            w.peak = Math.max(w.peak, w.used)
+            w.filters ||= label === 'Shared inference input'
+            if (!w.filters) w.peak = Math.max(w.peak, w.used)
             return it
           }
           for (const it of [GPUBuffer.prototype, GPUTexture.prototype]) {
@@ -2970,18 +2972,15 @@ const jobs: [string, () => Promise<void>][] = [
           }
           GPUDevice.prototype.createBuffer = function (d) {
             if (w.broken === 'quiet' && d.label?.startsWith('oidn/activation')) return w.tries++, createBuffer.call(this, { ...d, size: 2 ** 45 })
-            const one = w.broken === 'tracing' && d.label === 'Ray Trace ShadowCatcher'
-            if (one) w.broken = '', w.tries++
             // Both kinds of map at once are not allowed. The size stays, as when there really is no room
-            if (one || isFull(d.size)) return createBuffer.call(this, { ...d, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE })
-            return kept(createBuffer.call(this, fails() ? { ...d, mappedAtCreation: true, size: 2 ** 45 } : d), d.size)
+            if (isIt(d.label) || isFull(d.size)) return createBuffer.call(this, { ...d, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE })
+            return kept(createBuffer.call(this, fails() ? { ...d, mappedAtCreation: true, size: 2 ** 45 } : d), d.size, d.label)
           }
           GPUDevice.prototype.createTexture = function (d) {
             const { size } = d
             const [width = 1, height = 1, layers = 1] = Symbol.iterator in size ? [...size] : [size.width, size.height, size.depthOrArrayLayers]
             const bytes = width * height * layers * (d.format.startsWith('rgba32') ? 16 : d.format.startsWith('rgba16') ? 8 : 4)
-            if ((w.broken === 'reading' && d.label === 'output readback') || (w.broken === 'last' && d.label === 'OIDN composed display')) w.broken = '', w.tries++
-            else if (!isFull(bytes)) return kept(createTexture.call(this, d), bytes)
+            if (!isIt(d.label) && !isFull(bytes)) return kept(createTexture.call(this, d), bytes, d.label)
             return createTexture.call(this, { ...d, mipLevelCount: 99 })
           }
           GPUDevice.prototype.createBindGroup = function (d) { if (fails()) throw new Error('No memory left'); return createBindGroup.call(this, d) }
@@ -2997,8 +2996,8 @@ const jobs: [string, () => Promise<void>][] = [
           })`)
           return Buffer.from(made as number[])
         }
-        const near = async (picture: Buffer, most: number): Promise<void> => {
-          const by = (await measure(picture, undefined, whole, 3)).change
+        const near = async (picture: Buffer, most: number, good = whole): Promise<void> => {
+          const by = (await measure(picture, undefined, good, 3)).change
           console.log(`    it differs by ${by.toFixed(2)} from the one with a good filter`)
           assert.ok(by < most, `the picture is another one: ${by}`)
         }
@@ -3066,29 +3065,35 @@ const jobs: [string, () => Promise<void>][] = [
         assert.ok(await breaks('') > 0, 'nothing was refused')
         const [a, b] = [await measure(quiet), await measure(small)]
         assert.ok(Math.abs(a.spread - b.spread) < 4 && a.color.every((x, i) => Math.abs(x - b.color[i]!) < 4), `the picture is another one: ${JSON.stringify([a, b])}`)
-        // A single thing is refused once, the last one that a filter needs. At the second try it is there, and the good filter stays
-        await breaks('last')
-        given.length = 0
-        await take('', 1050)
-        assert.equal(await breaks(''), 1)
-        assert.deepEqual(given, [])
+        // A single thing is refused once, one of the last that a filter needs. At the second try it is there, and the good filter stays.
+        for (const [one, width] of [['Persistent denoised output', 1050], ['OIDN composed display', 1080]] as const) {
+          given.length = 0
+          await p.evaluate((one) => void Object.assign(window, { one }), one)
+          const picture = await take('', width)
+          assert.equal(await breaks(''), 1, `${one}, ${width}`)
+          assert.deepEqual(given, [], one)
+          await near(picture, 0.5, await take('', width))
+        }
         // Something is refused to the picture itself, while the filter of another one is still being loaded. That isn't taken for a failure of the filter
-        for (const how of ['tracing', 'reading'] as const) {
+        for (const one of ['Environment row scans', 'Ray Trace ShadowCatcher', 'output readback']) {
           const why = await p.evaluate(`import('/src/app/store.ts').then(async (s) => {
             const stage = s.theStage()
             let come
             const loading = stage.loop.preview._hasRoom(() => new Promise((done) => (come = done))).catch(() => {})
-            window.broken = '${how}'
+            window.one = '${one}'
             const said = await stage.take(s.project.value, { width: 1200, height: 800, samples: 8, transparent: false, type: 'image/png' }).then((x) => x.size, (e) => e.message)
             come()
             await loading
             return said
           })`)
-          assert.equal(await breaks(''), 1)
-          assert.match(String(why), /doesn't fit on the graphics card/, how)
+          assert.equal(await breaks(''), 1, one)
+          assert.match(String(why), /doesn't fit on the graphics card/, one)
         }
         // A full card: there is room for a large picture and for reading it, but not for a filter as well. What a filter took before it failed is given back
-        const about = await p.evaluate(() => { const w = window as unknown as Broken; Object.assign(w, { broken: '', tries: 0 }); return w.used })
+        // How much the picture needs alone is known when the first filter wants something. Reading it takes 40 MB more
+        await take('')
+        await has(/^\d\d+ of \d+/)
+        const about = await p.evaluate(() => { const w = window as unknown as Broken; Object.assign(w, { broken: '', tries: 0, peak: w.used, filters: false }); return w.used })
         const plain = await take('all', 2550, 2)
         const { peak } = await p.evaluate(() => { const w = window as unknown as Broken; const { peak } = w; Object.assign(w, { broken: '', tries: 0, room: peak + 1.6e8 }); return { peak } })
         const full = await take('', 2550, 2)
