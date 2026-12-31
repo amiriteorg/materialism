@@ -5,145 +5,218 @@
    "works": true,
    "command": "node tests/window.ts proof/open open:",
    "asked": "0249aa09bd0cbea8",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:35",
-   "seconds": 30.3,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:18",
+   "seconds": 16.2,
    "system": "Darwin arm64",
+   "began": {},
    "shows": {
-    "proof/open/1-open.png": "349a9c26f26822e880bc821c3517023939d3ab139e6866c4237e211fe534b4c7"
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f"
    },
-   "said": "ok      open: a STEP file with its parts, and a newer version of it that keeps the materials (21 s)\nAll done. Pictures are in proof/open"
+   "said": "ok      open: a STEP file with its parts, and a newer version of it that keeps the materials (14 s)\nAll done. Pictures are in proof/open"
   },
   "2": {
    "works": true,
    "command": "node tests/window.ts proof/drag drag:",
    "asked": "93f14beafa8ed363",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:35",
-   "seconds": 15.8,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:18",
+   "seconds": 8.3,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/drag/2-trying.png": "1a189481ebb33253447b74a905e9ff42e37a0faa8df62a0fcf77f45b79d5d8ab"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f"
    },
-   "said": "ok      drag: a material goes onto a part, and its changes show on every part that shares it (8 s)\nAll done. Pictures are in proof/drag"
+   "shows": {
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b"
+   },
+   "said": "ok      drag: a material goes onto a part, and its changes show on every part that shares it (6 s)\nAll done. Pictures are in proof/drag"
   },
   "3": {
    "works": true,
    "command": "node tests/window.ts proof/sharpen sharpen:",
    "asked": "322a56420c4cdf53",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:35",
-   "seconds": 16.8,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:18",
+   "seconds": 8.6,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/sharpen/3-turned.png": "3bd0afe652a284e17f87f16bed684c28f8437f0a90f49f3e7e0cfce7d9ca399d"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b"
    },
-   "said": "a picture 0.5 s after the movement began, 100 samples after 2.6 s\n    away from the finished picture: 1.56 of 255 at first, 0.35 at 100 samples\nok      sharpen: the picture moves with the mouse and gets clean when it is left alone (10 s)\nAll done. Pictures are in proof/sharpen"
+   "shows": {
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6"
+   },
+   "said": "a picture 0.5 s after the movement began, 100 samples after 1.8 s\n    away from the finished picture: 0.92 of 255 at first, 0.30 at 100 samples\nok      sharpen: the picture moves with the mouse and gets clean when it is left alone (7 s)\nAll done. Pictures are in proof/sharpen"
   },
   "4": {
    "works": true,
    "command": "node tests/window.ts proof/light light:",
    "asked": "a223161bd2b4da10",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:36",
-   "seconds": 27.3,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:19",
+   "seconds": 15.5,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/light/4-lamp.png": "f06b2b7eda4e4ca75c0b5d5cb2fd8af103588af48e1ff23647338e99c3467e0a"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6"
    },
-   "said": "ok      light: a lamp lands where the click should shine (21 s)\nAll done. Pictures are in proof/light"
+   "shows": {
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165"
+   },
+   "said": "ok      light: a lamp lands where the click should shine (13 s)\nAll done. Pictures are in proof/light"
   },
   "5": {
    "works": true,
    "command": "node tests/window.ts proof/camera camera:",
    "asked": "61b1ba36b5535e6f",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:36",
-   "seconds": 24.8,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:19",
+   "seconds": 14.8,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/camera/5-sharp.png": "5aa1a82ec6705cbf2b7a8cbaeaab5a402ed93a6515bfd7f3d8cea92f915e0d46",
-    "proof/camera/5-blurred.png": "4cd1b1b663dc5c4a5ffe9a138d2f5030746dbfbc4fa6416c185045b6993b85c4"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6",
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165"
    },
-   "said": "ok      camera: a lens, a sharp spot, and a kept view (18 s)\nAll done. Pictures are in proof/camera"
+   "shows": {
+    "proof/camera/5-sharp.png": "0360569f2a7b7234f99979ee6a14b11d977619605567702464eee486e0179873",
+    "proof/camera/5-blurred.png": "4722b0a3e07cac00db6af6256341c2a61e3b1d651064c4e5cf000d117b2084a6"
+   },
+   "said": "ok      camera: a lens, a sharp spot, and a kept view (13 s)\nAll done. Pictures are in proof/camera"
   },
   "6": {
    "works": true,
    "command": "node tests/window.ts proof/save save:",
    "asked": "45ed7cf518ec7214",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:37",
-   "seconds": 73.1,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:20",
+   "seconds": 43.0,
    "system": "Darwin arm64",
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6",
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165",
+    "proof/camera/5-sharp.png": "0360569f2a7b7234f99979ee6a14b11d977619605567702464eee486e0179873",
+    "proof/camera/5-blurred.png": "4722b0a3e07cac00db6af6256341c2a61e3b1d651064c4e5cf000d117b2084a6"
+   },
    "shows": {
     "proof/save/Table radio - Oak and aluminium.png": "a053ffef4732d1c34e79c1a294af0b75fc1a0af3943c5663b665f98bf32c0447"
    },
-   "said": "A5 at 300 points an inch in 47 s, 3.8 MB\nok      save: a clean picture at print size, with and without a background (66 s)\nAll done. Pictures are in proof/save"
+   "said": "A5 at 300 points an inch in 26 s, 3.8 MB\nok      save: a clean picture at print size, with and without a background (40 s)\nAll done. Pictures are in proof/save"
   },
   "7": {
    "works": true,
    "command": "node tests/window.ts proof/label label:",
    "asked": "f64dc32de0e184ba",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:38",
-   "seconds": 20.2,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:20",
+   "seconds": 13.6,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/label/7-label.png": "dd8c804ac54d4f59a11d2c6b991b49b2b497ada5cf385ad33bfb71bc4e6e62e0",
-    "proof/label/7-label-moved.png": "d3be90845b44c6795f8e8796262d592a5f1d421476f51b7dbce9b8e4cc076ea7"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6",
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165",
+    "proof/camera/5-sharp.png": "0360569f2a7b7234f99979ee6a14b11d977619605567702464eee486e0179873",
+    "proof/camera/5-blurred.png": "4722b0a3e07cac00db6af6256341c2a61e3b1d651064c4e5cf000d117b2084a6",
+    "proof/save/Table radio - Oak and aluminium.png": "a053ffef4732d1c34e79c1a294af0b75fc1a0af3943c5663b665f98bf32c0447"
    },
-   "said": "ok      label: a logo on a part, with a material of its own (14 s)\nAll done. Pictures are in proof/label"
+   "shows": {
+    "proof/label/7-label.png": "844ff0a32e9de355bd711d06664049b9263dba5630a5bc02d0193c05191cf410",
+    "proof/label/7-label-moved.png": "816d34fe5c0f1a6d8f12d05e8836be86834c79b817af58c51cd53fe576e1f29e"
+   },
+   "said": "ok      label: a logo on a part, with a material of its own (10 s)\nAll done. Pictures are in proof/label"
   },
   "8": {
    "works": true,
    "command": "node tests/window.ts proof/library library:",
    "asked": "d82fb23c92472d89",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:38",
-   "seconds": 28.1,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:20",
+   "seconds": 21.5,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/library/8-library-picture.png": "d79b46c729909559e752bb86d9c531ba2b7714a9cc1cefabab1acab30528b710"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6",
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165",
+    "proof/camera/5-sharp.png": "0360569f2a7b7234f99979ee6a14b11d977619605567702464eee486e0179873",
+    "proof/camera/5-blurred.png": "4722b0a3e07cac00db6af6256341c2a61e3b1d651064c4e5cf000d117b2084a6",
+    "proof/save/Table radio - Oak and aluminium.png": "a053ffef4732d1c34e79c1a294af0b75fc1a0af3943c5663b665f98bf32c0447",
+    "proof/label/7-label.png": "844ff0a32e9de355bd711d06664049b9263dba5630a5bc02d0193c05191cf410",
+    "proof/label/7-label-moved.png": "816d34fe5c0f1a6d8f12d05e8836be86834c79b817af58c51cd53fe576e1f29e"
    },
-   "said": "ok      library: a changed material is kept, also after the page is loaded again (21 s)\nAll done. Pictures are in proof/library"
+   "shows": {
+    "proof/library/8-library-picture.png": "2c12784c0ff4c15eefebfb7f2ee86dc8a0a1d111a038cad622973ec8dfd11406"
+   },
+   "said": "ok      library: a changed material is kept, also after the page is loaded again (18 s)\nAll done. Pictures are in proof/library"
   },
   "9": {
    "works": true,
    "command": "node tests/window.ts proof/sheet sheet:",
    "asked": "76cd5a9f97f03268",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:39",
-   "seconds": 31.2,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:21",
+   "seconds": 22.7,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/sheet/9-all.png": "ac65531b94b30b094ca55cb7df6fbc3c1bfd443a5680573f79bb88b41cc2c1ef",
-    "proof/sheet/Table radio - pictures.zip": "b5f0ca002ba524fbfaf84b6983af52116bfc191dfe51f21417d9d15ce13d4c92"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6",
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165",
+    "proof/camera/5-sharp.png": "0360569f2a7b7234f99979ee6a14b11d977619605567702464eee486e0179873",
+    "proof/camera/5-blurred.png": "4722b0a3e07cac00db6af6256341c2a61e3b1d651064c4e5cf000d117b2084a6",
+    "proof/save/Table radio - Oak and aluminium.png": "a053ffef4732d1c34e79c1a294af0b75fc1a0af3943c5663b665f98bf32c0447",
+    "proof/label/7-label.png": "844ff0a32e9de355bd711d06664049b9263dba5630a5bc02d0193c05191cf410",
+    "proof/label/7-label-moved.png": "816d34fe5c0f1a6d8f12d05e8836be86834c79b817af58c51cd53fe576e1f29e",
+    "proof/library/8-library-picture.png": "2c12784c0ff4c15eefebfb7f2ee86dc8a0a1d111a038cad622973ec8dfd11406"
    },
-   "said": "12 pictures in 22 s\nok      sheet: all looks in all shots at once (24 s)\nAll done. Pictures are in proof/sheet"
+   "shows": {
+    "proof/sheet/9-all.png": "72138c096740c1c3b4fdc8724c301233310f3278290711b33d93040898ad8594",
+    "proof/sheet/Table radio - pictures.zip": "58eeed77bb0ca578a109db10f1748b97df97dd65b20239e0a1ad9f937aabc1fc"
+   },
+   "said": "12 pictures in 18 s\nok      sheet: all looks in all shots at once (20 s)\nAll done. Pictures are in proof/sheet"
   },
   "10": {
    "works": true,
    "command": "node tests/window.ts proof/film film:",
    "asked": "c982db83ae29599f",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:40",
-   "seconds": 63.1,
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:21",
+   "seconds": 42.5,
    "system": "Darwin arm64",
-   "shows": {
-    "proof/film/10-apart.png": "a3e8e854e9bb6d13bf128f981a70c0daa176f33b10a47221d69d3407da19c317",
-    "proof/film/Table radio.mp4": "56005ce60de0b6aa22ff044530024c1c1706bdfe173d2934c7303f857509d1d3"
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6",
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165",
+    "proof/camera/5-sharp.png": "0360569f2a7b7234f99979ee6a14b11d977619605567702464eee486e0179873",
+    "proof/camera/5-blurred.png": "4722b0a3e07cac00db6af6256341c2a61e3b1d651064c4e5cf000d117b2084a6",
+    "proof/save/Table radio - Oak and aluminium.png": "a053ffef4732d1c34e79c1a294af0b75fc1a0af3943c5663b665f98bf32c0447",
+    "proof/label/7-label.png": "844ff0a32e9de355bd711d06664049b9263dba5630a5bc02d0193c05191cf410",
+    "proof/label/7-label-moved.png": "816d34fe5c0f1a6d8f12d05e8836be86834c79b817af58c51cd53fe576e1f29e",
+    "proof/library/8-library-picture.png": "2c12784c0ff4c15eefebfb7f2ee86dc8a0a1d111a038cad622973ec8dfd11406",
+    "proof/sheet/9-all.png": "72138c096740c1c3b4fdc8724c301233310f3278290711b33d93040898ad8594",
+    "proof/sheet/Table radio - pictures.zip": "58eeed77bb0ca578a109db10f1748b97df97dd65b20239e0a1ad9f937aabc1fc"
    },
-   "said": "48 pictures in 53 s, 0.8 MB\nok      film: a product that comes apart while the camera goes around it (56 s)\nAll done. Pictures are in proof/film"
+   "shows": {
+    "proof/film/10-apart.png": "8481c963b2086af8681437653995a0df02e555555f9437446ed053e7f9495339",
+    "proof/film/Table radio.mp4": "de00941b691367a08920f81ca8073480cfaa6155612349123e3f9a8bb33b8aa9"
+   },
+   "said": "48 pictures in 37 s, 0.8 MB\nok      film: a product that comes apart while the camera goes around it (39 s)\nAll done. Pictures are in proof/film"
   }
  },
  "release": {
@@ -151,11 +224,27 @@
    "works": true,
    "command": "npm audit",
    "asked": "66a25dbfb2e01775",
-   "version": "6a3b9122f3407668",
-   "commit": "01ac29827de2",
-   "on": "2026-12-31 04:40",
+   "version": "ee39640b0156ddb1",
+   "commit": "759a792df757",
+   "on": "2026-12-31 20:21",
    "seconds": 0.6,
    "system": "Darwin arm64",
+   "began": {
+    "proof/open/1-open.png": "807d034204993405106e497b3196b38aab8f6800523e3f1b588cbec8c05d858f",
+    "proof/drag/2-trying.png": "5ac6b29da4d679e431f1d83d3cd1e831fbf6d6233d81f04c1aff6796b03b100b",
+    "proof/sharpen/3-turned.png": "335d0fc1f605f93fba5bc45c22b55a90b2e5144e44830b1df46ecc065a2a9ce6",
+    "proof/light/4-lamp.png": "3e4d8e1a0295b9ace49586c162382cb11139eae5da1c1ddc137429cdde33a165",
+    "proof/camera/5-sharp.png": "0360569f2a7b7234f99979ee6a14b11d977619605567702464eee486e0179873",
+    "proof/camera/5-blurred.png": "4722b0a3e07cac00db6af6256341c2a61e3b1d651064c4e5cf000d117b2084a6",
+    "proof/save/Table radio - Oak and aluminium.png": "a053ffef4732d1c34e79c1a294af0b75fc1a0af3943c5663b665f98bf32c0447",
+    "proof/label/7-label.png": "844ff0a32e9de355bd711d06664049b9263dba5630a5bc02d0193c05191cf410",
+    "proof/label/7-label-moved.png": "816d34fe5c0f1a6d8f12d05e8836be86834c79b817af58c51cd53fe576e1f29e",
+    "proof/library/8-library-picture.png": "2c12784c0ff4c15eefebfb7f2ee86dc8a0a1d111a038cad622973ec8dfd11406",
+    "proof/sheet/9-all.png": "72138c096740c1c3b4fdc8724c301233310f3278290711b33d93040898ad8594",
+    "proof/sheet/Table radio - pictures.zip": "58eeed77bb0ca578a109db10f1748b97df97dd65b20239e0a1ad9f937aabc1fc",
+    "proof/film/10-apart.png": "8481c963b2086af8681437653995a0df02e555555f9437446ed053e7f9495339",
+    "proof/film/Table radio.mp4": "de00941b691367a08920f81ca8073480cfaa6155612349123e3f9a8bb33b8aa9"
+   },
    "shows": {},
    "said": "found 0 vulnerabilities"
   }
