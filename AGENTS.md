@@ -6,7 +6,7 @@ the program does and what it can't do.
 ## Rules a change must not break
 
 - **Clean room.** Never read, unpack or copy KeyShot's program, files, pictures or wording. Its public manual may tell you what
-  a job is, not how a screen looks. Its name only appears in `README.md`.
+  a job is, not how a screen looks. Its name only appears in `README.md` and in `clone.toml`, the plan with the ten jobs.
 - **Files stay on the computer.** The program asks no other address for anything. `vite.config.ts` writes that into every
   page as a security policy, and `npm run test:build` fails when something breaks it.
 - **The project file stays readable.** `src/core/types.ts` is its format, `src/io/file.ts` reads it. An older file has to open, and a
@@ -49,6 +49,8 @@ the program does and what it can't do.
   All three run before every release. Without WebGPU the graphics card must get its work in small pieces, with a wait after each: minutes of work in
   one go once stopped the whole screen of a Mac and closed every program on it. So never try a version that doesn't wait.
 - `node scripts/look.ts folder steps.js 1280 720` opens the program, runs your steps and takes pictures.
+- `clone.toml` says how each of the ten jobs is proved, and `proof.json` when that last worked, for which version. openclone's
+  tool does the jobs again: `python3 openclone.py prove` (<https://openclone.sh/clone/>). It takes about five minutes.
 
 A change to the look needs a picture at 1440, 1024 and 390 points wide.
 
