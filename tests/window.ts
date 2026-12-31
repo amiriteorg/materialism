@@ -2929,6 +2929,95 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'filter: when the noise filter breaks there still is a picture, on the screen and in the file',
+    async () => {
+      const context = await o.browser.newContext({ viewport: { width: 1100, height: 720 } })
+      type Broken = { broken: '' | 'once' | 'good' | 'all' | 'quiet'; tries: number }
+      try {
+        const p = await context.newPage()
+        const said: string[] = []
+        p.on('pageerror', (e) => said.push(e.message))
+        p.on('console', (m) => { if (m.type() === 'error') said.push(m.text()) })
+        // As on a graphics card without any memory left: what a filter wants to put there is refused, with an error or quietly
+        await p.addInitScript(() => {
+          const w: Broken = Object.assign(window, { broken: '' as const, tries: 0 })
+          const fails = (): boolean => {
+            if (!w.broken || w.broken === 'quiet' || !(w.broken === 'all' ? /oidn|JNLM/ : /oidn/).test(new Error().stack ?? '')) return false
+            w.tries++
+            if (w.broken === 'once') w.broken = ''
+            return true
+          }
+          const { createBuffer, createBindGroup } = GPUDevice.prototype
+          GPUDevice.prototype.createBuffer = function (d) {
+            if (w.broken === 'quiet' && d.label?.startsWith('oidn/activation')) return w.tries++, createBuffer.call(this, { ...d, size: 2 ** 45 })
+            return createBuffer.call(this, fails() ? { ...d, mappedAtCreation: true, size: 2 ** 45 } : d)
+          }
+          GPUDevice.prototype.createBindGroup = function (d) { if (fails()) throw new Error('No memory left'); return createBindGroup.call(this, d) }
+        })
+        const breaks = (how: Broken['broken']): Promise<number> => p.evaluate((how) => { const w = window as unknown as Broken; const { tries } = w; Object.assign(w, { broken: how, tries: 0 }); return tries }, how)
+        const has = (text: RegExp): Promise<unknown> => p.waitForFunction((t) => new RegExp(t).test(document.querySelector('.progress')?.textContent ?? '') && !document.querySelector('.poster'), text.source, { timeout: 90000 })
+        /** A small picture, and what breaks while it is made. */
+        const take = async (how: Broken['broken'], width = 600): Promise<Buffer> => {
+          const made = await p.evaluate(`import('/src/app/store.ts').then(async (s) => {
+            const blob = await s.theStage().take(s.project.value, { width: ${width}, height: ${(width / 3) * 2}, samples: 32, transparent: false, type: 'image/png', onProgress: () => void (window.broken = window.broken || '${how}') })
+            window.broken = ''
+            return [...new Uint8Array(await blob.arrayBuffer())]
+          })`)
+          return Buffer.from(made as number[])
+        }
+        const near = async (picture: Buffer, most: number): Promise<void> => {
+          const by = (await measure(picture, undefined, whole, 3)).change
+          console.log(`    it differs by ${by.toFixed(2)} from the one with a good filter`)
+          assert.ok(by < most, `the picture is another one: ${by}`)
+        }
+        await p.goto(page.url())
+        await has(/^\d\d+ of 400$/)
+        const whole = await take('')
+        // Once is chance: the good filter stays
+        assert.ok(await breaks('once') === 0)
+        await near(await take(''), 0.5)
+        assert.equal(await breaks(''), 1)
+        await has(/^\d\d+ of 400$/)
+        // It breaks at the end of a saved picture. That one gets the simple filter, and the picture on the screen keeps the good one
+        const simple = await take('good')
+        await near(simple, 3)
+        assert.equal(await breaks(''), 2)
+        await has(/^\d\d+ of 400$/)
+        // None works any more. Then the saved picture takes more samples
+        await near(await take('all'), 3)
+        assert.equal(await breaks(''), 4)
+        await has(/^\d\d+ of 400$/)
+        // On the screen: the quick picture while the camera moves, and then the large one
+        const move = async (): Promise<void> => {
+          const b = (await p.locator('.sheet').first().boundingBox())!
+          await p.mouse.move(b.x + 20, b.y + 40)
+          await p.mouse.down()
+          await p.mouse.move(b.x + 60, b.y + 40, { steps: 12 })
+          await p.mouse.up()
+        }
+        for (const [how, line] of [['good', /^\d\d+ of 400, simpler noise filter$/], ['all', /^\d\d+ of 2400, no noise filter$/]] as const) {
+          await breaks(how)
+          await move()
+          await has(line)
+          assert.equal(await p.locator('.failed').count(), 0, (await p.locator('.failed').allTextContents()).join())
+          await p.screenshot({ path: join(folder, `9-filter-${how}.png`) })
+          const { tries } = await p.evaluate(() => ({ tries: (window as unknown as Broken).tries }))
+          assert.ok(tries <= 6, `it tried ${tries} times`)
+        }
+        // Without an error, too. In a size that the filter hasn't had before, so that it needs new room
+        const small = await take('')
+        await breaks('quiet')
+        const quiet = await take('', 900)
+        assert.ok(await breaks('') > 0, 'nothing was refused')
+        const [a, b] = [await measure(quiet), await measure(small)]
+        assert.ok(Math.abs(a.spread - b.spread) < 4 && a.color.every((x, i) => Math.abs(x - b.color[i]!) < 4), `the picture is another one: ${JSON.stringify([a, b])}`)
+        assert.deepEqual(said, [])
+      } finally {
+        await context.close()
+      }
+    },
+  ],
+  [
     'light files: a picture, an HDR and an EXR file light the product from the right side, also when it is saved at once',
     async () => {
       const both = await blocks()

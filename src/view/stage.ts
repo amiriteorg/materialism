@@ -199,11 +199,35 @@ export class Stage {
 
   private async denoise(render: Render, schedule: 'progressive' | 'every-sample' | 'converged', model: 'standard' | 'small' = 'standard'): Promise<void> {
     if (this.withoutFilter) return
-    try {
-      await render.setDenoiser({ type: 'oidn', model, schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
-    } catch {
-      await render.setDenoiser({ type: 'jnlm', schedule })
+    Object.assign(render, { onFilterError: (error: Error, times: number) => this.easier(render, error, times) })
+    for (const next of [null, { type: 'jnlm', schedule }] as const) {
+      try {
+        return await render.setDenoiser({ type: 'oidn', model, schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
+      } catch {
+        // Something else may have taken its place meanwhile. Without another one in between it isn't tried again
+        if (render.denoiser?.type !== 'oidn') return
+        await render.setDenoiser(next)
+      }
     }
+  }
+
+  /**
+   * On a graphics card that has no room left the noise filter fails each time, and without this there would be no picture
+   * at all. Once can be chance. After that a simpler filter takes its place, and none when that one fails too.
+   */
+  private easier(render: Render, error: Error, times: number): boolean {
+    if (times === 1) return true
+    console.warn(`The noise filter failed: ${error.message}`)
+    const { denoiser } = render
+    void render.setDenoiser(denoiser?.type === 'oidn' ? { type: 'jnlm', schedule: denoiser.schedule } : null)
+    if (!render.denoiser && render === this.loop.final) render.maxSamples *= MORE
+    return true
+  }
+
+  /** The noise filter of the large picture: a good one, a simple one, or none. */
+  get filter(): 'good' | 'simple' | null {
+    const type = this.loop.final.denoiser?.type
+    return type ? (type === 'oidn' ? 'good' : 'simple') : null
   }
 
   get status(): RenderLoopStatus {
@@ -718,6 +742,18 @@ export class Stage {
     }
   }
 
+  /** How often the graphics card refused something. With WebGPU that throws no error. And how many noise filters are at work. */
+  private get card(): { faults: number; filtering: number } {
+    return this.engine as unknown as { faults: number; filtering: number }
+  }
+
+  private faults = 0
+
+  /** What is refused to a noise filter doesn't count: there are others. */
+  private fits(): void {
+    if (!this.card.filtering && this.card.faults !== this.faults) throw new Error(TOO_LARGE)
+  }
+
   /** From a graphics card that stopped, or that has no room left, comes an empty picture and no error. */
   private async picture(render: Render): Promise<Blob> {
     const picture = await this.engine.display.toBlob(render)
@@ -727,6 +763,7 @@ export class Stage {
       for (let e = gl.getError(); e; e = gl.getError()) if (e === gl.OUT_OF_MEMORY || e === gl.INVALID_FRAMEBUFFER_OPERATION) throw new Error(TOO_LARGE)
     }
     if (this.lost) throw new Error(GAVE_UP)
+    this.fits()
     return picture
   }
 
@@ -777,7 +814,8 @@ export class Stage {
     try {
       await this.known(job.signal)
       const inPieces = this.withoutFilter
-      const samples = job.samples * (inPieces ? (job.more ?? MORE) : 1)
+      const wanted = (): number => job.samples * (inPieces || (render && !render.denoiser) ? (job.more ?? MORE) : 1)
+      let samples = wanted()
       // The time is for the slowest piece
       render = new Render(this.engine, { width: job.width, height: job.height, bounces: 12, clamping: 60, maxSamples: samples, transmissiveOutputAlphaMin: 0, ...(inPieces ? { timeBudgetMs: 120 } : {}) })
       this.pictureWidth = 2048
@@ -790,6 +828,7 @@ export class Stage {
           canvas.pieces = this.pieces(job.signal)
           while (this.gl.getError());
         }
+        this.faults = this.card.faults
         const { project, passing } = at(i)
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
@@ -799,7 +838,6 @@ export class Stage {
         put()
         this.engine.update()
         await this.patterns(render, job.signal)
-        rests.again(0, performance.now())
         const longer: { rest(samples: number): Promise<void> } = {
           rest: async (done) => {
             if (!rests.at(done, performance.now())) return
@@ -807,22 +845,40 @@ export class Stage {
             rests.again(done, performance.now())
           },
         }
-        await render.converge({
-          ...longer,
-          samples,
-          // A large picture on a slow computer takes as long as it takes
-          timeoutMs: Infinity,
-          // It handed eight samples at a time to the graphics card: seconds of work that nobody can stop, and too much for a weak one
-          targetBatchTimeMs: 250,
-          ...(job.signal ? { signal: job.signal } : {}),
-          onProgress: (e) => job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count),
-        })
+        for (;;) {
+          rests.again(0, performance.now())
+          await render.converge({
+            ...longer,
+            samples,
+            // A large picture on a slow computer takes as long as it takes
+            timeoutMs: Infinity,
+            // It handed eight samples at a time to the graphics card: seconds of work that nobody can stop, and too much for a weak one
+            targetBatchTimeMs: 250,
+            ...(job.signal ? { signal: job.signal } : {}),
+            onProgress: (e) => {
+              // Not after minutes of work, when there was no room for the picture at the very beginning
+              this.fits()
+              job.onProgress?.((i + (e.stage === 'denoising' ? 0.99 : (0.98 * e.samples) / e.targetSamples)) / count)
+            },
+          })
+          if (samples >= wanted()) break
+          // Every noise filter failed at the end of this picture. Without one it needs more samples
+          render.maxSamples = samples = wanted()
+        }
         await canvas.pieces?.drawn()
         await use(render, project, i)
       }
     } catch (e) {
       // With WebGPU, the reason can come a moment after the error
       await shortly()
+      const { device } = this.engine
+      if (e instanceof Error && e.message === TOO_LARGE && device) {
+        // What the graphics card refused would be missing in the next picture as well. So everything begins anew
+        device.destroy()
+        await device.lost
+        await shortly()
+        throw e
+      }
       throw this.lost && !job.signal?.aborted ? new Error(GAVE_UP) : e
     } finally {
       canvas.pieces = undefined

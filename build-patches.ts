@@ -227,10 +227,98 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
     ],
   },
   {
+    file: /mutracer\/lib\/Engine\.js$/,
+    why: 'When a graphics card has no room left, WebGPU throws nothing: it leaves out the work, and the saved picture was empty. It only tells the device, so we count how often. src/view/stage.ts looks at that for each picture, and Render.js for each run of the noise filter, which can go on without one.',
+    replace: [['_watchDevice(device) {', "faults = 0;\n    filtering = 0;\n    _watchDevice(device) {\n        device.addEventListener?.('uncapturederror', () => void this.faults++);"]],
+  },
+  {
     file: /mutracer\/lib\/Render\.js$/,
-    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8.',
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. What the graphics card refuses without an error, see Engine.js, counts as a failure too.',
     replace: [
       ['this._denoisePending = undefined; this._denoisedSamples = 0; }', 'this._denoisePending = undefined; this._denoisedSamples = 0; this._viewAt = performance.now(); }'],
+      [
+        '_denoisedSamples = 0;\n    _lastDenoiseTime = 0;',
+        `_denoisedSamples = 0;
+    _filterErrors = 0;
+    onFilterError;
+    _goesOn(error) { return !!this.onFilterError?.(error, ++this._filterErrors); }
+    async _hasRoom(work) {
+        const engine = this._engine, { faults } = engine;
+        engine.filtering++;
+        try {
+            const done = await work();
+            if (engine.faults !== faults)
+                throw new Error('The graphics card has no room for it.');
+            return done;
+        }
+        catch (error) {
+            await engine.device?.queue.onSubmittedWorkDone().catch(() => { });
+            engine.faults = faults;
+            throw error;
+        }
+        finally {
+            engine.filtering--;
+        }
+    }
+    _lastDenoiseTime = 0;`,
+      ],
+      [
+        'await Promise.all(filters.map(network => network?.prepareForImage?.(width, height, { tileOverlap: this._schedule() === \'converged\' ? undefined : 80 })));',
+        `await this._hasRoom(async () => {
+                await Promise.all(filters.map(network => network?.prepareForImage?.(width, height, { tileOverlap: this._schedule() === 'converged' ? undefined : 80 })));
+                await this._engine.device?.queue.onSubmittedWorkDone();
+            });`,
+      ],
+      [
+        "const filter = await this._engine._acquireDenoiser(key, async () => ({ kind: 'oidn', denoiser: await loadOIDNNetwork(this._engine, options) }));",
+        `let filter;
+            await this._hasRoom(async () => {
+                filter = await this._engine._acquireDenoiser(key, async () => ({ kind: 'oidn', denoiser: await loadOIDNNetwork(this._engine, options) }));
+                await this._engine.device?.queue.onSubmittedWorkDone();
+            }).catch((error) => {
+                if (filter)
+                    this._engine._releaseDenoiser(filter);
+                throw error;
+            });`,
+      ],
+      ['this._filterKey = key;\n', 'this._filterKey = key;\n        this._filterErrors = 0;\n'],
+      ['this._denoisedSamples = samples;\n', 'this._denoisedSamples = samples;\n                this._filterErrors = 0;\n'],
+      [
+        'if (revision === this._filterRevision && filter === this._filter && !this._disposed)\n',
+        'if (revision === this._filterRevision && filter === this._filter && !this._disposed && !this._goesOn(error))\n',
+      ],
+      [
+        'if (revision === this._denoiseRevision && !this._disposed)\n            this._engine._notifyError(error); }).finally',
+        'if (revision === this._denoiseRevision && !this._disposed && !(this._busy && this.onFilterError) && !this._goesOn(error))\n            this._engine._notifyError(error); }).finally',
+      ],
+      [
+        `this._maybeDenoise(true);
+                await this._engine._awaitDevice(Promise.resolve(this._denoisePending));
+                check();`,
+        `for (;;) {
+                    check();
+                    this._maybeDenoise(true);
+                    const revision = this._denoiseRevision;
+                    try {
+                        await this._engine._awaitDevice(Promise.resolve(this._denoisePending));
+                        if (revision === this._denoiseRevision)
+                            break;
+                    }
+                    catch (error) {
+                        check();
+                        if (revision !== this._denoiseRevision)
+                            continue;
+                        if (!this._goesOn(error))
+                            throw error;
+                        this._cancelDenoise();
+                    }
+                }
+                check();`,
+      ],
+      [
+        'const complete = await target.performDenoise?.(filter, undefined, this._schedule(), controller.signal);',
+        'const complete = await this._hasRoom(() => target.performDenoise?.(filter, undefined, this._schedule(), controller.signal));',
+      ],
       [
         'get _presentable() { return this._complete && (',
         `get _waits() { return !!this._filter && this._schedule() === 'progressive' && this._denoisedSamples === 0 && !!this._fallback?._complete; }
@@ -365,6 +453,11 @@ function atMost(points, grid, width, height, maxNumTiles) {
     file: /mutracer\/lib\/renderer\/ScratchPool\.js$/,
     why: 'The same.',
     replace: [['    getMemoryBytes() {', '    shrink() { for (const item of this.resources.values()) { item.shrink?.(); if (item.owner) item.owner = undefined; } }\n    getMemoryBytes() {']],
+  },
+  {
+    file: /mutracer\/lib\/renderer\/WGPUJNLMDenoiser\.js$/,
+    why: 'The same: 2 GB after a picture of 8,192 points, when the good noise filter had no room.',
+    replace: [['    reserveCapacity() { }', '    shrink() { if (this._width * this._height > 4e6) { const old = [...this._guides, ...this._colors]; this._guides = []; this._colors = []; this._width = this._height = 0; void this._device.queue.onSubmittedWorkDone().catch(() => { }).then(() => old.forEach((buffer) => buffer.destroy())); } }\n    reserveCapacity() { }']],
   },
   {
     file: /mutracer\/lib\/renderer\/WGPUScratchBuffer\.js$/,

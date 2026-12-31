@@ -44,6 +44,13 @@ await page.addInitScript((webgl) => {
       for (const device of devices.splice(0)) device.destroy()
     }
     setInterval(() => void (card.stop === 'drawing' && stop()), 50)
+    const { createBuffer } = GPUDevice.prototype
+    GPUDevice.prototype.createBuffer = function (d) {
+      if (card.stop !== 'no room' || d.label !== 'Ray Trace Color') return createBuffer.call(this, d)
+      card.stop = ''
+      // Without an error, as on a card that is full
+      return createBuffer.call(this, { ...d, size: 2 ** 45 })
+    }
     const map = GPUBuffer.prototype.mapAsync
     GPUBuffer.prototype.mapAsync = function (...a) {
       if (card.stop === 'reading' && this.size > 480 * 320 * 4) stop()
@@ -287,7 +294,7 @@ try {
     await page.getByRole('button', { name: 'Save the picture' }).click()
     if (stop === 'drawing') await arm()
   }
-  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ...(webgl ? ([['no room', /doesn't fit on the graphics card/]] as [Stop, RegExp][]) : [])]
+  const stops: [Stop, RegExp][] = [['drawing', /graphics card gave up/], ['reading', /graphics card gave up/], ['no room', /doesn't fit on the graphics card/]]
   for (const [stop, message] of stops) {
     await pieces()
     await press(stop)
@@ -485,8 +492,9 @@ try {
   await page.screenshot({ path: join(folder, `smoke${kind ?? ''}-about.png`), fullPage: true })
   assert.ok((await (await fetch(`http://127.0.0.1:${port}/licences.txt`)).text()).includes('Open CASCADE'))
   assert.deepEqual([...asked], [`127.0.0.1:${port}`], 'it asked another address for something')
-  // With WebGL, MuTracer sometimes binds a table one moment before it is filled. Chrome says so, and the picture is right
-  assert.deepEqual(said.filter((x) => !isKnown(x) && !(webgl && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
+  // With WebGL, MuTracer sometimes binds a table one moment before it is filled. Chrome says so, and the picture is right.
+  // And the room for 2 ** 45 bytes is what this test asked for above, under 'no room'
+  assert.deepEqual(said.filter((x) => !isKnown(x) && !x.includes(`Buffer size (${2 ** 45}) exceeds`) && !(webgl && x === 'warning: WebGL: INVALID_ENUM: texImage2D: invalid format')), [])
   console.log('ok')
 } catch (e) {
   console.log(said)

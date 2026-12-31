@@ -54,7 +54,7 @@ export function Viewport() {
   const failed = useSignal<{ why: string; stopped: boolean; missing: boolean } | null>(null)
   /** Why only this project can't be shown. */
   const stumbled = useSignal<string | null>(null)
-  const goal = useSignal({ samples: 400, slow: false })
+  const goal = useSignal({ samples: 400, note: '' })
   const label = useSignal<{ x: number; y: number; name: string } | null>(null)
   /** The point that a click would measure from or to. */
   const spot = useSignal<Vec3 | null>(null)
@@ -154,15 +154,25 @@ export function Viewport() {
     const watch = new ResizeObserver(fit)
     watch.observe(frame.current!)
     off.push(() => watch.disconnect())
+    /** The noise filter can fail later on. Then the picture needs more samples, or looks a bit different. */
+    const newGoal = (): void => {
+      const samples = stage.loop.final.maxSamples
+      const note = stage.withoutFilter ? ', slower without WebGPU' : stage.filter === 'good' ? '' : stage.filter ? ', simpler noise filter' : ', no noise filter'
+      if (goal.value.samples !== samples || goal.value.note !== note) goal.value = { samples, note }
+    }
     off.push(
-      stage.loop.on('status', ({ status }) => (s.pointing.value = { samples: stage.loop.samples, status })),
+      stage.loop.on('status', ({ status }) => {
+        newGoal()
+        s.pointing.value = { samples: stage.loop.samples, status }
+      }),
       stage.loop.on('sample', ({ samples }) => {
         // It draws again, so whatever went wrong before is over
         if (failed.value) failed.value = null
         stopped = false
         void patterns()
+        newGoal()
         // Several can come at once, so the count may step over any particular number
-        if (s.poster.value === 'on' && samples >= CLEAN * (stage.withoutFilter ? 6 : 1)) s.poster.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'fading'
+        if (s.poster.value === 'on' && samples >= CLEAN * (stage.filter ? 1 : 6)) s.poster.value = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'fading'
         const said = s.pointing.value.samples
         if (samples < said || samples < 8 || samples >= said + 8) s.pointing.value = { samples, status: stage.loop.status }
       }),
@@ -173,7 +183,7 @@ export function Viewport() {
       }),
     )
     stage.start().then(
-      () => (goal.value = { samples: stage.loop.final.maxSamples, slow: stage.withoutFilter }),
+      newGoal,
       (e: unknown) => (failed.value = { why: e instanceof Error ? e.message : String(e), stopped, missing: isMissing(e) }),
     )
 
@@ -477,7 +487,7 @@ export function Viewport() {
       )}
       <p class="progress" aria-live="off" title="How often each point of the picture has been calculated. It gets cleaner by itself while you leave it alone.">
         {failed.value || stumbled.value ? '' : status === 'finished' ? 'Finished' : waiting ? '' : samples > 0 ? `${samples} of ${goal.value.samples}` : 'Moving'}
-        {goal.value.slow && !failed.value && !stumbled.value && (status === 'finished' || !waiting) && ', slower without WebGPU'}
+        {!failed.value && !stumbled.value && (status === 'finished' || !waiting) && goal.value.note}
       </p>
     </div>
   )
