@@ -6,15 +6,22 @@ declare global {
 /** Goes on a few ms later. In a tab that nobody looks at, the timers of a page only run once a second or less, but those of a worker go on. */
 export const shortly = (ms = 0): Promise<unknown> =>
   new Promise((done) => {
-    if (!document.hidden) return void setTimeout(done, ms)
-    clock ??= new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => setTimeout(() => e.ports[0].postMessage(0), e.data)'], { type: 'text/javascript' })))
-    // Everyone who waits gets an answer of their own. If one woke the other, there would soon be thousands of questions
-    const { port1, port2 } = new MessageChannel()
-    port1.onmessage = (e) => {
-      port1.close()
-      done(e)
+    // Also in a hidden tab, where it is late: a worker may never start on a computer that has no room left
+    const timer = setTimeout(done, ms)
+    if (!document.hidden) return
+    try {
+      clock ??= new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => setTimeout(() => e.ports[0].postMessage(0), e.data)'], { type: 'text/javascript' })))
+      // Everyone who waits gets an answer of their own. If one woke the other, there would soon be thousands of questions
+      const { port1, port2 } = new MessageChannel()
+      port1.onmessage = (e) => {
+        port1.close()
+        clearTimeout(timer)
+        done(e)
+      }
+      clock.postMessage(Math.max(8, ms), [port2])
+    } catch {
+      // The timer comes
     }
-    clock.postMessage(Math.max(8, ms), [port2])
   })
 let clock: Worker | undefined
 

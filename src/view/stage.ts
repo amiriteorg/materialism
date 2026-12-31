@@ -185,7 +185,10 @@ export class Stage {
 
   private async denoise(render: Render, schedule: 'progressive' | 'every-sample' | 'converged', model: 'standard' | 'small' = 'standard'): Promise<void> {
     if (this.withoutFilter) return
-    Object.assign(render, { onFilterError: (error: Error, times: number) => this.easier(render, error, times) })
+    Object.assign(render, {
+      onFilterError: (error: Error, times: number) => this.easier(render, error, times),
+      onFilterLost: () => void this.denoise(render, schedule, model),
+    })
     for (const next of [null, { type: 'jnlm', schedule }] as const) {
       try {
         return await render.setDenoiser({ type: 'oidn', model, schedule, weightsBaseUrl: new URL('weights/', document.baseURI) })
@@ -728,16 +731,16 @@ export class Stage {
     }
   }
 
-  /** How often the graphics card refused something. With WebGPU that throws no error. And how many noise filters are at work. */
-  private get card(): { faults: number; filtering: number } {
-    return this.engine as unknown as { faults: number; filtering: number }
+  /** How often the graphics card refused something. With WebGPU that throws no error. What it refused to a noise filter doesn't count: there are others. */
+  private get refusals(): number {
+    return (this.engine as unknown as { card: { faults: number } }).card.faults
   }
 
-  private faults = 0
+  private refused = 0
 
-  /** What is refused to a noise filter doesn't count: there are others. */
+  /** The small renderer beside this one shares the graphics card, and can't know whose work was refused. */
   private fits(): void {
-    if (!this.card.filtering && this.card.faults !== this.faults) throw new Error(TOO_LARGE)
+    if (this.keepsGoing && this.refusals > this.refused) throw new Error(TOO_LARGE)
   }
 
   /** From a graphics card that stopped, or that has no room left, comes an empty picture and no error. */
@@ -814,7 +817,7 @@ export class Stage {
           canvas.pieces = this.pieces(job.signal)
           while (this.gl.getError());
         }
-        this.faults = this.card.faults
+        this.refused = this.refusals
         const { project, passing } = at(i)
         const put = (): void => this.put({ ...project, picture: { ...project.picture, width: job.width, height: job.height } }, { ...passing, quick: false, clear: job.transparent })
         put()
@@ -858,12 +861,13 @@ export class Stage {
       // With WebGPU, the reason can come a moment after the error
       await shortly()
       const { device } = this.engine
-      if (e instanceof Error && e.message === TOO_LARGE && device) {
+      // The room to read the picture is asked for last. When it is refused, reading it is an 'OperationError'
+      if (e instanceof Error && (e.message === TOO_LARGE || e.name === 'OperationError') && device && this.keepsGoing && !this.lost) {
         // What the graphics card refused would be missing in the next picture as well. So everything begins anew
         device.destroy()
         await device.lost
         await shortly()
-        throw e
+        throw new Error(TOO_LARGE)
       }
       throw this.lost && !job.signal?.aborted ? new Error(GAVE_UP) : e
     } finally {

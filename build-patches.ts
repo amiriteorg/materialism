@@ -228,12 +228,23 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
   },
   {
     file: /mutracer\/lib\/Engine\.js$/,
-    why: 'When a graphics card has no room left, WebGPU throws nothing: it leaves out the work, and the saved picture was empty. It only tells the device, so we count how often. src/view/stage.ts looks at that for each picture, and Render.js for each run of the noise filter, which can go on without one.',
-    replace: [['_watchDevice(device) {', "faults = 0;\n    filtering = 0;\n    _watchDevice(device) {\n        device.addEventListener?.('uncapturederror', () => void this.faults++);"]],
+    why: 'When a graphics card has no room left, WebGPU throws nothing: it leaves out the work, and the saved picture was empty. It only tells the device, so we count how often. src/view/stage.ts looks at that for each picture, and Render.js for each run of the noise filter, which can go on without one. What is refused while a filter is at work is counted apart. All engines share one device, so they share these numbers too.',
+    replace: [
+      [
+        '_watchDevice(device) {',
+        `card = { faults: 0, filtered: 0, filtering: 0 };
+    _watchDevice(device) {
+        if (!device.card) {
+            const card = device.card = { faults: 0, filtered: 0, filtering: 0 };
+            device.addEventListener?.('uncapturederror', () => void (card.filtering ? card.filtered++ : card.faults++));
+        }
+        this.card = device.card;`,
+      ],
+    ],
   },
   {
     file: /mutracer\/lib\/Render\.js$/,
-    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. What the graphics card refuses without an error, see Engine.js, counts as a failure too.',
+    why: 'Without WebGPU, a picture was handed to the graphics card in one go. MuTracer never waited for it, so minutes of work stood in line, and a card that was held up for too long gave up. Now it waits for each piece. And after each sample we may let the graphics chip rest, see src/core/rest.ts. The large picture took the place of the quick one after a single filtered sample, and that looked worse: light that comes through glass was only some bright points by then. Now the quick one stays for 8 samples or 0.7 seconds, and where there is none the filter runs again at 8. And a filter that failed was tried again and again without end, while the picture stood still: now `onFilterError` can put another one in its place, also at the end of a saved picture, which keeps its samples. `onFilterLost` does that when it can not be loaded again after the graphics card had stopped. What the graphics card refuses without an error, see Engine.js, counts as a failure too.',
     replace: [
       ['this._denoisePending = undefined; this._denoisedSamples = 0; }', 'this._denoisePending = undefined; this._denoisedSamples = 0; this._viewAt = performance.now(); }'],
       [
@@ -241,23 +252,23 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
         `_denoisedSamples = 0;
     _filterErrors = 0;
     onFilterError;
+    onFilterLost;
     _goesOn(error) { return !!this.onFilterError?.(error, ++this._filterErrors); }
     async _hasRoom(work) {
-        const engine = this._engine, { faults } = engine;
-        engine.filtering++;
+        const { card, device } = this._engine, { filtered } = card;
+        card.filtering++;
         try {
             const done = await work();
-            if (engine.faults !== faults)
+            if (card.filtered !== filtered)
                 throw new Error('The graphics card has no room for it.');
             return done;
         }
         catch (error) {
-            await engine.device?.queue.onSubmittedWorkDone().catch(() => { });
-            engine.faults = faults;
+            await device?.queue.onSubmittedWorkDone().catch(() => { });
             throw error;
         }
         finally {
-            engine.filtering--;
+            card.filtering--;
         }
     }
     _lastDenoiseTime = 0;`,
@@ -282,6 +293,7 @@ output.color=vec4f(select(vec3f(0.0),film,alpha>0.0),alpha);`,
             });`,
       ],
       ['this._filterKey = key;\n', 'this._filterKey = key;\n        this._filterErrors = 0;\n'],
+      ['_refreshDenoiser()?.catch(error => this._engine._notifyError(error))', '_refreshDenoiser()?.catch(error => this.onFilterLost ? this.onFilterLost() : this._engine._notifyError(error))'],
       ['this._denoisedSamples = samples;\n', 'this._denoisedSamples = samples;\n                this._filterErrors = 0;\n'],
       [
         'if (revision === this._filterRevision && filter === this._filter && !this._disposed)\n',

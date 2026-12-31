@@ -2987,6 +2987,29 @@ const jobs: [string, () => Promise<void>][] = [
         await near(await take('all'), 3)
         assert.equal(await breaks(''), 4)
         await has(/^\d\d+ of 400$/)
+        // The graphics card stops, and after that the filter can't be loaded at the first try
+        await breaks('once')
+        await p.evaluate("import('/src/app/store.ts').then((s) => s.theStage().engine.device.destroy())")
+        await p.waitForFunction(() => (window as unknown as Broken).tries === 1, undefined, { timeout: 30000 })
+        await has(/^\d\d+ of 400$/)
+        assert.equal(await p.locator('.failed').count(), 0, (await p.locator('.failed').allTextContents()).join())
+        assert.equal(await p.evaluate("import('/src/app/store.ts').then((s) => s.theStage().loop.final._filter?.kind)"), 'oidn')
+        // The small renderer beside the large one has no room for its filter. That says nothing about the large picture
+        const beside = await p.evaluate(`Promise.all([import('/src/app/store.ts'), import('/src/app/side.ts')]).then(async ([s, side]) => {
+          const project = s.project.value
+          let at = 0
+          let large
+          await new Promise((begun) => {
+            large = s.theStage().take(project, { width: 900, height: 600, samples: 400, transparent: false, type: 'image/png', onProgress: (x) => { at = x; if (x > 0.05) begun() } })
+          })
+          window.broken = 'quiet'
+          const small = await side.sidePicture(() => project, { width: 333, height: 222, samples: 4, transparent: false })
+          window.broken = ''
+          const then = at
+          return [then, small.size, (await large).size]
+        })`) as [number, number, number]
+        assert.ok(await breaks('') > 0, 'nothing was refused')
+        assert.ok(beside[0] < 0.98 && beside[1] > 500 && beside[2] > 1e5, `${beside}`)
         // On the screen: the quick picture while the camera moves, and then the large one
         const move = async (): Promise<void> => {
           const b = (await p.locator('.sheet').first().boundingBox())!
@@ -3020,23 +3043,24 @@ const jobs: [string, () => Promise<void>][] = [
   [
     'saving: it goes on while somebody looks at another tab',
     async () => {
-      const context = await o.browser.newContext({ viewport: { width: 1100, height: 720 } })
-      try {
+      // A clock in a worker goes on. Where that one never starts, the slow timers of the page still come to an end
+      for (const [slowest, width, starts] of [[60000, 1800, true], [1000, 600, false]] as const) {
+        const context = await o.browser.newContext({ viewport: { width: 1100, height: 720 } })
         const p = await context.newPage()
         await p.goto(page.url())
         await p.waitForFunction(() => /^\d\d+ of 400$/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 90000 })
-        // Playwright shows every page. In a tab that nobody looks at there are no frames, and after five minutes a timer runs once a minute
+        // Playwright shows every page. In a tab that nobody looks at there are no frames, and a timer runs once a second, or after five minutes once a minute
         const saved = p.evaluate(`import('/src/app/store.ts').then(async (s) => {
           const real = window.setTimeout
           Object.defineProperty(document, 'hidden', { value: true })
           window.requestAnimationFrame = () => 0
-          window.setTimeout = (run, ms = 0, ...more) => real(run, Math.max(60000, ms), ...more)
-          return (await s.theStage().take(s.project.value, { width: 1800, height: 1200, samples: 4, transparent: false, type: 'image/png' })).size
+          window.setTimeout = (run, ms = 0, ...more) => real(run, Math.max(${slowest}, ms), ...more)
+          if (!${starts}) Worker.prototype.postMessage = () => {}
+          return (await s.theStage().take(s.project.value, { width: ${width}, height: ${(width / 3) * 2}, samples: 4, transparent: false, type: 'image/png' })).size
         })`)
         const size = await Promise.race([saved, new Promise((done) => setTimeout(done, 50000, 0))])
-        assert.ok(Number(size) > 100000, `after 50 seconds there was no picture: ${size}`)
-      } finally {
         await context.close()
+        assert.ok(Number(size) > 100000, `after 50 seconds there was no picture: ${size}`)
       }
     },
   ],
