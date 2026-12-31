@@ -3,6 +3,7 @@ import { computed, signal } from '@preact/signals'
 import { MOODS, candidates, exposureFor, lightFor, mix, readPoints, survey, trials } from '../core/autolight.ts'
 import type { Point } from '../core/autolight.ts'
 import * as edit from '../core/project.ts'
+import { shortly } from '../core/shortly.ts'
 import { sideOf } from '../core/sweep.ts'
 import type { Place } from '../core/light.ts'
 import type { Light, Project } from '../core/types.ts'
@@ -81,7 +82,7 @@ export async function findLight(p = s.project.value, signal?: AbortSignal, goesO
     const lights: Found[] = []
     for (const mood of MOODS) {
       // The sums take some hundredths of a second each, and the window has to stay alive
-      await new Promise((r) => setTimeout(r, 0))
+      await shortly()
       if (!goesOn()) mine.abort()
       stop.throwIfAborted()
       lights.push({ id: mood.id, hint: mood.hint, light: lightFor(mood, mix(mood, points, list, pictures), list, points) })

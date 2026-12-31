@@ -24,6 +24,7 @@ import type { Shape } from '../io/shape.ts'
 import { Moves } from './moves.ts'
 import { bendNothing, glassOf } from '../core/optics.ts'
 import { REST, Rests } from '../core/rest.ts'
+import { shortly } from '../core/shortly.ts'
 import { ShiftCamera } from './lens.ts'
 import { linesAlong, linesOf } from './lines.ts'
 import { Surface, labelSurface } from './surface.ts'
@@ -112,21 +113,6 @@ const TOO_LONG = 300000
 
 /** The ms between two moments, without the time in which the computer slept. */
 const awake = (from: number, to: number): number => Math.min(to - from, 2000)
-
-/** Goes on a few ms later. In a tab that nobody looks at, the timers of a page only run once a second or less, but those of a worker go on. */
-const shortly = (): Promise<unknown> =>
-  new Promise((done) => {
-    if (!document.hidden) return void setTimeout(done)
-    clock ??= new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => setTimeout(() => e.ports[0].postMessage(0), 8)'], { type: 'text/javascript' })))
-    // Everyone who waits gets an answer of their own. If one woke the other, there would soon be thousands of questions
-    const { port1, port2 } = new MessageChannel()
-    port1.onmessage = (e) => {
-      port1.close()
-      done(e)
-    }
-    clock.postMessage(0, [port2])
-  })
-let clock: Worker | undefined
 
 /** How many mm one unit of a part's own space has. A GLB file counts in metres, and people make a model larger or smaller. */
 const unitOf = (part: Part): number => Number(Math.cbrt(sizeOf(part.matrix).reduce((a, b) => a * b, 1)).toPrecision(5)) || 1
@@ -841,7 +827,7 @@ export class Stage {
         const longer: { rest(samples: number): Promise<void> } = {
           rest: async (done) => {
             if (!rests.at(done, performance.now())) return
-            await orStopped(new Promise((r) => setTimeout(r, REST)), job.signal)
+            await orStopped(shortly(REST), job.signal)
             rests.again(done, performance.now())
           },
         }
@@ -908,7 +894,7 @@ export class Stage {
     // Not before it draws does it see that there is a new pattern. Until then it says that none is missing
     while (patterned && /preparing|compiling/.test(render.refine())) {
       signal?.throwIfAborted()
-      await new Promise((r) => setTimeout(r, 16))
+      await shortly(16)
     }
     let waiting = true
     let missing = false
@@ -919,7 +905,7 @@ export class Stage {
     for (let going = true; waiting && going; ) {
       going = render.refine() !== 'error'
       await this.engine.display.canvas.pieces?.drawn()
-      await Promise.race([ready, new Promise((r) => setTimeout(r, 16))])
+      await Promise.race([ready, shortly(16)])
     }
     signal?.throwIfAborted()
     // A picture with one plain colour in place of the pattern is not what somebody wanted to save

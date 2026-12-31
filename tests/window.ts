@@ -3018,6 +3018,29 @@ const jobs: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'saving: it goes on while somebody looks at another tab',
+    async () => {
+      const context = await o.browser.newContext({ viewport: { width: 1100, height: 720 } })
+      try {
+        const p = await context.newPage()
+        await p.goto(page.url())
+        await p.waitForFunction(() => /^\d\d+ of 400$/.test(document.querySelector('.progress')?.textContent ?? ''), undefined, { timeout: 90000 })
+        // Playwright shows every page. In a tab that nobody looks at there are no frames, and after five minutes a timer runs once a minute
+        const saved = p.evaluate(`import('/src/app/store.ts').then(async (s) => {
+          const real = window.setTimeout
+          Object.defineProperty(document, 'hidden', { value: true })
+          window.requestAnimationFrame = () => 0
+          window.setTimeout = (run, ms = 0, ...more) => real(run, Math.max(60000, ms), ...more)
+          return (await s.theStage().take(s.project.value, { width: 1800, height: 1200, samples: 4, transparent: false, type: 'image/png' })).size
+        })`)
+        const size = await Promise.race([saved, new Promise((done) => setTimeout(done, 50000, 0))])
+        assert.ok(Number(size) > 100000, `after 50 seconds there was no picture: ${size}`)
+      } finally {
+        await context.close()
+      }
+    },
+  ],
+  [
     'light files: a picture, an HDR and an EXR file light the product from the right side, also when it is saved at once',
     async () => {
       const both = await blocks()

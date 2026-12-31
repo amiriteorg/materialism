@@ -626,6 +626,16 @@ export class Texture2D {`],
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, hard ? gl.NEAREST : this._options.magFilter || gl.NEAREST);`],
     ],
   },
+  {
+    file: /oidn-webgpu\/lib\/UNet\.js$/,
+    why: 'The noise filter works tile by tile, and before each tile it waits for the next picture on the screen. In a tab that nobody looks at there is none, and then it waited for a timer that runs once a second, or once a minute. See src/core/shortly.ts.',
+    replace: [
+      [
+        'const scheduleNextTile = (callback) => {',
+        'const scheduleNextTile = (callback) => {\n            if (globalThis.document?.hidden && globalThis.shortly)\n                return void globalThis.shortly().then(callback);',
+      ],
+    ],
+  },
 ]
 
 export function patchMutracer(): Plugin {
